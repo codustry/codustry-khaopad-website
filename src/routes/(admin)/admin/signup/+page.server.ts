@@ -3,7 +3,7 @@ import {
   hasAnySuperAdmin,
   promoteToSuperAdmin,
 } from "$lib/server/auth/bootstrap";
-import { createAuth } from "$lib/server/auth";
+import { createAuth, authEnvFrom } from "$lib/server/auth";
 import type { PageServerLoad, Actions } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, platform }) => {
@@ -39,11 +39,7 @@ export const actions: Actions = {
       };
     }
 
-    const auth = createAuth(platform.env.DB, {
-      BETTER_AUTH_SECRET: platform.env.BETTER_AUTH_SECRET,
-      BETTER_AUTH_URL: platform.env.BETTER_AUTH_URL,
-      CONTENT_CACHE: platform.env.CONTENT_CACHE,
-    });
+    const auth = createAuth(platform.env.DB, authEnvFrom(platform.env));
 
     // Better Auth creates the user + credential row in one batched call.
     // Pass `headers` so the auto-sign-in path has request context for the

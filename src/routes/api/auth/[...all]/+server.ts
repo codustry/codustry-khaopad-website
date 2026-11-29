@@ -1,6 +1,6 @@
 import type { RequestHandler } from "./$types";
 import { validatePlatformEnv } from "$lib/server/config/platform-status";
-import { createAuth } from "$lib/server/auth";
+import { createAuth, authEnvFrom } from "$lib/server/auth";
 import { guardedAuthHandler } from "$lib/server/auth/rate-limit-guard";
 
 const handleAuth: RequestHandler = async ({ request, platform }) => {
@@ -33,13 +33,7 @@ const handleAuth: RequestHandler = async ({ request, platform }) => {
     );
   }
 
-  const auth = createAuth(env.DB, {
-    BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
-    BETTER_AUTH_URL: env.BETTER_AUTH_URL,
-    RESEND_API_KEY: env.RESEND_API_KEY,
-    RESEND_FROM: env.RESEND_FROM,
-    CONTENT_CACHE: env.CONTENT_CACHE,
-  });
+  const auth = createAuth(env.DB, authEnvFrom(env));
 
   return guardedAuthHandler(auth, request, platform?.env?.AUTH_RATE_LIMITER);
 };

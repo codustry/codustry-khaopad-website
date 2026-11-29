@@ -2,7 +2,11 @@
  * POST /api/shop/checkout/pay — create a payment charge for a pending order.
  *
  * Body: { orderId?: string, orderNumber?: string, email?: string,
- *         method?: "promptpay" | "card" }
+ *         method?: "promptpay" | "card", attempt?: string }
+ *
+ * `attempt` asks for a NEW charge on the same order — a fresh QR after
+ * the last expired, a retry after a decline — rather than a replay of
+ * the first one (see ChargeInput.attempt). Omit it on the first try.
  * Returns (hosted link): { ok, providerChargeId, paymentUrl, extra }
  * Returns (in-page QR):  { ok, providerChargeId, orderNumber,
  *                          qr: { image, expiresAt } }
@@ -31,14 +35,21 @@ import { eq } from "drizzle-orm";
 import { OrderService } from "$plugins/shop/order-service";
 import { shopOrders } from "$plugins/shop/schema-cart";
 import {
+  diagnoseProviderConfig,
+  providerConfigMessage,
   resolveProviderForMethod,
   resolveProviderForRequest,
 } from "$plugins/shop/beam-config.server";
 import { requireSameOrigin } from "$lib/server/http/same-origin";
+import { CartService } from "$plugins/shop/cart-service";
 import { canViewOrder } from "$lib/server/shop/order-access";
 import { cookieName } from "$lib/paraglide/runtime";
 import { DEFAULT_LOCALE, localePath, toLocale } from "$lib/i18n";
 import type { RequestHandler } from "./$types";
+
+/** How long a created charge stays payable (Beam: QR 30 min, link 60). */
+const QR_HOLD_MS = 30 * 60 * 1000;
+const LINK_HOLD_MS = 60 * 60 * 1000;
 
 export const POST: RequestHandler = async ({
   request,
@@ -61,6 +72,7 @@ export const POST: RequestHandler = async ({
     /** With `orderNumber`: proves access the way ?email= does. */
     email?: string;
     method?: string;
+    attempt?: string;
   } | null;
   if (!body?.orderId && !body?.orderNumber) {
     throw error(400, "orderId or orderNumber required");
@@ -122,17 +134,20 @@ export const POST: RequestHandler = async ({
         ? "stripe"
         : "beam"
       : (order.providerName ?? "beam");
-    const envHint =
-      attempted === "stripe"
-        ? "Set STRIPE_SECRET_KEY + STRIPE_WEBHOOK_SECRET (or BEAM_MERCHANT_ID + BEAM_API_KEY + BEAM_WEBHOOK_SECRET to serve card via Beam's hosted link)"
-        : "Set BEAM_MERCHANT_ID + BEAM_API_KEY + BEAM_WEBHOOK_SECRET";
+    // #216: say WHICH credential is the problem — unset, saved but
+    // undecryptable (a rotated BETTER_AUTH_SECRET), or set under a name
+    // Khao Pad doesn't read — and point at the admin, not a redeploy.
+    // Key names only, never values.
+    const diagnosis = await diagnoseProviderConfig(env, attempted);
+    const message = providerConfigMessage(attempted, body.method, diagnosis);
+    console.error(`[shop.pay] ${order.orderNumber}: ${message}`);
     return json(
       {
         ok: false,
         code: "PAYMENT_PROVIDER_NOT_CONFIGURED",
-        message: `Payment provider '${attempted}' is not configured${
-          body.method ? ` for method '${body.method}'` : ""
-        }. ${envHint} in wrangler.toml [vars] and redeploy.`,
+        message,
+        missing: diagnosis.missing,
+        undecryptable: diagnosis.undecryptable,
       },
       { status: 503 },
     );
@@ -147,6 +162,24 @@ export const POST: RequestHandler = async ({
   // settling webhook remains the FINAL authority — it re-stamps the
   // provider that actually took the money, covering the crossed-retry
   // case where an older session settles after a re-route.
+  // Stock stays held for as long as the customer can pay (v4.6.0). A
+  // hold is 15 min from checkout/start; Beam's QR lives 30 min and its
+  // payment link 60. Best-effort: a failed extension must never block
+  // the payment itself (markPaid copes with a lapsed hold).
+  const holdUntil = async (ms: number) => {
+    try {
+      await new CartService(env.DB).extendOrderHolds(
+        order.id,
+        new Date(Date.now() + ms),
+      );
+    } catch (err) {
+      console.warn(
+        `[shop.pay] could not extend holds for ${order.orderNumber}:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  };
+
   const persistProviderName = async () => {
     if (provider.name !== (order.providerName ?? "beam")) {
       await drizzle(env.DB)
@@ -184,6 +217,11 @@ export const POST: RequestHandler = async ({
     customerEmail: order.email,
     returnUrl,
     metadata: { orderNumber: order.orderNumber },
+    // Short opaque token only — it becomes part of an idempotency key.
+    ...(typeof body.attempt === "string" &&
+    /^[A-Za-z0-9-]{1,40}$/.test(body.attempt)
+      ? { attempt: body.attempt }
+      : {}),
   };
 
   // In-page PromptPay QR (#156) — duck-typed: only when the storefront
@@ -198,6 +236,7 @@ export const POST: RequestHandler = async ({
       const qr = await provider.createQrCharge(chargeInput);
       if (qr.ok) {
         await persistProviderName();
+        await holdUntil(QR_HOLD_MS);
         // Persisted exactly like createCharge's providerChargeId — the
         // webhook route swaps in the settled charge id via markPaid.
         await orderSvc.attachProviderCharge({
@@ -236,6 +275,7 @@ export const POST: RequestHandler = async ({
   }
 
   await persistProviderName();
+  await holdUntil(LINK_HOLD_MS);
   await orderSvc.attachProviderCharge({
     orderId: order.id,
     providerChargeId: charge.providerChargeId,

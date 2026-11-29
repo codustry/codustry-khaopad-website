@@ -2,7 +2,7 @@ import { error, redirect } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import * as schema from "$lib/server/content/schema";
-import { createAuth } from "$lib/server/auth";
+import { createAuth, authEnvFrom } from "$lib/server/auth";
 import { hasRole } from "$lib/server/auth/permissions";
 import { guardedAuthHandler } from "$lib/server/auth/rate-limit-guard";
 import { logAudit } from "$lib/server/audit";
@@ -93,11 +93,7 @@ export const actions: Actions = {
       };
     }
 
-    const auth = createAuth(platform.env.DB, {
-      BETTER_AUTH_SECRET: platform.env.BETTER_AUTH_SECRET,
-      BETTER_AUTH_URL: platform.env.BETTER_AUTH_URL,
-      CONTENT_CACHE: platform.env.CONTENT_CACHE,
-    });
+    const auth = createAuth(platform.env.DB, authEnvFrom(platform.env));
 
     // Routed through auth.handler — NOT auth.api.changePassword — on
     // purpose. Better Auth's rate limiter lives in its router's onRequest

@@ -1,7 +1,7 @@
 import type { Handle } from "@sveltejs/kit";
 import { sequence } from "@sveltejs/kit/hooks";
 import * as paraglideRuntime from "$lib/paraglide/runtime.js";
-import { createAuth } from "$lib/server/auth";
+import { createAuth, authEnvFrom } from "$lib/server/auth";
 import {
   escapeHtml,
   nullContentPlaceholder,
@@ -264,13 +264,7 @@ const authHook: Handle = async ({ event, resolve }) => {
     return resolve(event);
   }
 
-  const auth = createAuth(env.DB, {
-    BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
-    BETTER_AUTH_URL: env.BETTER_AUTH_URL,
-    RESEND_API_KEY: env.RESEND_API_KEY,
-    RESEND_FROM: env.RESEND_FROM,
-    CONTENT_CACHE: env.CONTENT_CACHE,
-  });
+  const auth = createAuth(env.DB, authEnvFrom(env));
 
   // Resolve session from request cookies. Wrap defensively: getSession
   // can throw if the cookie is malformed or if a session-refresh write
