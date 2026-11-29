@@ -1,4 +1,4 @@
-import { createAuth } from "$lib/server/auth";
+import { createAuth, authEnvFrom } from "$lib/server/auth";
 import { guardedAuthHandler } from "$lib/server/auth/rate-limit-guard";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -33,11 +33,7 @@ export const actions: Actions = {
 
     if (!platform?.env?.DB) return { ok: false, unavailable: true };
 
-    const auth = createAuth(platform.env.DB, {
-      BETTER_AUTH_SECRET: platform.env.BETTER_AUTH_SECRET,
-      BETTER_AUTH_URL: platform.env.BETTER_AUTH_URL,
-      CONTENT_CACHE: platform.env.CONTENT_CACHE,
-    });
+    const auth = createAuth(platform.env.DB, authEnvFrom(platform.env));
 
     // Through the handler, not auth.api — the limiter lives in the
     // router's onRequest hook, and this endpoint takes an attacker-

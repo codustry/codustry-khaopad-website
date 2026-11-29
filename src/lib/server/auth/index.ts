@@ -60,6 +60,27 @@ export function resetMissingKvWarning(): void {
   missingKvWarned = false;
 }
 
+/**
+ * The env subset createAuth needs, picked ONE way for every call site
+ * (#214). Hand-written copies drifted: four routes dropped RESEND_* and
+ * so silently ignored the operator's env sender/key on their emails.
+ */
+export function authEnvFrom(env: {
+  BETTER_AUTH_SECRET: string;
+  BETTER_AUTH_URL: string;
+  RESEND_API_KEY?: string;
+  RESEND_FROM?: string;
+  CONTENT_CACHE?: KVNamespace;
+}): Parameters<typeof createAuth>[1] {
+  return {
+    BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
+    BETTER_AUTH_URL: env.BETTER_AUTH_URL,
+    RESEND_API_KEY: env.RESEND_API_KEY,
+    RESEND_FROM: env.RESEND_FROM,
+    CONTENT_CACHE: env.CONTENT_CACHE,
+  };
+}
+
 export function createAuth(
   d1: D1Database,
   env: {
