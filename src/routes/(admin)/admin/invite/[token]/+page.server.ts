@@ -2,7 +2,7 @@ import { error, fail, redirect } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import * as schema from "$lib/server/content/schema";
-import { createAuth } from "$lib/server/auth";
+import { createAuth, authEnvFrom } from "$lib/server/auth";
 import {
   consumeInvitation,
   findInvitationByToken,
@@ -85,11 +85,7 @@ export const actions: Actions = {
       return fail(400, { error: "Password must be at least 8 characters." });
     }
 
-    const auth = createAuth(platform.env.DB, {
-      BETTER_AUTH_SECRET: platform.env.BETTER_AUTH_SECRET,
-      BETTER_AUTH_URL: platform.env.BETTER_AUTH_URL,
-      CONTENT_CACHE: platform.env.CONTENT_CACHE,
-    });
+    const auth = createAuth(platform.env.DB, authEnvFrom(platform.env));
 
     let result: { user?: { id?: string } } | undefined;
     try {
