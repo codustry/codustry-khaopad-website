@@ -44,7 +44,10 @@ VALUES
    '# สวัสดีจาก Khao Pad\\n\\nยินดีต้อนรับสู่ CMS ใหม่ของคุณ แก้ไขได้ในหน้าแอดมิน');
 `.trim();
 
-const outDir = join(process.cwd(), "drizzle");
+// Not drizzle/: every *.sql there is read as a MIGRATION — by wrangler
+// and by the test harnesses — so a seed file there polluted the test
+// fixtures (#212). .seed/ is gitignored build output.
+const outDir = join(process.cwd(), ".seed");
 mkdirSync(outDir, { recursive: true });
 const outFile = join(outDir, "seed.sql");
 writeFileSync(outFile, sql + "\n");

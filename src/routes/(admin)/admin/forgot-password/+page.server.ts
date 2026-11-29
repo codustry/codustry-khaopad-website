@@ -1,5 +1,5 @@
 import { redirect } from "@sveltejs/kit";
-import { createAuth } from "$lib/server/auth";
+import { createAuth, authEnvFrom } from "$lib/server/auth";
 import { guardedAuthHandler } from "$lib/server/auth/rate-limit-guard";
 import { claimResetIpSlot } from "$lib/server/auth/reset-throttle";
 import type { Actions, PageServerLoad } from "./$types";
@@ -64,13 +64,7 @@ export const actions: Actions = {
     const ipAllowed = await claimResetIpSlot(platform.env.DB, clientIp);
     if (!ipAllowed) return OPAQUE_RESULT;
 
-    const auth = createAuth(platform.env.DB, {
-      BETTER_AUTH_SECRET: platform.env.BETTER_AUTH_SECRET,
-      BETTER_AUTH_URL: platform.env.BETTER_AUTH_URL,
-      RESEND_API_KEY: platform.env.RESEND_API_KEY,
-      RESEND_FROM: platform.env.RESEND_FROM,
-      CONTENT_CACHE: platform.env.CONTENT_CACHE,
-    });
+    const auth = createAuth(platform.env.DB, authEnvFrom(platform.env));
 
     // Routed through auth.handler + guardedAuthHandler rather than
     // auth.api.forgetPassword — same reasoning the profile action

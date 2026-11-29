@@ -45,6 +45,17 @@ export type {
 export interface RegistryQuery {
   /** Every queryable collection apiId, built-in and registry. */
   listCollections(): Promise<string[]>;
+  /**
+   * Query a collection. `filters` take a bare value (= `$eq`) or an
+   * operator object (`{ status: { $eq: "published" } }`, `$ne`, `$lt`,
+   * `$lte`, `$gt`, `$gte`, `$in`, `$notIn`, `$contains`, `$null`,
+   * `$notNull`). An unknown operator or a non-filterable field THROWS
+   * a QueryError — a filter is never silently ignored (#203).
+   *
+   * @returns Entries with their fields FLATTENED onto the entry:
+   *   read `entry.name`, not `entry.data.name`. Storage (`data_json`)
+   *   and fixture files nest fields under `data`; reads do not.
+   */
   find(collection: string, query?: FindQuery): Promise<FindResult>;
   findOne(
     collection: string,
