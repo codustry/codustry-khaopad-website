@@ -1,0 +1,170 @@
+name: Deploy codustry.com
+
+# The real deploy pipeline for THIS site. deploy.yml beside it is the Khao Pad
+# engine's reference template (dispatch-only, never wired to our bindings) and
+# is overwritten on every engine merge, so our pipeline lives in its own file.
+#
+#   push to feat/**  → test       (codustry-website-test → https://test.codustry.com)
+#   manual dispatch  → test | production (codustry-website → https://www.codustry.com)
+#
+# Production is never deployed by a push. Credentials are the org-level
+# CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets shared with this repo.
+
+on:
+  push:
+    branches: ["feat/**"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        type: choice
+        default: test
+        options: [test, production]
+
+concurrency:
+  group: deploy-codustry-${{ github.event.inputs.environment || 'test' }}
+  cancel-in-progress: false
+
+jobs:
+  # ──────────────────────────────────────
+  # Gate: same checks as ci.yml. If these fail, nothing deploys.
+  # ──────────────────────────────────────
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Compile Paraglide messages
+        run: pnpm exec paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide
+      - name: Type-check
+        run: pnpm run check
+      - name: Lint
+        run: pnpm run lint
+      - name: Test
+        run: pnpm run test
+      - name: Build
+        run: pnpm run build
+      - name: Guard — CSS inventory
+        run: pnpm run guard:css
+      - name: Guard — theme contract
+        run: pnpm run guard:contract
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: gate
+    outputs:
+      environment: ${{ steps.pick.outputs.environment }}
+      url: ${{ steps.pick.outputs.url }}
+    environment:
+      name: ${{ github.event.inputs.environment || 'test' }}
+      url: ${{ (github.event.inputs.environment || 'test') == 'production' && 'https://www.codustry.com' || 'https://test.codustry.com' }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - id: pick
+        run: |
+          set -euo pipefail
+          ENV="${{ github.event.inputs.environment || 'test' }}"
+          if [[ "$ENV" == "production" ]]; then
+            echo "environment=production" >> "$GITHUB_OUTPUT"
+            echo "url=https://www.codustry.com" >> "$GITHUB_OUTPUT"
+            # Production is the top-level wrangler config (no [env.production]).
+            echo "envflag=" >> "$GITHUB_OUTPUT"
+            echo "d1=codustry-website-db" >> "$GITHUB_OUTPUT"
+          else
+            echo "environment=test" >> "$GITHUB_OUTPUT"
+            echo "url=https://test.codustry.com" >> "$GITHUB_OUTPUT"
+            echo "envflag=--env test" >> "$GITHUB_OUTPUT"
+            echo "d1=codustry-website-test-db" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Fresh runner: src/lib/paraglide is gitignored, so compile again here.
+      - name: Compile Paraglide messages
+        run: pnpm exec paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide
+      - run: pnpm build
+
+      # Needs `D1 — Edit` on the token. The org token may only carry the
+      # "Edit Cloudflare Workers" template, so a failure here is reported but
+      # does not block the deploy; apply out of band if it warns:
+      #   pnpm exec wrangler d1 migrations apply <db> --remote [--env test]
+      - name: Apply D1 migrations
+        id: migrate
+        continue-on-error: true
+        run: pnpm exec wrangler d1 migrations apply ${{ steps.pick.outputs.d1 }} --remote ${{ steps.pick.outputs.envflag }}
+      - name: Warn if migrations were skipped
+        if: steps.migrate.outcome == 'failure'
+        run: echo "::warning::D1 migrations did not apply (token likely lacks D1 — Edit). Apply them out of band."
+
+      - name: Deploy Worker
+        run: pnpm exec wrangler deploy ${{ steps.pick.outputs.envflag }}
+
+      # The test worker has its own secret store. Generate BETTER_AUTH_SECRET
+      # once if it is missing; never overwrite an existing value, and never
+      # touch production secrets from CI.
+      - name: Ensure test worker secrets
+        if: steps.pick.outputs.environment == 'test'
+        run: |
+          set -euo pipefail
+          if pnpm exec wrangler secret list --env test 2>/dev/null | grep -q '"BETTER_AUTH_SECRET"'; then
+            echo "BETTER_AUTH_SECRET already set on the test worker."
+          else
+            openssl rand -base64 48 | tr -d '\n' | pnpm exec wrangler secret put BETTER_AUTH_SECRET --env test
+            echo "BETTER_AUTH_SECRET generated for the test worker."
+          fi
+
+  # ──────────────────────────────────────
+  # Smoke test: the worker answers, and the rendered <head> is sane.
+  # ──────────────────────────────────────
+  smoke-test:
+    runs-on: ubuntu-latest
+    needs: deploy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Probe public URL
+        env:
+          URL: ${{ needs.deploy.outputs.url }}
+        run: |
+          set -euo pipefail
+          # A fresh custom domain can take a minute or two to issue its cert.
+          final=""
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$URL/en" || echo "000")
+            echo "  attempt $i → HTTP $code"
+            final="$code"
+            if [[ "$code" =~ ^(2|3)..$ ]]; then
+              echo "✔ $URL responded ($code)"; exit 0
+            fi
+            if [[ "$code" =~ ^5..$ ]] && [[ "$code" != "503" ]]; then
+              echo "::error::$URL returned HTTP $code — the Worker is deployed but throwing. Check: pnpm exec wrangler tail"
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "::error::$URL never returned a healthy status (last: HTTP ${final})."
+          exit 1
+      - name: Guard — rendered <head>
+        env:
+          URL: ${{ needs.deploy.outputs.url }}
+        run: node scripts/head-guard.mjs --base "$URL"
