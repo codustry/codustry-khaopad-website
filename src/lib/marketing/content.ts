@@ -63,6 +63,62 @@ export interface DistributionBrand {
   color: string;
 }
 
+/** One AI capability card in the "Codustry AI" section. */
+export interface AiCapability {
+  key: "vision" | "video" | "data" | "document" | "generative" | "agents";
+  title: string;
+  description: string;
+  examples: string[];
+  color: string;
+}
+
+/** AI that already runs inside a product we operate — the proof row. */
+export interface AiProof {
+  product: string;
+  what: string;
+  tags: string[];
+  color: string;
+  image?: string;
+  href?: string;
+}
+
+/** Modes of the interactive production-line demo. */
+export interface AiDemoMode {
+  key: "inspect" | "count" | "read" | "safety";
+  label: string;
+  caption: string;
+}
+
+export interface AiSection {
+  kicker: string;
+  title: string;
+  sub: string;
+  demo: {
+    label: string;
+    hint: string;
+    disclaimer: string;
+    threshold: string;
+    modes: AiDemoMode[];
+    stats: { units: string; flagged: string; rate: string; alerts: string };
+    /** Short labels painted onto the canvas (kept short: they sit on boxes). */
+    canvas: {
+      ok: string;
+      defect: string;
+      person: string;
+      zone: string;
+      paused: string;
+      read: string;
+    };
+  };
+  capabilitiesTitle: string;
+  capabilities: AiCapability[];
+  proofTitle: string;
+  proofSub: string;
+  proof: AiProof[];
+  edgeTitle: string;
+  edge: { title: string; description: string }[];
+}
+
 export interface HomeContent {
   hero: {
     kicker: string;
@@ -75,6 +131,7 @@ export interface HomeContent {
   marquee: string[];
   /** Short manifesto stanzas — the company story, told big. */
   manifesto: string[];
+  ai: AiSection;
   pillarsTitle: string;
   pillarsKicker: string;
   pillars: Pillar[];
@@ -113,32 +170,208 @@ export const BRAND = {
 
 const en: HomeContent = {
   hero: {
-    kicker: "Engineering for the real world",
-    headline: ["Codustry is a", "small team building", "big technology."],
-    sub: "From factory floors to storefronts — a small team amplified by AI-driven tools, designing, building and running technology end-to-end, with 10+ years of engineering behind it.",
+    kicker: "AI House · Engineering for the real world",
+    headline: ["AI that sees,", "reads and runs", "the real world."],
+    sub: "Codustry is an AI house for factories and production lines — vision, video, data, documents and generative media, engineered end-to-end by a small team with 10+ years of hardware-to-cloud behind it.",
     cta: "Talk with us",
     ctaWorks: "See our work",
   },
   marquee: [
-    "AI",
-    "Robotics",
-    "Industrial IoT",
-    "Smart Factory",
-    "Computer Vision",
+    "Vision AI",
+    "Video Analytics",
+    "Document AI",
+    "Predictive AI",
+    "Generative Media",
+    "AI Agents · MCP",
+    "Edge AI",
     "Digital Twin",
-    "Point Cloud",
+    "Industrial IoT",
     "ERP",
-    "Cloud Platforms",
-    "Automation",
   ],
   manifesto: [
-    "People expect more from technology than ever before. They shouldn't need an agency-sized budget to get it.",
-    "We're a small team amplified by AI-driven tools, engineering at the intersections of hardware, software and design — big-agency experiences at your friendly neighbour's price.",
+    "Factories already have the cameras, the sensors and the paperwork. What they're missing is something that understands them.",
+    "Codustry is an AI house with an engineer's hands — a small team amplified by AI-driven tools, building AI that runs on real production lines, at your friendly neighbour's price.",
     "Codustry makes machines, businesses, and the people who run them smarter.",
   ],
-  pillarsKicker: "What we do",
+  ai: {
+    kicker: "Codustry AI",
+    title: "An AI house for factories and production lines.",
+    sub: "Vision, video, data, documents and generative media — built into the cameras, machines and systems you already run, and connected all the way to the action, not just an alert.",
+    demo: {
+      label: "Live demo · simulated line",
+      hint: "Tap any unit to inspect it · drag the threshold to see how the model decides",
+      disclaimer:
+        "Simulation for illustration — real deployments run on your own cameras.",
+      threshold: "Threshold",
+      modes: [
+        {
+          key: "inspect",
+          label: "Inspect",
+          caption:
+            "Defect detection — every unit checked, the bad ones flagged and diverted off the line.",
+        },
+        {
+          key: "count",
+          label: "Count",
+          caption:
+            "Counting & throughput — units per minute, straight into your production records.",
+        },
+        {
+          key: "read",
+          label: "Read",
+          caption:
+            "OCR — lot codes, labels, plates and meters read and logged automatically.",
+        },
+        {
+          key: "safety",
+          label: "Safety",
+          caption:
+            "Zone safety — a person steps into the danger zone, the line pauses and the team is alerted.",
+        },
+      ],
+      stats: {
+        units: "Units",
+        flagged: "Flagged",
+        rate: "Units / min",
+        alerts: "Alerts",
+      },
+      canvas: {
+        ok: "OK",
+        defect: "DEFECT",
+        person: "PERSON",
+        zone: "DANGER ZONE",
+        paused: "LINE PAUSED",
+        read: "OCR",
+      },
+    },
+    capabilitiesTitle: "What we build for your factory.",
+    capabilities: [
+      {
+        key: "vision",
+        title: "Vision AI",
+        description:
+          "Defect inspection, counting, measurement and OCR on the line. Trained on your own parts from a handful of examples, running on an edge box next to the camera.",
+        examples: [
+          "Surface defects",
+          "Counting",
+          "Label & lot OCR",
+          "Plate reading",
+        ],
+        color: BRAND.mint,
+      },
+      {
+        key: "video",
+        title: "Video analytics",
+        description:
+          "Turn the CCTV you already own into data — cycle times, bottlenecks, danger zones, PPE checks and an event timeline you can replay.",
+        examples: ["Cycle time", "PPE & zones", "Event replay"],
+        color: BRAND.cyan,
+      },
+      {
+        key: "data",
+        title: "Data & predictive AI",
+        description:
+          "Forecasts and anomaly detection on sensor and production data — material use, maintenance windows, demand and pricing.",
+        examples: [
+          "Predictive maintenance",
+          "Anomalies",
+          "Forecasting",
+          "Price optimisation",
+        ],
+        color: BRAND.amber,
+      },
+      {
+        key: "document",
+        title: "Document AI",
+        description:
+          "Receipts, tax invoices, delivery slips and shipping papers read into structured drafts — checked by a person, filed in your ERP.",
+        examples: ["Thai & English", "Tax invoices", "Delivery slips"],
+        color: BRAND.indigo,
+      },
+      {
+        key: "generative",
+        title: "Generative media",
+        description:
+          "Product photography, catalogue imagery and short video generated on-brand and at catalogue scale — for companies that make physical things.",
+        examples: ["Product imagery", "Video", "Brand-locked styles"],
+        color: BRAND.pink,
+      },
+      {
+        key: "agents",
+        title: "AI agents",
+        description:
+          "Assistants that query and act on your operations through MCP — ask Claude or ChatGPT about stock, sales or a silo, and get drafts back for approval.",
+        examples: ["MCP", "Claude · ChatGPT", "Human approval"],
+        color: BRAND.mint,
+      },
+    ],
+    proofTitle: "Already running in our products.",
+    proofSub: "Not demos. AI inside products we build and operate every day.",
+    proof: [
+      {
+        product: "REDBLU AutoScale",
+        color: BRAND.mint,
+        image: "/images/works/autoscale.webp",
+        href: "https://redblu.io",
+        what: "Cameras and OCR read truck plates and weigh tickets at the weighbridge, synced to the plant's ERP.",
+        tags: ["Vision AI", "OCR"],
+      },
+      {
+        product: "REDBLU SiloScale",
+        color: BRAND.cyan,
+        image: "/images/works/redblu.webp",
+        href: "https://redblu.io",
+        what: "AI estimates every silo fill and use from live sensor streams, and reads delivery slips to match them.",
+        tags: ["Predictive AI", "Document AI"],
+      },
+      {
+        product: "Tonbab AI",
+        color: BRAND.indigo,
+        image: "/images/works/tonbab.webp",
+        href: "https://tonbab.com",
+        what: "Scans receipts and tax invoices into checked drafts, and counts pipes, steel bars or boxes from one photo.",
+        tags: ["Document AI", "Vision AI"],
+      },
+      {
+        product: "Safety Monitor",
+        color: BRAND.amber,
+        what: "ZED depth cameras with on-edge object detection watch danger zones and raise alerts over MQTT.",
+        tags: ["Vision AI", "Edge"],
+      },
+      {
+        product: "Tonbab & REDBLU APIs",
+        color: BRAND.pink,
+        what: "Public APIs with MCP connectors, so AI assistants can read and draft inside the ERP and plant data.",
+        tags: ["AI agents", "MCP"],
+      },
+    ],
+    edgeTitle: "A different way to buy industrial AI.",
+    edge: [
+      {
+        title: "From camera to invoice, one team",
+        description:
+          "We supply the cameras, build the models and make the ERP the results land in. No hand-offs between three vendors.",
+      },
+      {
+        title: "Proven in our own products",
+        description:
+          "Every capability here already runs in software we operate ourselves — we're our own first customer.",
+      },
+      {
+        title: "Start with one line",
+        description:
+          "A focused pilot on a single line or process, so you see results on your own data before you scale.",
+      },
+      {
+        title: "Thai-first, neighbour's price",
+        description:
+          "On-premise or cloud, Thai and English, PDPA-aware — priced for Thai manufacturers, not global enterprises.",
+      },
+    ],
+  },
+  pillarsKicker: "Engineering",
   pillarsTitle:
-    "Most operations don't need new machines. They need the ones they have to talk.",
+    "AI is only as good as the cameras, machines and systems around it. We build those too.",
   pillars: [
     {
       title: "Industrial IoT & smart factory",
@@ -165,12 +398,6 @@ const en: HomeContent = {
       color: BRAND.indigo,
     },
     {
-      title: "Computer vision & AI safety",
-      description:
-        "Object detection and monitoring for site safety — cameras that watch the dangerous zones so people don't have to.",
-      color: BRAND.mint,
-    },
-    {
       title: "Digital twin, point cloud & 3D perception",
       description:
         "We scan plants and sites into dense point clouds, then turn them into a digital twin you can measure, plan and simulate against — as-built verification, clash checks and volume surveys without another site visit. Built on the Stereolabs depth cameras and LiDAR we distribute, so the capture rig and the software come from the same team.",
@@ -192,8 +419,8 @@ const en: HomeContent = {
       name: "REDBLU (เรดบลู)",
       tagline: "Ecosystem for the concrete industry",
       description:
-        "A connected ecosystem for ready-mix concrete plants — SiloScale streams silo weight, temperature and pressure to the cloud in real time, while plant monitoring and control tie the yard together. Born inside a ready-mix family business, built for the whole industry.",
-      tags: ["Industrial IoT", "Smart Factory", "SvelteKit", "Cloud"],
+        "A connected ecosystem for ready-mix concrete plants, now on one platform — one REDBLU ID, one app and a public API with an MCP connector. SiloScale streams silo weight, temperature and pressure in real time, with AI that estimates every fill and use and reads the delivery slips; TeleScraper and AutoScraper report machine hours and stops. Born inside a ready-mix family business, built for the whole industry.",
+      tags: ["Industrial IoT", "AI estimation", "API · MCP", "Cloud"],
       href: "https://redblu.io",
       color: BRAND.cyan,
       image: "/images/works/redblu.webp",
@@ -204,8 +431,8 @@ const en: HomeContent = {
       name: "REDBLU AutoScale",
       tagline: "Automated truck weighing for any factory",
       description:
-        "Cameras and OCR read plates and weigh tickets automatically, syncing straight into existing ERP — no more manual logbooks at the gate. Born in the concrete yard as part of the REDBLU ecosystem, it works at any plant with a truck scale or weighbridge: agri, steel, waste, quarry, logistics.",
-      tags: ["AI · OCR", "Computer Vision", "Weighbridge", "ERP sync"],
+        "Cameras and OCR read plates and weigh tickets automatically, syncing straight into existing ERP — no more manual logbooks at the gate. Every slip now carries a traceability QR, and inbound steel can be inspected bundle by bundle. Born in the concrete yard as part of REDBLU, it works at any plant with a truck scale or weighbridge: agri, steel, waste, quarry, logistics.",
+      tags: ["AI · OCR", "Computer Vision", "Weighbridge", "Traceability QR"],
       href: "https://redblu.io",
       color: BRAND.mint,
       image: "/images/works/autoscale.webp",
@@ -216,10 +443,10 @@ const en: HomeContent = {
       name: "Tonbab (ต้นแบบ) ERP",
       tagline: "The Thai-first all-in-one ERP",
       description:
-        "Purchasing, stock, production, HR, POS, chat, sales, after-sales service and a company wiki — seven modules and three shop-floor kiosk apps on one database, in Thai and English, on any device. Built for how Thai businesses actually work: PromptPay, LINE, e-GP tenders, Thai leave rules and Thai documents. Self-serve with a free plan, and it plugs into Claude and ChatGPT through its own AI connector.",
+        "Purchasing, stock, production, HR and payroll, POS, chat, sales, after-sales service, Thai accounting and a company wiki — seven modules and three shop-floor kiosk apps on one database, in Thai and English, on any device. Tonbab AI is built into every plan: it scans receipts and tax invoices into drafts and counts pipes, steel bars or boxes from a single photo. Self-serve with a free plan, and it plugs into Claude and ChatGPT through its own MCP connector.",
       tags: [
         "All-in-one ERP",
-        "POS · CRM · HR",
+        "Tonbab AI",
         "PromptPay · LINE",
         "AI connector (MCP)",
       ],
@@ -267,7 +494,7 @@ const en: HomeContent = {
       name: "Khao Pad",
       tagline: "Open-source website platform",
       description:
-        "Our MIT-licensed website platform for Cloudflare — CMS, SEO, analytics and forms on Workers, D1, R2 and KV. This site runs on it.",
+        "Our MIT-licensed website platform for Cloudflare — CMS, SEO, analytics and forms on Workers, D1, R2 and KV. It runs this site, tonbab.com and client sites like Dr.Vakuum and Kinetic Engineering.",
       tags: ["Open source", "Cloudflare", "SvelteKit"],
       href: "https://github.com/codustry/khaopad",
       color: BRAND.mint,
@@ -422,32 +649,207 @@ const en: HomeContent = {
 
 const th: HomeContent = {
   hero: {
-    kicker: "วิศวกรรมเพื่อโลกจริง",
-    headline: ["โคดัสทรี คือทีมเล็ก", "ที่สร้างเทคโนโลยี", "ระดับใหญ่"],
-    sub: "จากพื้นโรงงานถึงหน้าร้านออนไลน์ — ทีมเล็ก ๆ ที่ขยายพลังด้วยเครื่องมือ AI ออกแบบ สร้าง และดูแลเทคโนโลยีแบบครบวงจร ด้วยประสบการณ์วิศวกรรมกว่า 10 ปี",
+    kicker: "AI House · วิศวกรรมเพื่อโลกจริง",
+    headline: ["AI ที่มองเห็น", "อ่านเป็น และ", "ทำงานได้จริง"],
+    sub: "โคดัสทรีคือ AI House สำหรับโรงงานและสายการผลิต — Vision วิดีโอ ข้อมูล เอกสาร และ Generative Media ออกแบบและสร้างครบวงจรโดยทีมเล็ก ๆ ที่มีประสบการณ์ตั้งแต่ฮาร์ดแวร์ถึงคลาวด์กว่า 10 ปี",
     cta: "คุยกับเรา",
     ctaWorks: "ดูผลงาน",
   },
   marquee: [
-    "AI",
-    "Robotics",
-    "Industrial IoT",
-    "Smart Factory",
-    "Computer Vision",
+    "Vision AI",
+    "Video Analytics",
+    "Document AI",
+    "Predictive AI",
+    "Generative Media",
+    "AI Agents · MCP",
+    "Edge AI",
     "Digital Twin",
-    "Point Cloud",
+    "Industrial IoT",
     "ERP",
-    "Cloud Platforms",
-    "Automation",
   ],
   manifesto: [
-    "ผู้คนคาดหวังจากเทคโนโลยีมากกว่าที่เคย — และไม่ควรต้องใช้งบระดับเอเจนซีเพื่อให้ได้มัน",
-    "เราคือทีมเล็ก ๆ ที่ขยายพลังด้วยเครื่องมือ AI สร้างงานตรงจุดตัดของฮาร์ดแวร์ ซอฟต์แวร์ และดีไซน์ — ประสบการณ์ระดับเอเจนซีใหญ่ ในราคาแบบเพื่อนบ้านที่เป็นมิตร",
+    "โรงงานมีทั้งกล้อง เซ็นเซอร์ และกองเอกสารอยู่แล้ว สิ่งที่ยังขาดคือสิ่งที่เข้าใจมันได้",
+    "โคดัสทรีคือ AI House ที่ลงมือทำแบบวิศวกร — ทีมเล็ก ๆ ที่ขยายพลังด้วยเครื่องมือ AI สร้าง AI ที่ทำงานจริงบนสายการผลิต ในราคาแบบเพื่อนบ้านที่เป็นมิตร",
     "โคดัสทรีทำให้เครื่องจักร ธุรกิจ และผู้คนที่ขับเคลื่อนมัน ฉลาดขึ้น",
   ],
-  pillarsKicker: "สิ่งที่เราทำ",
+  ai: {
+    kicker: "Codustry AI",
+    title: "AI House สำหรับโรงงานและสายการผลิต",
+    sub: "Vision วิดีโอ ข้อมูล เอกสาร และ Generative Media — ติดตั้งเข้ากับกล้อง เครื่องจักร และระบบที่คุณมีอยู่แล้ว และเชื่อมไปจนถึงการลงมือทำจริง ไม่ใช่แค่การแจ้งเตือน",
+    demo: {
+      label: "เดโมสด · สายการผลิตจำลอง",
+      hint: "แตะชิ้นงานเพื่อดูผลวิเคราะห์ · เลื่อนค่า threshold เพื่อดูว่าโมเดลตัดสินใจอย่างไร",
+      disclaimer: "ภาพจำลองเพื่อการสาธิต — งานจริงทำงานบนกล้องของคุณเอง",
+      threshold: "Threshold",
+      modes: [
+        {
+          key: "inspect",
+          label: "ตรวจคุณภาพ",
+          caption:
+            "ตรวจจับตำหนิ — ตรวจทุกชิ้น ชิ้นที่ไม่ผ่านถูกคัดออกจากสายพานอัตโนมัติ",
+        },
+        {
+          key: "count",
+          label: "นับจำนวน",
+          caption:
+            "นับชิ้นงานและอัตราการผลิต — ชิ้นต่อนาทีเข้าสู่บันทึกการผลิตโดยตรง",
+        },
+        {
+          key: "read",
+          label: "อ่านข้อความ",
+          caption:
+            "OCR — อ่านรหัสล็อต ฉลาก ทะเบียนรถ และมิเตอร์ แล้วบันทึกอัตโนมัติ",
+        },
+        {
+          key: "safety",
+          label: "ความปลอดภัย",
+          caption:
+            "โซนอันตราย — มีคนก้าวเข้าโซน สายพานหยุดและทีมได้รับแจ้งเตือนทันที",
+        },
+      ],
+      stats: {
+        units: "ชิ้นงาน",
+        flagged: "คัดออก",
+        rate: "ชิ้น / นาที",
+        alerts: "แจ้งเตือน",
+      },
+      canvas: {
+        ok: "ผ่าน",
+        defect: "ตำหนิ",
+        person: "บุคคล",
+        zone: "โซนอันตราย",
+        paused: "สายพานหยุด",
+        read: "OCR",
+      },
+    },
+    capabilitiesTitle: "สิ่งที่เราสร้างให้โรงงานของคุณ",
+    capabilities: [
+      {
+        key: "vision",
+        title: "Vision AI",
+        description:
+          "ตรวจตำหนิ นับจำนวน วัดขนาด และอ่านข้อความบนสายการผลิต เทรนด้วยชิ้นงานของคุณเองเพียงไม่กี่ตัวอย่าง และรันบน Edge Box ข้างกล้อง",
+        examples: [
+          "ตำหนิผิวงาน",
+          "นับจำนวน",
+          "OCR ฉลากและล็อต",
+          "อ่านทะเบียนรถ",
+        ],
+        color: BRAND.mint,
+      },
+      {
+        key: "video",
+        title: "Video Analytics",
+        description:
+          "เปลี่ยนกล้องวงจรปิดที่มีอยู่ให้เป็นข้อมูล — cycle time คอขวด โซนอันตราย การสวม PPE และไทม์ไลน์เหตุการณ์ที่ย้อนดูได้",
+        examples: ["Cycle time", "PPE และโซนอันตราย", "ย้อนดูเหตุการณ์"],
+        color: BRAND.cyan,
+      },
+      {
+        key: "data",
+        title: "Data & Predictive AI",
+        description:
+          "พยากรณ์และตรวจจับความผิดปกติจากข้อมูลเซ็นเซอร์และการผลิต — การใช้วัตถุดิบ รอบซ่อมบำรุง ความต้องการ และราคา",
+        examples: [
+          "Predictive maintenance",
+          "ความผิดปกติ",
+          "พยากรณ์",
+          "ปรับราคาอัจฉริยะ",
+        ],
+        color: BRAND.amber,
+      },
+      {
+        key: "document",
+        title: "Document AI",
+        description:
+          "ใบเสร็จ ใบกำกับภาษี ใบส่งของ และเอกสารขนส่ง อ่านเป็นข้อมูลพร้อมใช้ ตรวจโดยคน แล้วบันทึกเข้า ERP",
+        examples: ["ไทยและอังกฤษ", "ใบกำกับภาษี", "ใบส่งของ"],
+        color: BRAND.indigo,
+      },
+      {
+        key: "generative",
+        title: "Generative Media",
+        description:
+          "ภาพสินค้า ภาพแคตตาล็อก และวิดีโอสั้น สร้างตรงแบรนด์ในระดับทั้งแคตตาล็อก — สำหรับธุรกิจที่ผลิตของจริง",
+        examples: ["ภาพสินค้า", "วิดีโอ", "สไตล์ล็อกตามแบรนด์"],
+        color: BRAND.pink,
+      },
+      {
+        key: "agents",
+        title: "AI Agents",
+        description:
+          "ผู้ช่วย AI ที่ถามและทำงานกับข้อมูลธุรกิจของคุณผ่าน MCP — ถาม Claude หรือ ChatGPT เรื่องสต็อก ยอดขาย หรือไซโล แล้วได้ร่างเอกสารกลับมารออนุมัติ",
+        examples: ["MCP", "Claude · ChatGPT", "คนอนุมัติทุกครั้ง"],
+        color: BRAND.mint,
+      },
+    ],
+    proofTitle: "ทำงานจริงอยู่แล้วในผลิตภัณฑ์ของเรา",
+    proofSub: "ไม่ใช่เดโม — แต่เป็น AI ในผลิตภัณฑ์ที่เราสร้างและดูแลเองทุกวัน",
+    proof: [
+      {
+        product: "REDBLU AutoScale",
+        color: BRAND.mint,
+        image: "/images/works/autoscale.webp",
+        href: "https://redblu.io",
+        what: "กล้องและ OCR อ่านทะเบียนรถและบัตรชั่งที่เครื่องชั่งรถบรรทุก แล้วซิงก์เข้า ERP ของโรงงาน",
+        tags: ["Vision AI", "OCR"],
+      },
+      {
+        product: "REDBLU SiloScale",
+        color: BRAND.cyan,
+        image: "/images/works/redblu.webp",
+        href: "https://redblu.io",
+        what: "AI ประมาณการการเติมและการใช้ไซโลทุกครั้งจากข้อมูลเซ็นเซอร์แบบเรียลไทม์ และอ่านใบส่งของเพื่อจับคู่ข้อมูล",
+        tags: ["Predictive AI", "Document AI"],
+      },
+      {
+        product: "Tonbab AI",
+        color: BRAND.indigo,
+        image: "/images/works/tonbab.webp",
+        href: "https://tonbab.com",
+        what: "สแกนใบเสร็จและใบกำกับภาษีเป็นร่างเอกสารที่ตรวจแล้ว และนับท่อ เหล็กเส้น หรือกล่องจากภาพถ่ายเดียว",
+        tags: ["Document AI", "Vision AI"],
+      },
+      {
+        product: "Safety Monitor",
+        color: BRAND.amber,
+        what: "กล้องความลึก ZED พร้อมระบบตรวจจับวัตถุบน Edge เฝ้าโซนอันตรายและแจ้งเตือนผ่าน MQTT",
+        tags: ["Vision AI", "Edge"],
+      },
+      {
+        product: "Tonbab & REDBLU APIs",
+        color: BRAND.pink,
+        what: "API สาธารณะพร้อม MCP connector ให้ผู้ช่วย AI อ่านและร่างเอกสารใน ERP และข้อมูลโรงงานได้",
+        tags: ["AI agents", "MCP"],
+      },
+    ],
+    edgeTitle: "วิธีใหม่ในการลงทุน AI สำหรับอุตสาหกรรม",
+    edge: [
+      {
+        title: "จากกล้องถึงใบแจ้งหนี้ ทีมเดียวจบ",
+        description:
+          "เราจัดหากล้อง สร้างโมเดล และเป็นผู้สร้าง ERP ที่รับผลลัพธ์ ไม่ต้องประสานงานกับผู้ขายสามราย",
+      },
+      {
+        title: "พิสูจน์แล้วในผลิตภัณฑ์ของเราเอง",
+        description:
+          "ทุกความสามารถในหน้านี้ทำงานอยู่ในซอฟต์แวร์ที่เราดูแลเอง — เราคือลูกค้ารายแรกของตัวเอง",
+      },
+      {
+        title: "เริ่มจากสายการผลิตเดียว",
+        description:
+          "ทดลองแบบเจาะจงบนสายการผลิตหรือกระบวนการเดียว เห็นผลบนข้อมูลจริงของคุณก่อนขยาย",
+      },
+      {
+        title: "ออกแบบเพื่อไทย ราคาเพื่อนบ้าน",
+        description:
+          "ติดตั้งในโรงงานหรือบนคลาวด์ ภาษาไทยและอังกฤษ ใส่ใจ PDPA — ราคาสำหรับผู้ผลิตไทย ไม่ใช่องค์กรระดับโลก",
+      },
+    ],
+  },
+  pillarsKicker: "งานวิศวกรรม",
   pillarsTitle:
-    "งานส่วนใหญ่ไม่ต้องซื้อเครื่องจักรใหม่ แค่ต้องทำให้ของเดิมสื่อสารกันได้",
+    "AI จะดีได้ ต้องมีกล้อง เครื่องจักร และระบบรอบตัวที่ดีด้วย — และเราสร้างสิ่งเหล่านั้นเองทั้งหมด",
   pillars: [
     {
       title: "Industrial IoT และ Smart Factory",
@@ -474,12 +876,6 @@ const th: HomeContent = {
       color: BRAND.indigo,
     },
     {
-      title: "Computer Vision และ AI ความปลอดภัย",
-      description:
-        "ระบบตรวจจับวัตถุและมอนิเตอร์ความปลอดภัยหน้างาน — ให้กล้องเฝ้าจุดเสี่ยงแทนคน",
-      color: BRAND.mint,
-    },
-    {
       title: "Digital Twin, Point Cloud และ 3D Perception",
       description:
         "เราสแกนโรงงานและหน้างานให้เป็น Point Cloud ความละเอียดสูง แล้วแปลงเป็น Digital Twin ที่วัดระยะ วางแผน และจำลองการทำงานได้จริง — ตรวจสอบแบบ as-built ตรวจการชนกันของงานระบบ และคำนวณปริมาตร โดยไม่ต้องกลับเข้าหน้างานซ้ำ ทำงานบนกล้อง Stereolabs และ LiDAR ที่เราเป็นตัวแทนจำหน่าย ทั้งชุดอุปกรณ์และซอฟต์แวร์จึงมาจากทีมเดียวกัน",
@@ -501,8 +897,8 @@ const th: HomeContent = {
       name: "REDBLU (เรดบลู)",
       tagline: "Ecosystem สำหรับอุตสาหกรรมคอนกรีต",
       description:
-        "Ecosystem ที่เชื่อมโรงงานคอนกรีตผสมเสร็จเข้าด้วยกัน — SiloScale ส่งข้อมูลน้ำหนัก อุณหภูมิ และแรงดันของไซโลขึ้นคลาวด์แบบเรียลไทม์ พร้อมระบบมอนิเตอร์และควบคุมที่ร้อยทั้งลานเข้าด้วยกัน เกิดในธุรกิจครอบครัวคอนกรีตผสมเสร็จ สร้างเพื่อทั้งอุตสาหกรรม",
-      tags: ["Industrial IoT", "Smart Factory", "SvelteKit", "Cloud"],
+        "Ecosystem ที่เชื่อมโรงงานคอนกรีตผสมเสร็จเข้าด้วยกัน วันนี้อยู่บนแพลตฟอร์มเดียว — REDBLU ID เดียว แอปเดียว และ API สาธารณะพร้อม MCP connector SiloScale ส่งข้อมูลน้ำหนัก อุณหภูมิ และแรงดันของไซโลแบบเรียลไทม์ พร้อม AI ที่ประมาณการการเติมและการใช้ทุกครั้ง และอ่านใบส่งของ ส่วน TeleScraper และ AutoScraper รายงานชั่วโมงเครื่องและการหยุดเครื่อง เกิดในธุรกิจครอบครัวคอนกรีตผสมเสร็จ สร้างเพื่อทั้งอุตสาหกรรม",
+      tags: ["Industrial IoT", "AI ประมาณการ", "API · MCP", "Cloud"],
       href: "https://redblu.io",
       color: BRAND.cyan,
       image: "/images/works/redblu.webp",
@@ -513,12 +909,12 @@ const th: HomeContent = {
       name: "REDBLU AutoScale",
       tagline: "ระบบชั่งน้ำหนักรถบรรทุกอัตโนมัติ สำหรับทุกโรงงาน",
       description:
-        "กล้องและ OCR อ่านทะเบียนและบัตรชั่งอัตโนมัติ ซิงก์เข้า ERP เดิมได้ทันที — ไม่ต้องจดสมุดที่หน้าโรงงานอีกต่อไป เกิดในลานคอนกรีตในฐานะส่วนหนึ่งของ ecosystem REDBLU และใช้ได้กับทุกโรงงานที่มีเครื่องชั่งรถบรรทุก ทั้งเกษตร เหล็ก ของเสีย เหมือง และโลจิสติกส์",
+        "กล้องและ OCR อ่านทะเบียนและบัตรชั่งอัตโนมัติ ซิงก์เข้า ERP เดิมได้ทันที — ไม่ต้องจดสมุดที่หน้าโรงงานอีกต่อไป ทุกใบชั่งมี QR สำหรับตรวจสอบย้อนกลับ และตรวจรับเหล็กได้ทีละมัด เกิดในลานคอนกรีตในฐานะส่วนหนึ่งของ REDBLU และใช้ได้กับทุกโรงงานที่มีเครื่องชั่งรถบรรทุก ทั้งเกษตร เหล็ก ของเสีย เหมือง และโลจิสติกส์",
       tags: [
         "AI · OCR",
         "Computer Vision",
         "เครื่องชั่งรถบรรทุก",
-        "เชื่อม ERP",
+        "QR ตรวจสอบย้อนกลับ",
       ],
       href: "https://redblu.io",
       color: BRAND.mint,
@@ -530,10 +926,10 @@ const th: HomeContent = {
       name: "Tonbab (ต้นแบบ) ERP",
       tagline: "ERP ครบวงจร ออกแบบเพื่อธุรกิจไทย",
       description:
-        "จัดซื้อ สต็อก การผลิต บุคคล หน้าร้าน แชท งานขาย บริการหลังการขาย และคลังความรู้ของบริษัท — 7 โมดูลและ 3 แอปคีออสก์หน้างาน ในฐานข้อมูลเดียว ภาษาไทยและอังกฤษ ใช้ได้ทุกอุปกรณ์ ออกแบบตามวิธีทำงานจริงของธุรกิจไทย ทั้ง PromptPay, LINE, ประกวดราคา e-GP, ประเภทการลาตามกฎหมายแรงงานไทย และเอกสารภาษาไทย สมัครใช้เองได้พร้อมแพ็กเกจฟรี และเชื่อมต่อกับ Claude และ ChatGPT ผ่าน AI connector ของตัวเอง",
+        "จัดซื้อ สต็อก การผลิต บุคคลและเงินเดือน หน้าร้าน แชท งานขาย บริการหลังการขาย บัญชีไทย และคลังความรู้ของบริษัท — 7 โมดูลและ 3 แอปคีออสก์หน้างาน ในฐานข้อมูลเดียว ภาษาไทยและอังกฤษ ใช้ได้ทุกอุปกรณ์ Tonbab AI มีให้ในทุกแพ็กเกจ: สแกนใบเสร็จและใบกำกับภาษีเป็นร่างเอกสาร และนับท่อ เหล็กเส้น หรือกล่องจากภาพถ่ายเดียว สมัครใช้เองได้พร้อมแพ็กเกจฟรี และเชื่อมต่อกับ Claude และ ChatGPT ผ่าน MCP connector ของตัวเอง",
       tags: [
         "ERP ครบวงจร",
-        "POS · CRM · HR",
+        "Tonbab AI",
         "PromptPay · LINE",
         "AI connector (MCP)",
       ],
@@ -581,7 +977,7 @@ const th: HomeContent = {
       name: "Khao Pad",
       tagline: "แพลตฟอร์มเว็บไซต์โอเพนซอร์ส",
       description:
-        "แพลตฟอร์มเว็บไซต์สัญญาอนุญาต MIT สำหรับ Cloudflare — CMS, SEO, analytics และฟอร์ม บน Workers, D1, R2 และ KV เว็บไซต์นี้ก็รันด้วยมัน",
+        "แพลตฟอร์มเว็บไซต์สัญญาอนุญาต MIT สำหรับ Cloudflare — CMS, SEO, analytics และฟอร์ม บน Workers, D1, R2 และ KV ใช้รันเว็บไซต์นี้ tonbab.com และเว็บไซต์ลูกค้าอย่าง Dr.Vakuum และ Kinetic Engineering",
       tags: ["Open source", "Cloudflare", "SvelteKit"],
       href: "https://github.com/codustry/khaopad",
       color: BRAND.mint,

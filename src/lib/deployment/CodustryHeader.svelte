@@ -25,7 +25,9 @@
 	const locale = $derived.by(() => toLocale(rawLocale));
 
 	// Work, About and Careers are real pages; the rest are homepage sections.
+	// AI leads: it's the headline offer (AI House positioning).
 	const sections = $derived.by(() => [
+		{ label: m.nav_ai(), href: localePath(locale, '/') + '#ai' },
 		{ label: m.nav_work(), href: localePath(locale, '/work') },
 		{ label: m.nav_about(), href: localePath(locale, '/about') },
 		{ label: m.nav_services(), href: localePath(locale, '/') + '#services' },

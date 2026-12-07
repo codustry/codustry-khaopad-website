@@ -38,8 +38,8 @@ export const load: PageServerLoad = async ({
   const seo: PageSeo = {
     title:
       locale === "th"
-        ? `${siteName} — ทีมเล็ก ๆ ที่สร้างเทคโนโลยีระดับใหญ่`
-        : `${siteName} — A small team building big technology`,
+        ? `${siteName} — AI House สำหรับโรงงานและสายการผลิต`
+        : `${siteName} — AI House for factories and production lines`,
     canonical,
     locale,
     alternates,

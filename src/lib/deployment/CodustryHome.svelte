@@ -16,6 +16,7 @@
 	import { toLocale } from '$lib/i18n';
 	import { homeContent, BRAND } from '$lib/marketing/content';
 	import type { HomePageProps } from '$lib/components/www/chrome';
+	import AiHouseSection from './AiHouseSection.svelte';
 
 	let { data }: HomePageProps = $props();
 	const locale = $derived.by(() => toLocale(data.locale));
@@ -47,12 +48,14 @@
 	);
 	// Sparse, asymmetric placement (vw/vh percentages) + per-thumb drift depth.
 	const thumbLayout = [
-		{ x: 4, y: 12, w: 15, depth: 0.6 },
-		{ x: 78, y: 8, w: 17, depth: 1.0 },
-		{ x: 86, y: 58, w: 13, depth: 0.5 },
-		{ x: 8, y: 66, w: 14, depth: 0.9 },
-		{ x: 62, y: 76, w: 15, depth: 0.7 },
-		{ x: 30, y: 4, w: 12, depth: 0.4 },
+		// Placed around the text column (kicker → sub run ~18–80vh on the left)
+		// so no thumb ever sits under copy.
+		{ x: 3, y: 2, w: 12, depth: 0.6 },
+		{ x: 77, y: 5, w: 16, depth: 1.0 },
+		{ x: 86, y: 40, w: 11, depth: 0.5 },
+		{ x: 72, y: 30, w: 10, depth: 0.9 },
+		{ x: 50, y: 84, w: 13, depth: 0.7 },
+		{ x: 30, y: 2, w: 10, depth: 0.4 },
 	];
 
 	let magneticBtn: HTMLAnchorElement | undefined = $state();
@@ -71,6 +74,8 @@
 		let w = 0,
 			h = 0;
 		const pointer = { x: -9999, y: -9999 };
+		// Vision reticle: an eased detection box that tracks the pointer.
+		const ret = { x: 0, y: 0, a: 0 };
 		let t = 0;
 		type Tile = { x: number; y: number; color: string; phase: number };
 		let tiles: Tile[] = [];
@@ -106,7 +111,8 @@
 				const dist = Math.hypot(tile.x - pointer.x, tile.y - pointer.y);
 				const near = Math.max(0, 1 - dist / 200);
 				const breathe = 0.5 + 0.5 * Math.sin(t * 1.1 + tile.phase * Math.PI * 2);
-				const alpha = 0.05 + breathe * 0.04 + near * 0.75;
+				// ×0.45 = the old 55% white veil, now that the canvas sits above it.
+				const alpha = (0.05 + breathe * 0.04 + near * 0.75) * 0.45;
 				const size = 4 + near * 10;
 				ctx!.save();
 				ctx!.translate(tile.x, tile.y);
@@ -118,7 +124,67 @@
 				ctx!.fill();
 				ctx!.restore();
 			}
+			drawReticle();
 			raf = requestAnimationFrame(frame);
+		}
+
+		function drawReticle() {
+			const inside = pointer.x > -999;
+			if (inside && ret.a === 0) {
+				ret.x = pointer.x;
+				ret.y = pointer.y;
+			}
+			ret.a += ((inside ? 1 : 0) - ret.a) * 0.12;
+			if (ret.a < 0.02) {
+				ret.a = 0;
+				return;
+			}
+			ret.x += (pointer.x - ret.x) * 0.16;
+			ret.y += (pointer.y - ret.y) * 0.16;
+			const c = ctx!;
+			const s = 92 + Math.sin(t * 2.2) * 6;
+			const x = ret.x - s / 2,
+				y = ret.y - s / 2,
+				l = 14;
+			c.save();
+			c.globalAlpha = ret.a * 0.8;
+			c.strokeStyle = '#181C38';
+			c.lineWidth = 1.5;
+			c.beginPath();
+			c.moveTo(x, y + l);
+			c.lineTo(x, y);
+			c.lineTo(x + l, y);
+			c.moveTo(x + s - l, y);
+			c.lineTo(x + s, y);
+			c.lineTo(x + s, y + l);
+			c.moveTo(x + s, y + s - l);
+			c.lineTo(x + s, y + s);
+			c.lineTo(x + s - l, y + s);
+			c.moveTo(x + l, y + s);
+			c.lineTo(x, y + s);
+			c.lineTo(x, y + s - l);
+			c.moveTo(ret.x - 5, ret.y);
+			c.lineTo(ret.x + 5, ret.y);
+			c.moveTo(ret.x, ret.y - 5);
+			c.lineTo(ret.x, ret.y + 5);
+			c.stroke();
+			c.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+			const conf = (0.9 + 0.08 * (0.5 + 0.5 * Math.sin(t * 0.7))).toFixed(2);
+			const label = `VISION ${conf}`;
+			const tw = c.measureText(label).width + 10;
+			c.fillStyle = '#5AEDC5';
+			c.fillRect(x, y - 17, tw, 15);
+			c.fillStyle = '#181C38';
+			c.textBaseline = 'middle';
+			c.fillText(label, x + 5, y - 9.5);
+			c.globalAlpha = ret.a * 0.45;
+			c.textBaseline = 'top';
+			c.fillText(
+				`x ${String(Math.round(ret.x)).padStart(4, '0')} · y ${String(Math.round(ret.y)).padStart(4, '0')}`,
+				x,
+				y + s + 6,
+			);
+			c.restore();
 		}
 
 		function onMove(e: PointerEvent) {
@@ -311,6 +377,35 @@
 						scrollTrigger: { trigger: '.manifesto-line', start: 'top 80%' },
 					});
 
+					// ── Scroll progress hairline ──
+					gsap.fromTo(
+						'.scroll-progress',
+						{ scaleX: 0 },
+						{
+							scaleX: 1,
+							ease: 'none',
+							scrollTrigger: { start: 0, end: 'max', scrub: 0.3 },
+						},
+					);
+
+					// ── AI section: product cards + capability rows cascade in ──
+					gsap.from('.ai-product', {
+						y: 40,
+						autoAlpha: 0,
+						duration: 0.8,
+						ease: 'power3.out',
+						stagger: 0.1,
+						scrollTrigger: { trigger: '.ai-products', start: 'top 82%' },
+					});
+					gsap.from('.ai-cap-row', {
+						y: 32,
+						autoAlpha: 0,
+						duration: 0.6,
+						ease: 'power2.out',
+						stagger: 0.08,
+						scrollTrigger: { trigger: '.ai-caps', start: 'top 82%' },
+					});
+
 					// ── Generic scroll reveals ──
 					for (const el of gsap.utils.toArray<HTMLElement>('.reveal-up')) {
 						gsap.from(el, {
@@ -441,11 +536,14 @@
 </script>
 
 <div class="home bg-white text-[#181C38]">
+	<!-- Scroll progress — brand-gradient hairline (scaled by GSAP; stays hidden without motion) -->
+	<div
+		class="scroll-progress pointer-events-none fixed inset-x-0 top-0 z-[60] h-[2px] origin-left"
+		style="transform: scaleX(0); background: linear-gradient(90deg, #5AEDC5, #25CBFF, #4F65F1, #FA8098)"
+		aria-hidden="true"
+	></div>
 	<!-- ═══ HERO — the work drifts behind the statement ═══ -->
 	<section class="hero relative flex min-h-[92svh] items-center overflow-hidden">
-		<!-- Interactive diamond lattice — quiet ink dots that bloom brand colors near the pointer -->
-		<canvas bind:this={heroCanvas} class="absolute inset-0 h-full w-full" aria-hidden="true"
-		></canvas>
 		<!-- Drifting work thumbnails -->
 		<div class="absolute inset-0" aria-hidden="true">
 			{#each heroThumbs as thumb, i (thumb.key)}
@@ -455,12 +553,15 @@
 					alt=""
 					loading="eager"
 					data-depth={l.depth}
-					class="hero-thumb absolute rounded-md opacity-90 shadow-sm will-change-transform"
+					class={`hero-thumb absolute rounded-md opacity-90 shadow-sm will-change-transform ${l.y > 10 ? 'hidden md:block' : ''}`}
 					style={`left:${l.x}vw; top:${l.y}vh; width:${l.w}vw; min-width:7rem;`}
 				/>
 			{/each}
 			<div class="absolute inset-0 bg-white/55"></div>
 		</div>
+		<!-- Interactive diamond lattice — quiet ink dots that bloom brand colors near the pointer -->
+		<canvas bind:this={heroCanvas} class="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true"
+		></canvas>
 
 		<div class="relative z-10 mx-auto w-full max-w-7xl px-6 py-24">
 			<p class="hero-kicker mb-8 text-xs font-medium tracking-[0.25em] uppercase text-[#181C38]/50">
@@ -530,6 +631,9 @@
 			</p>
 		{/each}
 	</section>
+
+	<!-- ═══ CODUSTRY AI — our AI products, live demo, what we build ═══ -->
+	<AiHouseSection ai={c.ai} />
 
 	<!-- ═══ WORKS — editorial rows ═══ -->
 	<section id="works" class="mx-auto max-w-7xl px-6 py-24 md:py-32">
