@@ -139,3 +139,10 @@
     font-family: var(--font-display);
   }
 }
+
+/* Thai has stacked vowel and tone marks; the wide letter-spacing used for
+   small-caps kickers (tracking-[0.12em]…[0.25em]) pulls them apart and reads
+   as broken glyphs. Keep the look for Latin, tighten it on Thai pages. */
+:lang(th) [class*="tracking-[0."] {
+  letter-spacing: 0.03em;
+}
