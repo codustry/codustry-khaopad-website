@@ -7,6 +7,7 @@
 	 */
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';
+	import { legalLinks } from '$lib/marketing/legal';
 	import Logo from '$lib/marketing/Logo.svelte';
 	import { homeContent } from '$lib/marketing/content';
 	import type { SiteFooterProps } from '$lib/components/www/chrome';
@@ -118,7 +119,15 @@
 		<div
 			class="mt-14 flex flex-col items-center justify-between gap-3 border-t border-[#181C38]/10 pt-6 text-xs text-[#181C38]/45 sm:flex-row"
 		>
-			<p>{m.footer_copyright({ year: new Date().getFullYear().toString() })}</p>
+			<p class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 sm:justify-start">
+				<span>{m.footer_copyright({ year: new Date().getFullYear().toString() })}</span>
+				<a href={localePath(locale, '/privacy-policy')} class="hover:text-[#181C38]"
+					>{legalLinks(locale).privacy}</a
+				>
+				<a href={localePath(locale, '/terms-of-service')} class="hover:text-[#181C38]"
+					>{legalLinks(locale).terms}</a
+				>
+			</p>
 			<!-- The quiet tech flex: our platform + the AI tools that helped. -->
 			<p class="text-center sm:text-right">
 				<a
