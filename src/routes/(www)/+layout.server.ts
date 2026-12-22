@@ -1,3 +1,4 @@
+import { HAS_CODE_PRIVACY_PAGE } from "$lib/marketing/legal";
 import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
 import { loadNavigation, navItemHref } from "$lib/server/content/navigation";
 import type { Locale } from "$lib/server/content/types";
@@ -24,9 +25,12 @@ export const load: LayoutServerLoad = async ({
   const privacyPage = await locals.content
     .getPageBySlug("privacy-policy")
     .catch(() => null);
+  // Codustry: the privacy policy is a code route
+  // (src/routes/(www)/[locale]/privacy-policy), so it always exists.
   const hasPrivacyPage =
-    !!privacyPage &&
-    (privacyPage as { status?: string }).status === "published";
+    HAS_CODE_PRIVACY_PAGE ||
+    (!!privacyPage &&
+      (privacyPage as { status?: string }).status === "published");
 
   // v1.7b: pre-resolve the primary + footer menus into render-ready
   // arrays so the layout's header/footer can iterate without doing
