@@ -271,12 +271,12 @@ const en: HomeContent = {
         key: "data",
         title: "Data & predictive AI",
         description:
-          "Forecasts and anomaly detection on sensor and production data — material use, maintenance windows, demand and pricing.",
+          "Forecasts and anomaly detection on sensor and production data — material use, maintenance windows, quality drift and demand.",
         examples: [
           "Predictive maintenance",
           "Anomalies",
           "Forecasting",
-          "Price optimisation",
+          "Energy use",
         ],
         color: BRAND.amber,
       },
@@ -749,12 +749,12 @@ const th: HomeContent = {
         key: "data",
         title: "Data & Predictive AI",
         description:
-          "พยากรณ์และตรวจจับความผิดปกติจากข้อมูลเซ็นเซอร์และการผลิต — การใช้วัตถุดิบ รอบซ่อมบำรุง ความต้องการ และราคา",
+          "พยากรณ์และตรวจจับความผิดปกติจากข้อมูลเซ็นเซอร์และการผลิต — การใช้วัตถุดิบ รอบซ่อมบำรุง คุณภาพที่เบี่ยงเบน และความต้องการ",
         examples: [
           "Predictive maintenance",
           "ความผิดปกติ",
           "พยากรณ์",
-          "ปรับราคาอัจฉริยะ",
+          "การใช้พลังงาน",
         ],
         color: BRAND.amber,
       },
