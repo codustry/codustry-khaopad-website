@@ -893,7 +893,7 @@ export interface WebhookRecord {
   id: string;
   label: string;
   url: string;
-  /** HMAC-SHA256 signing key. Sent in `X-Khaopad-Signature` header. */
+  /** HMAC-SHA256 signing key for `Khaopad-Signature` (v2) and `X-Khaopad-Signature` (legacy). */
   secret: string;
   events: WebhookEvent[];
   enabled: boolean;

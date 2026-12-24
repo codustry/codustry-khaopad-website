@@ -32,10 +32,65 @@ On the Khao Pad side:
 2. `/admin/settings/connections` (admin+) shows pairing status, the
    endpoint URL, and the latest sync activity.
 
-Until `TONBAB_WEBHOOK_SECRET` is stored, the endpoint answers **503
-`SYNC_NOT_CONFIGURED`**.
+Until `TONBAB_INBOUND_SECRET` or `TONBAB_WEBHOOK_SECRET` is stored, the
+endpoint answers **503 `SYNC_NOT_CONFIGURED`**.
+
+**Moving to signature v2.** `TONBAB_INBOUND_SECRET` (same **Tonbab
+sync** group) keys the timestamped `Tonbab-Signature` header described
+below. While only `TONBAB_WEBHOOK_SECRET` is stored, it keys v2 as well
+(raw string, UTF-8), so a sender can switch headers before re-pairing.
+Once `TONBAB_WEBHOOK_SECRET` is removed, legacy `X-Tonbab-Signature`
+pushes are refused with **401 `SIGNATURE_V2_REQUIRED`**.
 
 ## Signature computation
+
+### Preferred: `Tonbab-Signature` (v2, timestamped)
+
+```
+Tonbab-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>
+```
+
+- Key material: the webhook secret's **UTF-8 bytes**, exactly as
+  stored (no base64 decoding). This is the same scheme Tonbab already
+  uses for its own outbound webhooks.
+- Message: the decimal timestamp, a literal `.`, then the raw request
+  body bytes exactly as sent.
+- Digest: lowercase hex. Several `v1=` entries may be sent during a
+  secret rotation; one match is enough.
+- Khao Pad rejects a timestamp more than **5 minutes** from its own
+  clock (`STALE_SIGNATURE`), so a captured request cannot be replayed
+  later. Keep the sender's clock in sync (NTP).
+- When this header is present it is authoritative: a bad or stale v2
+  signature is rejected even if a valid legacy header is also sent.
+
+Example (Node):
+
+```js
+import { createHmac } from "node:crypto";
+
+const secret = process.env.TONBAB_WEBHOOK_SECRET; // exactly as minted
+const body = JSON.stringify(payload); // send THESE exact bytes
+const t = Math.floor(Date.now() / 1000);
+const v1 = createHmac("sha256", secret).update(`${t}.${body}`).digest("hex");
+
+await fetch("https://shop.example.com/api/sync/tonbab", {
+  method: "POST",
+  headers: {
+    "content-type": "application/json",
+    "tonbab-signature": `t=${t},v1=${v1}`,
+  },
+  body,
+});
+```
+
+### Legacy: `X-Tonbab-Signature` (v1, deprecated)
+
+Accepted only when `Tonbab-Signature` is absent, and logged once per
+isolate as deprecated. It has no timestamp, so a captured request can
+be replayed; the endpoint's idempotency on (source, external id) limits
+what a replay can do, but senders should move to v2.
+
+Legacy details (unchanged):
 
 Header: `X-Tonbab-Signature`.
 
@@ -230,13 +285,15 @@ pushes and resend.
 
 Failure responses:
 
-| Status | Code                                      | Meaning                                |
-| ------ | ----------------------------------------- | -------------------------------------- |
-| 503    | `NO_PLATFORM`                             | D1 binding unavailable                 |
-| 503    | `SYNC_NOT_CONFIGURED`                     | `TONBAB_WEBHOOK_SECRET` not stored yet |
-| 401    | `MISSING_SIGNATURE` / `INVALID_SIGNATURE` | HMAC absent or wrong                   |
-| 400    | `INVALID_JSON` / `MALFORMED_PAYLOAD`      | Signed but unusable envelope           |
-| 413    | `BATCH_TOO_LARGE`                         | Over 100 orders or 200 items/order     |
+| Status | Code                                      | Meaning                                                            |
+| ------ | ----------------------------------------- | ------------------------------------------------------------------ |
+| 503    | `NO_PLATFORM`                             | D1 binding unavailable                                             |
+| 503    | `SYNC_NOT_CONFIGURED`                     | neither `TONBAB_INBOUND_SECRET` nor `TONBAB_WEBHOOK_SECRET` stored |
+| 401    | `MISSING_SIGNATURE` / `INVALID_SIGNATURE` | HMAC absent or wrong                                               |
+| 401    | `MALFORMED_SIGNATURE` / `STALE_SIGNATURE` | v2 header unparseable, or `t` more than 5 minutes off              |
+| 401    | `SIGNATURE_V2_REQUIRED`                   | legacy header sent but only the inbound secret is stored           |
+| 400    | `INVALID_JSON` / `MALFORMED_PAYLOAD`      | Signed but unusable envelope                                       |
+| 413    | `BATCH_TOO_LARGE`                         | Over 100 orders or 200 items/order                                 |
 
 Per-order failures (unknown SKU, order not found, invalid refund) are
 `results` entries with `ok: false` — never a non-200. Tonbab should
