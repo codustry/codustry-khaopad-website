@@ -1211,5 +1211,22 @@
   "admin_media_choose_files": "เลือกไฟล์",
   "admin_media_alt_single": "ข้อความแทนรูป (ใช้เมื่ออัปโหลดรูปเดียว)",
   "admin_media_upload_done": "อัปโหลดแล้ว",
-  "admin_media_empty_title": "ยังไม่มีไฟล์"
+  "admin_media_empty_title": "ยังไม่มีไฟล์",
+  "cms_api_scope_all_read": "เนื้อหาที่เผยแพร่ทั้งหมด (อ่าน)",
+  "cms_api_scope_articles_read": "อ่านบทความ",
+  "cms_api_scope_categories_read": "อ่านหมวดหมู่",
+  "cms_api_scope_tags_read": "อ่านแท็ก",
+  "cms_api_scope_pages_read": "อ่านหน้าเพจ",
+  "cms_api_scope_articles_write": "สร้างและแก้ไขบทความ",
+  "cms_api_scope_pages_write": "สร้างและแก้ไขหน้าเพจ",
+  "cms_api_scope_orders_read": "อ่านคำสั่งซื้อ",
+  "cms_api_scope_orders_write": "อัปเดตคำสั่งซื้อ",
+  "cms_api_scope_fulfillments_write": "บันทึกการจัดส่ง",
+  "cms_api_scope_products_read": "อ่านสินค้า",
+  "cms_api_scope_products_write": "สร้างและแก้ไขสินค้า",
+  "cms_api_scope_inventory_read": "อ่านสต็อก",
+  "cms_api_scope_inventory_write": "ตั้งจำนวนสต็อก",
+  "cms_api_scope_customers_read": "ดูข้อมูลลูกค้า (ชื่อ อีเมล ที่อยู่)",
+  "cms_api_keys_scopes_content_write": "แก้ไขเนื้อหา",
+  "cms_api_keys_scopes_content_write_help": "ให้คีย์แก้ไขบทความและหน้าเพจได้ ให้เฉพาะเครื่องมือที่ไว้ใจ *:read ไม่ครอบคลุมสิทธิ์เหล่านี้"
 }

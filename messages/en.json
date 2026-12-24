@@ -1211,5 +1211,22 @@
   "admin_media_choose_files": "Choose files",
   "admin_media_alt_single": "Alt text (applies when uploading one image)",
   "admin_media_upload_done": "Uploaded",
-  "admin_media_empty_title": "No files yet"
+  "admin_media_empty_title": "No files yet",
+  "cms_api_scope_all_read": "All published content (read)",
+  "cms_api_scope_articles_read": "Read articles",
+  "cms_api_scope_categories_read": "Read categories",
+  "cms_api_scope_tags_read": "Read tags",
+  "cms_api_scope_pages_read": "Read pages",
+  "cms_api_scope_articles_write": "Create and edit articles",
+  "cms_api_scope_pages_write": "Create and edit pages",
+  "cms_api_scope_orders_read": "Read orders",
+  "cms_api_scope_orders_write": "Update orders",
+  "cms_api_scope_fulfillments_write": "Mark orders shipped",
+  "cms_api_scope_products_read": "Read products",
+  "cms_api_scope_products_write": "Create and edit products",
+  "cms_api_scope_inventory_read": "Read stock",
+  "cms_api_scope_inventory_write": "Set stock counts",
+  "cms_api_scope_customers_read": "See customer details (names, emails, addresses)",
+  "cms_api_keys_scopes_content_write": "Content editing",
+  "cms_api_keys_scopes_content_write_help": "Lets the key change articles and pages. Grant only to tools you trust; *:read never includes these."
 }

@@ -5,7 +5,7 @@
 	import { PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
 	import { KeyRound } from '@lucide/svelte';
 	import type { ApiKeyRecord } from '$lib/server/content/types';
-	import { isAdminScope, type ApiKeyScope } from '$lib/api-scopes';
+	import { isAdminScope, isContentWriteScope, type ApiKeyScope } from '$lib/api-scopes';
 
 	let {
 		data,
@@ -26,7 +26,13 @@
 			id: 'content',
 			label: m.cms_api_keys_scopes_content(),
 			help: null,
-			scopes: data.knownScopes.filter((s) => !isAdminScope(s)),
+			scopes: data.knownScopes.filter((s) => !isAdminScope(s) && !isContentWriteScope(s)),
+		},
+		{
+			id: 'content_write',
+			label: m.cms_api_keys_scopes_content_write(),
+			help: m.cms_api_keys_scopes_content_write_help(),
+			scopes: data.knownScopes.filter((s) => isContentWriteScope(s)),
 		},
 		{
 			id: 'admin',
@@ -35,6 +41,25 @@
 			scopes: data.knownScopes.filter((s) => isAdminScope(s)),
 		},
 	]);
+
+	/** Plain-language label per scope (TH/EN); the code stays visible. */
+	const SCOPE_LABEL: Record<ApiKeyScope, () => string> = {
+		'*:read': m.cms_api_scope_all_read,
+		'articles:read': m.cms_api_scope_articles_read,
+		'categories:read': m.cms_api_scope_categories_read,
+		'tags:read': m.cms_api_scope_tags_read,
+		'pages:read': m.cms_api_scope_pages_read,
+		'articles:write': m.cms_api_scope_articles_write,
+		'pages:write': m.cms_api_scope_pages_write,
+		'orders:read': m.cms_api_scope_orders_read,
+		'orders:write': m.cms_api_scope_orders_write,
+		'fulfillments:write': m.cms_api_scope_fulfillments_write,
+		'products:read': m.cms_api_scope_products_read,
+		'products:write': m.cms_api_scope_products_write,
+		'inventory:read': m.cms_api_scope_inventory_read,
+		'inventory:write': m.cms_api_scope_inventory_write,
+		'customers:read': m.cms_api_scope_customers_read
+	};
 
 	let createOpen = $state(false);
 
@@ -215,7 +240,8 @@
 										class="inline-flex items-center gap-1.5 rounded-md border border-input px-2 py-1 text-xs"
 									>
 										<input type="checkbox" name="scopes" value={scope} class="h-3.5 w-3.5" />
-										<code>{scope}</code>
+										<span>{SCOPE_LABEL[scope]?.() ?? scope}</span>
+										<code class="text-muted-foreground">{scope}</code>
 									</label>
 								{/each}
 							</div>

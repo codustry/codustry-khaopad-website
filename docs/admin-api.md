@@ -24,10 +24,14 @@ Authorization: Bearer kp_live_…
 | `inventory:read`     | `GET /inventory`                                                                                                        |
 | `inventory:write`    | `PUT /inventory/{sku}`, `PUT /inventory`                                                                                |
 | `orders:write`       | Reserved.                                                                                                               |
+| `products:write`     | Reserved for product editing (used by the MCP server).                                                                  |
 
 Each scope grants exactly itself: `inventory:write` does not imply
-`inventory:read`. The content wildcard `*:read` never grants an admin
-scope, so existing content keys gain no new access.
+`inventory:read`. The content wildcard `*:read` covers only the content
+read scopes. It never grants an admin scope or a write scope
+(`articles:write`, `pages:write`, `products:write`), so existing content
+keys gain no new access. Scope names are stable: new ones are added,
+existing ones are never renamed.
 
 ## Requests and responses
 

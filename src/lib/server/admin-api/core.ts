@@ -19,7 +19,7 @@
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { scopeAllows, type AdminScope } from "$lib/api-scopes";
+import { scopeAllows, type ExplicitScope } from "$lib/api-scopes";
 import { apiKeys } from "$lib/server/content/schema";
 import type { ApiKeyRecord, ContentProvider } from "$lib/server/content/types";
 import { withIdempotency } from "./idempotency";
@@ -139,7 +139,7 @@ export async function authenticateAdminKey(
   };
 }
 
-export function requireScope(key: ApiKeyRecord, scope: AdminScope): void {
+export function requireScope(key: ApiKeyRecord, scope: ExplicitScope): void {
   if (!scopeAllows(key.scopes, scope)) {
     throw new AdminApiError(
       403,
@@ -222,7 +222,7 @@ type HandlerResult = {
 };
 
 export type AdminApiOptions = {
-  scope: AdminScope;
+  scope: ExplicitScope;
   /** Mutations need an Idempotency-Key. Defaults true for POST/PUT. */
   idempotent?: boolean;
   /** Largest accepted body, in bytes. */
