@@ -5,7 +5,7 @@
 	 * forms that post without JavaScript. Replaces the hand-rolled select
 	 * classes repeated across 15 route files (AUDIT X14).
 	 */
-	import { ChevronDown } from 'lucide-svelte';
+	import { ChevronDown } from '@lucide/svelte';
 	import { cn } from '$lib/utils';
 	import type { HTMLSelectAttributes } from 'svelte/elements';
 	import type { Snippet } from 'svelte';

@@ -4,7 +4,7 @@
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { ArrowLeft, CheckCircle2 } from 'lucide-svelte';
+	import { ArrowLeft, CheckCircle2 } from '@lucide/svelte';
 	import type { PageData } from './$types';
 
 	type ActionResult = {

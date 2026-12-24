@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
-	import { Menu } from 'lucide-svelte';
+	import { Menu } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
 	import type {

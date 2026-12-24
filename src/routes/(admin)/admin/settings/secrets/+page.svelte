@@ -2,7 +2,7 @@
   import { enhance } from "$app/forms";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { KeyRound } from "lucide-svelte";
+  import { KeyRound } from "@lucide/svelte";
   import * as m from "$lib/paraglide/messages";
   import { getLocale } from "$lib/paraglide/runtime";
   import { Button } from "$lib/components/ui";

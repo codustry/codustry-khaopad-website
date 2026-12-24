@@ -12,6 +12,8 @@ import {
 import { actions as adminOrderActions } from "../../routes/(admin)/admin/shop/orders/[id]/+page.server";
 import { resolveProviderForMethod } from "./beam-config.server";
 import { registerPaymentProvider } from "./payment";
+import { OrderService } from "./order-service";
+import { POST as payPOST } from "../../routes/api/shop/checkout/pay/+server";
 import type { PaymentProvider } from "./payment";
 
 /**
@@ -1330,5 +1332,222 @@ describe("admin refund action is idempotent BEFORE the provider is called", () =
     expect(await submit()).toMatchObject({ success: true });
     expect(calls).toEqual([{ amount: 10000, idempotencyKey: "form-nonce-7" }]);
     expect(adjustmentRows("ord-r")).toHaveLength(1);
+  });
+});
+
+// ─── /pay never touches a settled order ─────────────────────
+
+describe("checkout/pay racing a payment webhook", () => {
+  async function postPay(orderId: string) {
+    const url = new URL("http://localhost/api/shop/checkout/pay");
+    return payPOST({
+      request: new Request(url, {
+        method: "POST",
+        body: JSON.stringify({ orderId }),
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost",
+        },
+      }),
+      url,
+      cookies: { get: () => undefined },
+      platform: { env: paymentsEnv() },
+      locals: { content: contentStub, user: null },
+    } as unknown as Parameters<typeof payPOST>[0]);
+  }
+
+  it("does not overwrite the charge id or show a new link when the order was paid mid-request", async () => {
+    seedOrder("ord-1", {
+      status: "pending",
+      financialStatus: "pending",
+      providerName: "racepay",
+      providerChargeId: "link_old",
+    });
+    registerPaymentProvider({
+      name: "racepay",
+      createCharge: async () => {
+        // The payment webhook settles the order while this request is
+        // still creating a fresh charge at the provider.
+        await new OrderService(d1).markPaid({
+          orderId: "ord-1",
+          providerChargeId: "ch_settled",
+        });
+        return {
+          ok: true,
+          providerChargeId: "link_new",
+          paymentUrl: "https://pay.example/new",
+        };
+      },
+      refund: async () => ({ ok: true, providerRefundId: "rf" }),
+      verifyWebhook: () => ({ ok: false, code: "NOPE", message: "unused" }),
+    });
+    const res = await postPay("ord-1");
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { code?: string; paymentUrl?: string };
+    expect(body.code).toBe("ORDER_NOT_PENDING");
+    expect(body.paymentUrl).toBeUndefined();
+    const row = orderRow("ord-1");
+    expect(row.financial_status).toBe("paid");
+    expect(row.provider_charge_id).toBe("ch_settled");
+  });
+
+  it("still stores the new charge and provider on a pending order", async () => {
+    seedOrder("ord-1", {
+      status: "pending",
+      financialStatus: "pending",
+      providerName: "beam",
+      providerChargeId: null,
+    });
+    registerPaymentProvider({
+      name: "racepay",
+      createCharge: async () => ({
+        ok: true,
+        providerChargeId: "link_new",
+        paymentUrl: "https://pay.example/new",
+      }),
+      refund: async () => ({ ok: true, providerRefundId: "rf" }),
+      verifyWebhook: () => ({ ok: false, code: "NOPE", message: "unused" }),
+    });
+    sqlite
+      .prepare(
+        `UPDATE shop_orders SET provider_name = 'racepay' WHERE id = 'ord-1'`,
+      )
+      .run();
+    const res = await postPay("ord-1");
+    expect(res.status).toBe(200);
+    const row = orderRow("ord-1");
+    expect(row.provider_charge_id).toBe("link_new");
+    expect(row.provider_name).toBe("racepay");
+  });
+
+  it("attachProviderCharge leaves a paid order untouched", async () => {
+    seedOrder("ord-1", {
+      providerChargeId: "pi_settled",
+      providerName: "stripe",
+    });
+    const changed = await new OrderService(d1).attachProviderCharge({
+      orderId: "ord-1",
+      providerChargeId: "cs_new",
+      providerName: "beam",
+    });
+    expect(changed).toBe(false);
+    const row = orderRow("ord-1");
+    expect(row.provider_charge_id).toBe("pi_settled");
+    expect(row.provider_name).toBe("stripe");
+  });
+});
+
+// ─── Refunds need a payment ─────────────────────────────────
+
+describe("refunds are refused on orders that were never paid", () => {
+  it("recordRefund on a pending order throws and leaves the order payable", async () => {
+    seedOrder("ord-1", { status: "pending", financialStatus: "pending" });
+    const svc = new OrderService(d1);
+    await expect(
+      svc.recordRefund({
+        orderId: "ord-1",
+        amountSatang: 1000,
+        kind: "refund_partial",
+        idempotencyKey: "k1",
+      }),
+    ).rejects.toThrow(/has not been paid/);
+    expect(adjustmentRows("ord-1")).toHaveLength(0);
+    expect(orderRow("ord-1").financial_status).toBe("pending");
+  });
+
+  it("a refund webhook for a pending order books nothing, and a later payment still settles it", async () => {
+    seedOrder("ord-1", { status: "pending", financialStatus: "pending" });
+    const refund = await postBeamWebhook(
+      JSON.stringify({
+        refundId: "rf_1",
+        chargeId: "ch_real_1",
+        referenceId: "KP-2026-ord-1",
+        amount: 25000,
+        status: "SUCCEEDED",
+      }),
+      "refund.succeeded",
+    );
+    expect(refund.status).toBe(200);
+    expect(adjustmentRows("ord-1")).toHaveLength(0);
+    expect(orderRow("ord-1").financial_status).toBe("pending");
+
+    const paid = await postBeamWebhook(
+      JSON.stringify({
+        chargeId: "ch_real_1",
+        referenceId: "KP-2026-ord-1",
+        amount: 25000,
+        status: "SUCCEEDED",
+      }),
+      "charge.succeeded",
+    );
+    expect(paid.status).toBe(200);
+    expect(orderRow("ord-1").financial_status).toBe("paid");
+  });
+
+  it("a cancelled order that was never paid cannot be refunded", async () => {
+    seedOrder("ord-1", { status: "cancelled", financialStatus: "cancelled" });
+    const svc = new OrderService(d1);
+    await expect(
+      svc.recordRefund({
+        orderId: "ord-1",
+        amountSatang: 1000,
+        kind: "refund_partial",
+      }),
+    ).rejects.toThrow(/has not been paid/);
+  });
+
+  it("a paid order that was later cancelled can still be refunded", async () => {
+    seedOrder("ord-1", { status: "cancelled", financialStatus: "cancelled" });
+    sqlite
+      .prepare(`UPDATE shop_orders SET paid_at = ? WHERE id = 'ord-1'`)
+      .run(NOW);
+    const svc = new OrderService(d1);
+    const r = await svc.recordRefund({
+      orderId: "ord-1",
+      amountSatang: 25000,
+      kind: "refund_full",
+    });
+    expect(r.financialStatus).toBe("refunded");
+  });
+
+  it("the admin refund action refuses a pending order before calling the provider", async () => {
+    let providerCalled = false;
+    registerPaymentProvider({
+      name: "fakepay",
+      capabilities: { partialRefunds: true },
+      createCharge: async () => ({ ok: true, providerChargeId: "x" }),
+      refund: async () => {
+        providerCalled = true;
+        return { ok: true, providerRefundId: "rf_fake" };
+      },
+      verifyWebhook: () => ({ ok: false, code: "NOPE", message: "unused" }),
+    });
+    seedOrder("ord-1", {
+      status: "pending",
+      financialStatus: "pending",
+      providerName: "fakepay",
+    });
+    const fd = new FormData();
+    fd.set("amount", "100");
+    fd.set("kind", "refund_partial");
+    fd.set("idempotencyKey", "nonce-unpaid");
+    const url = new URL("http://localhost/admin/shop/orders/ord-1");
+    const result = (await adminOrderActions.refund({
+      request: new Request(url, { method: "POST", body: fd }),
+      url,
+      params: { id: "ord-1" },
+      platform: { env: paymentsEnv() },
+      locals: {
+        user: { id: "admin-1", email: "admin@example.com", role: "admin" },
+        content: contentStub,
+      },
+    } as unknown as Parameters<typeof adminOrderActions.refund>[0])) as {
+      status?: number;
+      data?: { error?: string };
+    };
+    expect(result.status).toBe(400);
+    expect(result.data?.error).toMatch(/not been paid/);
+    expect(providerCalled).toBe(false);
+    expect(adjustmentRows("ord-1")).toHaveLength(0);
   });
 });

@@ -1,4 +1,4 @@
-import type { ComponentType } from "svelte";
+import type { LucideIcon } from "@lucide/svelte";
 import type { Pathname } from "$app/types";
 import {
   LayoutDashboard,
@@ -22,7 +22,7 @@ import {
   Plug,
   UserCircle,
   TrendingUp,
-} from "lucide-svelte";
+} from "@lucide/svelte";
 import * as m from "$lib/paraglide/messages";
 import { isPluginEnabled } from "$lib/plugins/optional";
 
@@ -30,7 +30,7 @@ export type NavItem = {
   href: Pathname;
   /** Localized label (called at render time) */
   label: () => string;
-  icon: ComponentType;
+  icon: LucideIcon;
   /** Roles that can see this item. Empty = visible to everyone signed in. */
   roles?: ReadonlyArray<"super_admin" | "admin" | "editor" | "author">;
   /**

@@ -28,7 +28,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { slugify } from '$lib/utils';
 	import { Button } from '$lib/components/ui';
-	import { Pencil, Trash2 } from 'lucide-svelte';
+	import { Pencil, Trash2 } from '@lucide/svelte';
 	import Page from './Page.svelte';
 	import IndexTable from './IndexTable.svelte';
 	import ActionMenu, { type MenuAction } from './ActionMenu.svelte';

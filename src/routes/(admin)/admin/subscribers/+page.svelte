@@ -5,7 +5,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { Badge, Button } from '$lib/components/ui';
 	import { PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
-	import { Mail } from 'lucide-svelte';
+	import { Mail } from '@lucide/svelte';
 	import type { SubscriberRecord } from '$lib/server/content/types';
 
 	let {

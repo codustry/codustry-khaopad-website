@@ -10,7 +10,7 @@
 	// (www)/+layout.svelte; duplicated here so this branch is correct even
 	// standalone (modules evaluate once, so the duplication costs nothing).
 	import '$lib/plugins/registrations';
-	import { CreditCard, ArrowLeft, LoaderCircle } from 'lucide-svelte';
+	import { CreditCard, ArrowLeft, LoaderCircle } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';

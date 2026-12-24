@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
-	import { Database, Plus, Layers, Box } from 'lucide-svelte';
+	import { Database, Plus, Layers, Box } from '@lucide/svelte';
 	import { Badge, Button, Input, Label } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import { PageShell, PageHeader, DataTable } from '$lib/components/admin';

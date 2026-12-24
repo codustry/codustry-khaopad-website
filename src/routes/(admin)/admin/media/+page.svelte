@@ -4,7 +4,7 @@
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import * as m from '$lib/paraglide/messages';
-	import { CheckCircle2, CircleAlert, LoaderCircle, Upload } from 'lucide-svelte';
+	import { CheckCircle2, CircleAlert, LoaderCircle, Upload } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import { Page, Card, EmptyState, confirmAction } from '$lib/components/admin';
 	import type { MediaFolderRecord, MediaRecord } from '$lib/server/media/types';

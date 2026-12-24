@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import type { ComponentType } from 'svelte';
+	import type { LucideIcon } from '@lucide/svelte';
 
 	/**
 	 * One entry in a menu or a page header. Either a link (`href`) or a
@@ -15,7 +15,7 @@
 		form?: string;
 		/** Server action for `form` submits, e.g. "?/delete". */
 		formaction?: string;
-		icon?: ComponentType;
+		icon?: LucideIcon;
 		/** Destructive: red text. Never a solid red button (X8). */
 		tone?: 'critical';
 		disabled?: boolean;
@@ -37,7 +37,7 @@
 	 * first item; ArrowUp/ArrowDown/Home/End move; Escape closes and
 	 * returns focus to the trigger; Tab closes and moves on.
 	 */
-	import { ExternalLink, Ellipsis } from 'lucide-svelte';
+	import { ExternalLink, Ellipsis } from '@lucide/svelte';
 	import { cn } from '$lib/utils';
 	import { buttonVariants, type ButtonSize, type ButtonVariant } from '$lib/components/ui/button';
 	import { tick, type Snippet } from 'svelte';

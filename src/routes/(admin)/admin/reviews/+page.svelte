@@ -12,7 +12,7 @@
 		type StatusTone
 	} from '$lib/components/admin';
 	import type { Column } from '$lib/components/admin/DataTable.svelte';
-	import { Star } from 'lucide-svelte';
+	import { Star } from '@lucide/svelte';
 	import type { ProductReview, ReviewStatus } from '$plugins/reviews/schema';
 	import type { PageData } from './$types';
 

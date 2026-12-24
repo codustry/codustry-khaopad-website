@@ -24,7 +24,7 @@ import {
 } from "$plugins/shop/schema";
 import { hasRole } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
-import { OrderService } from "$plugins/shop/order-service";
+import { OrderService, orderHasBeenPaid } from "$plugins/shop/order-service";
 import { ShopValidationError } from "$plugins/shop/service";
 import { resolveProviderForRequest } from "$plugins/shop/beam-config.server";
 import { parseBahtToSatang } from "$plugins/shop/money";
@@ -291,6 +291,13 @@ export const actions: Actions = {
     const svc = orderServiceWithEvents(env.DB, locals.content, platform);
     const order = await svc.getOrder(params.id);
     if (!order) return fail(404, { error: "Order not found" });
+    if (!orderHasBeenPaid(order)) {
+      // Checked before the provider is called: an unpaid order may still
+      // carry a charge id (QR charges store theirs at creation).
+      return fail(400, {
+        error: "This order has not been paid — there is nothing to refund",
+      });
+    }
     if (!order.providerChargeId) {
       return fail(400, {
         error: "Order has no provider charge id — cannot refund",

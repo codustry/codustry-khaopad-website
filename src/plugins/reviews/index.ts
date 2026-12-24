@@ -20,7 +20,7 @@
  * depends on that: registerNavItem queues it until the "shop" group is
  * registered.
  */
-import { Star } from "lucide-svelte";
+import { Star } from "@lucide/svelte";
 import { defineKhaopadPlugin } from "$lib/plugins/types";
 import { registerNavItem } from "$lib/components/admin/sidebar-nav";
 import * as m from "$lib/paraglide/messages";

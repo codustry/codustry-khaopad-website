@@ -65,7 +65,7 @@ for (const file of files) {
   const key = `products/${slug}.jpg`;
   try {
     execSync(
-      `npx wrangler r2 object put ${bucket}/${key} --file=${JSON.stringify(path)} --content-type=image/jpeg${remote ? "" : " --local"}`,
+      `npx wrangler r2 object put ${bucket}/${key} --file=${JSON.stringify(path)} --content-type=image/jpeg ${target}`,
       { stdio: "pipe" },
     );
     uploaded.push({ slug, file, size: statSync(path).size });

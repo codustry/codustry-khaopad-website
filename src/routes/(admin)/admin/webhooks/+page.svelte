@@ -4,7 +4,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { Button } from '$lib/components/ui';
 	import { PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
-	import { Webhook } from 'lucide-svelte';
+	import { Webhook } from '@lucide/svelte';
 	import type {
 		WebhookDeliveryRecord,
 		WebhookDeliveryStatus,

@@ -45,7 +45,11 @@ import { dbErrorMessage } from "$lib/db-error";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { shopProductVariants } from "./schema";
+import {
+  shopProductLocalizations,
+  shopProducts,
+  shopProductVariants,
+} from "./schema";
 import {
   shopCarts,
   shopCartItems,
@@ -104,8 +108,42 @@ import { formatSatang, type Satang } from "./money";
 
 // ─── Types ──────────────────────────────────────────────────
 
+/**
+ * The name an order line is sold under: "Product — Variant", or just
+ * the product when the variant is the implicit "Default" one. Falls back
+ * to the variant title, then "Default", when no product name is known.
+ */
+export function orderLineTitle(
+  productName: string | null | undefined,
+  variantTitle: string | null | undefined,
+): string {
+  const product = productName?.trim() ?? "";
+  const variant = variantTitle?.trim() ?? "";
+  const hasVariant = variant !== "" && variant.toLowerCase() !== "default";
+  if (product && hasVariant) return `${product} — ${variant}`;
+  if (product) return product;
+  return variant || "Default";
+}
+
 export type OrderFinancialStatus =
   "pending" | "paid" | "partially_refunded" | "refunded" | "cancelled";
+
+/**
+ * Whether money was ever taken on this order, so a refund can apply.
+ * A pending order was never paid; a cancelled order counts only if it
+ * was paid before it was cancelled (markCancelled also cancels paid
+ * orders). Recording a refund on an unpaid order would flip it to
+ * `partially_refunded`/`refunded` — a state that also blocks a later
+ * genuine payment, since markPaid only settles `pending` orders.
+ */
+export function orderHasBeenPaid(order: {
+  financialStatus: string;
+  paidAt: string | null;
+}): boolean {
+  if (order.financialStatus === "pending") return false;
+  if (order.financialStatus === "cancelled") return order.paidAt !== null;
+  return true;
+}
 
 export type OrderFulfillmentStatus = "unfulfilled" | "fulfilled" | "delivered";
 
@@ -489,6 +527,41 @@ export class OrderService {
       .all();
     const variantById = new Map(variants.map((v) => [v.id, v]));
 
+    // Product names for the line snapshot. The variant's own title is
+    // "Default" for single-variant products, so on its own it made
+    // receipts, operator emails and order pages read "Default". Same
+    // name source as the cart: the English title, then the slug.
+    const productIds = [...new Set(variants.map((v) => v.productId))];
+    const productRows = productIds.length
+      ? await this.db
+          .select({ id: shopProducts.id, slug: shopProducts.slug })
+          .from(shopProducts)
+          .where(inArray(shopProducts.id, productIds))
+          .all()
+      : [];
+    const productTitleRows = productIds.length
+      ? await this.db
+          .select({
+            productId: shopProductLocalizations.productId,
+            title: shopProductLocalizations.title,
+          })
+          .from(shopProductLocalizations)
+          .where(
+            and(
+              inArray(shopProductLocalizations.productId, productIds),
+              eq(shopProductLocalizations.locale, "en"),
+            ),
+          )
+          .all()
+      : [];
+    const productNameById = new Map<string, string>(
+      productRows.map((p) => [p.id, p.slug]),
+    );
+    for (const row of productTitleRows) {
+      if (row.title.trim())
+        productNameById.set(row.productId, row.title.trim());
+    }
+
     // The order is charged at the CURRENT price. checkout/start refreshes
     // stale cart snapshots (and asks the customer to confirm) before it
     // gets here; this re-check is the last line of defence so an order
@@ -649,7 +722,10 @@ export class OrderService {
         orderId,
         variantId: item.variantId,
         quantity: item.quantity,
-        titleSnapshot: variant.titleCached || "Default",
+        titleSnapshot: orderLineTitle(
+          productNameById.get(variant.productId),
+          variant.titleCached,
+        ),
         skuSnapshot: variant.sku,
         priceSnapshotSatang: item.priceSatangAtAdd,
         lineSubtotalSatang: lineSubtotal,
@@ -966,14 +1042,28 @@ export class OrderService {
   async attachProviderCharge(input: {
     orderId: string;
     providerChargeId: string;
-  }): Promise<void> {
-    await this.db
+    /** Re-stamp the order's provider along with the charge. */
+    providerName?: string;
+  }): Promise<boolean> {
+    // Only while the order is still unpaid. A /pay request that started
+    // before the payment webhook landed must not overwrite the settled
+    // charge id (refunds use it) or relabel the provider (refunds
+    // dispatch on it) on an order that is already paid.
+    const res = await this.db
       .update(shopOrders)
       .set({
         providerChargeId: input.providerChargeId,
+        ...(input.providerName ? { providerName: input.providerName } : {}),
         updatedAt: this.nowIso(),
       })
-      .where(eq(shopOrders.id, input.orderId));
+      .where(
+        and(
+          eq(shopOrders.id, input.orderId),
+          eq(shopOrders.financialStatus, "pending"),
+        ),
+      )
+      .run();
+    return ((res.meta as { changes?: number } | undefined)?.changes ?? 0) > 0;
   }
 
   /**
@@ -1710,6 +1800,12 @@ export class OrderService {
       .limit(1)
       .get();
     if (!order) throw new ShopValidationError("Order not found", "orderId");
+    if (!orderHasBeenPaid(order)) {
+      throw new ShopValidationError(
+        `Order ${order.orderNumber} has not been paid — there is nothing to refund`,
+        "orderId",
+      );
+    }
 
     const findByKey = async () =>
       input.idempotencyKey
@@ -1758,34 +1854,72 @@ export class OrderService {
     const priorRow = await findByKey();
     if (priorRow) return asReplay(priorRow);
 
-    // Refundable-balance guard, in the domain (#110): the ledger sum
-    // caps every caller, not just the admin route.
-    const priorRefunded = await this.refundedTotalSatang(input.orderId);
-    const refundable = order.totalSatang - priorRefunded;
-    if (amount > refundable) {
-      throw new ShopValidationError(
-        `Refund of ${amount} satang exceeds remaining refundable balance (${refundable} of ${order.totalSatang} total; ${priorRefunded} already refunded)`,
-        "amountSatang",
-      );
-    }
+    // The same PROVIDER refund recorded under a different key: the
+    // admin action and the provider's refund webhook both book the
+    // refund they see, keyed differently (form nonce vs
+    // `<provider>:refund:<id>`). Whichever lands second is a replay.
+    const findByProviderRefundId = async () =>
+      input.providerRefundId
+        ? await this.db
+            .select()
+            .from(shopOrderAdjustments)
+            .where(
+              and(
+                eq(shopOrderAdjustments.orderId, input.orderId),
+                eq(
+                  shopOrderAdjustments.providerRefundId,
+                  input.providerRefundId,
+                ),
+              ),
+            )
+            .limit(1)
+            .get()
+        : undefined;
+    const priorProviderRow = await findByProviderRefundId();
+    if (priorProviderRow) return asReplay(priorProviderRow);
 
     const nowIso = this.nowIso();
     const adjustmentId = nanoid();
+    // ONE statement, so the balance check and the insert are atomic:
+    // a read-then-insert lets two concurrent refunds both see the same
+    // remaining balance and together book more than the order total,
+    // or lets the admin action and the provider's webhook both book
+    // the same provider refund. The row is inserted only if it still
+    // fits the remaining balance and its provider refund id is not
+    // already in the ledger.
+    let inserted: number;
     try {
-      await this.db.insert(shopOrderAdjustments).values({
-        id: adjustmentId,
-        orderId: input.orderId,
-        kind: input.kind,
-        amountSatang: -amount, // refunds are negative in the ledger
-        reason: input.reason ?? null,
-        createdBy: input.createdBy ?? null,
-        createdAt: nowIso,
-        providerRefundId: input.providerRefundId ?? null,
-        idempotencyKey: input.idempotencyKey ?? null,
-      });
+      const res = await this.d1
+        .prepare(
+          `INSERT INTO shop_order_adjustments
+             (id, order_id, kind, amount_satang, reason, created_by,
+              created_at, provider_refund_id, idempotency_key)
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+           WHERE (SELECT total_satang FROM shop_orders WHERE id = ?2)
+                 - COALESCE((SELECT SUM(ABS(amount_satang))
+                               FROM shop_order_adjustments
+                              WHERE order_id = ?2
+                                AND kind IN ('refund_full', 'refund_partial')), 0)
+                 >= ?10
+             AND (?8 IS NULL OR NOT EXISTS (
+                   SELECT 1 FROM shop_order_adjustments
+                    WHERE order_id = ?2 AND provider_refund_id = ?8))`,
+        )
+        .bind(
+          adjustmentId,
+          input.orderId,
+          input.kind,
+          -amount, // refunds are negative in the ledger
+          input.reason ?? null,
+          input.createdBy ?? null,
+          nowIso,
+          input.providerRefundId ?? null,
+          input.idempotencyKey ?? null,
+          amount,
+        )
+        .run();
+      inserted = (res.meta as { changes?: number })?.changes ?? 0;
     } catch (err) {
-      // Concurrent duplicate hit the UNIQUE partial index — resolve as
-      // a replay of whichever writer won.
       const msg = dbErrorMessage(err);
       if (msg.includes("UNIQUE") && msg.includes("idempotency_key")) {
         const winner = await findByKey();
@@ -1794,8 +1928,19 @@ export class OrderService {
       throw err;
     }
 
-    // Derive the financial axis from the ledger (#110), and the legacy
-    // status from the axes (#109).
+    if (inserted === 0) {
+      // Lost a race: either the provider refund was booked meanwhile
+      // (a replay) or the balance no longer covers this amount.
+      const providerWinner = await findByProviderRefundId();
+      if (providerWinner) return asReplay(providerWinner);
+      const priorRefunded = await this.refundedTotalSatang(input.orderId);
+      const refundable = order.totalSatang - priorRefunded;
+      throw new ShopValidationError(
+        `Refund of ${amount} satang exceeds remaining refundable balance (${refundable} of ${order.totalSatang} total; ${priorRefunded} already refunded)`,
+        "amountSatang",
+      );
+    }
+
     const refundedTotal = await this.refundedTotalSatang(input.orderId);
     const financialStatus: OrderFinancialStatus =
       refundedTotal >= order.totalSatang ? "refunded" : "partially_refunded";

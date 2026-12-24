@@ -8,7 +8,7 @@ import { buildProductJsonLd } from "$plugins/shop/jsonld";
  *
  * Registration assertions are STRUCTURAL (source text), following the
  * precedent set in sidebar-nav.node.test.ts: importing the plugin
- * would drag lucide-svelte (Svelte-aware resolution) into unit tests,
+ * would drag @lucide/svelte (Svelte-aware resolution) into unit tests,
  * and vitest's module ordering wouldn't reproduce production anyway.
  */
 const here = (p: string) => new URL(p, import.meta.url).pathname;
