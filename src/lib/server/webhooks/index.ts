@@ -19,8 +19,14 @@ import { dbErrorMessage } from "$lib/db-error";
  *                         every redelivery and every webhook. Dedupe on it.
  *   X-Khaopad-Delivery    fresh UUID per attempt (for request logs)
  *   X-Khaopad-Attempt     1-based attempt number of this delivery
- *   X-Khaopad-Signature   `sha256=<hex>` HMAC of the raw body with the
- *                         webhook's current secret, recomputed per attempt
+ *   Khaopad-Signature     `t=<unix>,v1=<hex>`: HMAC-SHA256 of "<t>.<body>"
+ *                         with the webhook's current secret, signed fresh
+ *                         per attempt. Receivers should verify this one and
+ *                         reject timestamps more than 5 minutes off
+ *                         (see ./signature.ts).
+ *   X-Khaopad-Signature   legacy `sha256=<hex>` HMAC of the raw body alone
+ *                         (no timestamp, so it can be replayed). Kept for
+ *                         receivers that have not moved to Khaopad-Signature.
  *
  * The body is fixed when the event fires and never changes between
  * attempts: `{ eventId, event, deliveredAt, data }` (`deliveredAt` is the
@@ -38,6 +44,7 @@ import type {
   WebhookRecord,
 } from "$lib/server/content/types";
 import { validateWebhookUrl } from "./url";
+import { KHAOPAD_SIGNATURE_HEADER, signatureHeaderV2 } from "./signature";
 import { classifyResponse, nextState, type AttemptOutcome } from "./policy";
 
 const REQUEST_TIMEOUT_MS = 5000;
@@ -362,6 +369,7 @@ async function sendOnce(
   let outcome: AttemptOutcome;
   try {
     const signature = await sign(webhook.secret, d.payload);
+    const signatureV2 = await signatureHeaderV2(webhook.secret, d.payload);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
     let res: Response;
@@ -375,6 +383,7 @@ async function sendOnce(
           "X-Khaopad-Event-Id": d.eventId,
           "X-Khaopad-Delivery": crypto.randomUUID(),
           "X-Khaopad-Attempt": String(d.attempt),
+          [KHAOPAD_SIGNATURE_HEADER]: signatureV2,
           "X-Khaopad-Signature": `sha256=${signature}`,
         },
         body: d.payload,
