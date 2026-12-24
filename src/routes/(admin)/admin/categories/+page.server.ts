@@ -5,10 +5,21 @@ import { logAudit } from "$lib/server/audit";
 import { slugify } from "$lib/utils";
 import type { Actions, PageServerLoad } from "./$types";
 
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async ({ locals, url }) => {
   if (!locals.user) throw redirect(302, "/admin/login");
-  const items = await locals.content.listCategories();
-  return { items };
+  let items = await locals.content.listCategories();
+  // A taxonomy is a short list: search over the loaded rows.
+  const search = url.searchParams.get("q")?.trim().toLowerCase();
+  if (search) {
+    items = items.filter((item) =>
+      [
+        item.slug,
+        item.localizations.en?.name,
+        item.localizations.th?.name,
+      ].some((v) => v?.toLowerCase().includes(search)),
+    );
+  }
+  return { items, canManage: canManageTaxonomy(locals.user) };
 };
 
 function requireTaxonomyManager(locals: App.Locals) {

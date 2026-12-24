@@ -4,9 +4,9 @@
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import * as m from '$lib/paraglide/messages';
-	import { Image } from 'lucide-svelte';
+	import { CheckCircle2, CircleAlert, LoaderCircle, Upload } from 'lucide-svelte';
 	import { Button } from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
+	import { Page, Card, EmptyState, confirmAction } from '$lib/components/admin';
 	import type { MediaFolderRecord, MediaRecord } from '$lib/server/media/types';
 	import {
 		checkUpload,
@@ -87,39 +87,100 @@
 	});
 	const folderById = $derived(new Map(data.folders.map((f) => [f.id, f])));
 
-	async function onUpload(event: SubmitEvent) {
-		event.preventDefault();
-		if (!fileInput?.files || fileInput.files.length === 0) return;
+	/** Per-file progress for the current batch. */
+	type UploadRow = { id: number; name: string; state: 'queued' | 'uploading' | 'done' | 'error'; message?: string };
+	let uploads = $state<UploadRow[]>([]);
+	let dragActive = $state(false);
+	let nextUploadId = 0;
 
+	/**
+	 * Uploads files one after another (the media endpoint takes one file
+	 * per request), each with its own status row, then refreshes the grid
+	 * once. Client-side checks (size, type) fail a row without a request.
+	 */
+	async function uploadFiles(files: File[]) {
+		if (files.length === 0 || uploading) return;
 		uploadError = null;
-		const file = fileInput.files[0];
-		const problem = checkUpload(file);
-		if (problem) {
-			uploadError = describeProblem(problem);
-			return;
-		}
 		uploading = true;
-		try {
-			const body = new FormData();
-			body.append('file', file);
-			if (altText.trim()) body.append('altText', altText.trim());
-			// When uploading from inside a specific folder view, drop new
-			// uploads into that folder. From "All" or root view, root.
-			if (activeFolderId) body.append('folderId', activeFolderId);
-
-			const res = await fetch('/api/media', { method: 'POST', body });
-			if (!res.ok) {
-				uploadError = describeProblem(problemFromResponse(res.status, await res.text()));
-				return;
+		const alt = files.length === 1 ? altText.trim() : '';
+		uploads = files.map((f) => ({ id: nextUploadId++, name: f.name, state: 'queued' }));
+		let anyDone = false;
+		for (let i = 0; i < files.length; i++) {
+			const file = files[i];
+			const problem = checkUpload(file);
+			if (problem) {
+				uploads[i] = { ...uploads[i], state: 'error', message: describeProblem(problem) };
+				continue;
 			}
-			if (fileInput) fileInput.value = '';
+			uploads[i] = { ...uploads[i], state: 'uploading' };
+			try {
+				const body = new FormData();
+				body.append('file', file);
+				if (alt) body.append('altText', alt);
+				if (activeFolderId) body.append('folderId', activeFolderId);
+				const res = await fetch('/api/media', { method: 'POST', body });
+				if (!res.ok) {
+					const message = describeProblem(problemFromResponse(res.status, await res.text()));
+					uploads[i] = { ...uploads[i], state: 'error', message };
+					continue;
+				}
+				uploads[i] = { ...uploads[i], state: 'done' };
+				anyDone = true;
+			} catch {
+				uploads[i] = { ...uploads[i], state: 'error', message: m.cms_media_error_network() };
+			}
+		}
+		uploading = false;
+		if (fileInput) fileInput.value = '';
+		if (anyDone) {
 			altText = '';
 			await invalidateAll();
 			announce(m.cms_media_uploaded());
-		} catch {
-			uploadError = m.cms_media_error_network();
-		} finally {
-			uploading = false;
+		}
+	}
+
+	function onFilesChosen() {
+		void uploadFiles(Array.from(fileInput?.files ?? []));
+	}
+
+	/** Only file drags light up the zone; a tile being moved to a folder is not an upload. */
+	const isFileDrag = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes('Files'));
+
+	function onZoneDragOver(e: DragEvent) {
+		if (!isFileDrag(e)) return;
+		e.preventDefault();
+		dragActive = true;
+	}
+
+	function onZoneDrop(e: DragEvent) {
+		if (!isFileDrag(e)) return;
+		e.preventDefault();
+		dragActive = false;
+		void uploadFiles(Array.from(e.dataTransfer?.files ?? []));
+	}
+
+	/**
+	 * Confirm before a delete form submits. The first submit is stopped
+	 * before `use:enhance` sees it (attribute listeners run first); after
+	 * the dialog, the form is resubmitted once with a flag that lets it
+	 * through to enhance.
+	 */
+	async function confirmDelete(e: SubmitEvent, message: string) {
+		const form = e.currentTarget as HTMLFormElement;
+		if (form.dataset.confirmed === '1') {
+			delete form.dataset.confirmed;
+			return;
+		}
+		e.preventDefault();
+		e.stopImmediatePropagation();
+		const ok = await confirmAction({
+			title: message,
+			confirmLabel: m.cms_delete(),
+			tone: 'critical'
+		});
+		if (ok) {
+			form.dataset.confirmed = '1';
+			form.requestSubmit();
 		}
 	}
 
@@ -188,51 +249,90 @@
 	<title>{m.cms_media()} — {m.cms_app_name()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader title={m.cms_media()} description={m.cms_media_help()} icon={Image} />
-
-	<div class="space-y-6">
-	<form onsubmit={onUpload} class="border border-border rounded-lg p-4 space-y-3 bg-card">
-		<div class="flex flex-col sm:flex-row gap-3 sm:items-end">
-			<label class="block flex-1">
-				<span class="text-sm font-medium">{m.cms_media_file()}</span>
-				<input
-					bind:this={fileInput}
-					type="file"
-					accept="image/jpeg,image/png,image/webp,image/avif,image/gif,video/mp4,video/webm,video/quicktime,audio/*,application/pdf"
-					required
-					class="mt-1 w-full text-sm"
-				/>
-			</label>
-			<label class="block flex-1">
-				<span class="text-sm font-medium">{m.cms_media_alt()}</span>
-				<input
-					bind:value={altText}
-					type="text"
-					class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-				/>
-			</label>
-			<Button type="submit" disabled={uploading}>
-				{uploading ? m.cms_media_uploading() : m.cms_media_upload()}
+<Page
+	width="wide"
+	title={m.cms_media()}
+	description={m.cms_media_help()}
+	primaryAction={{ label: m.admin_media_upload_files(), onSelect: () => fileInput?.click() }}
+>
+	<div class="space-y-5">
+	<Card>
+		<div
+			role="group"
+			aria-label={m.admin_media_upload_files()}
+			ondragover={onZoneDragOver}
+			ondragleave={() => (dragActive = false)}
+			ondrop={onZoneDrop}
+			class="rounded-[var(--admin-radius-control)] border-2 border-dashed px-4 py-6 text-center transition-colors {dragActive
+				? 'border-primary bg-muted'
+				: 'border-border'}"
+		>
+			<Upload class="mx-auto h-6 w-6 text-muted-foreground" aria-hidden="true" />
+			<p class="mt-2 text-sm text-muted-foreground">{m.admin_media_drop_hint()}</p>
+			<input
+				bind:this={fileInput}
+				type="file"
+				multiple
+				accept="image/jpeg,image/png,image/webp,image/avif,image/gif,video/mp4,video/webm,video/quicktime,audio/*,application/pdf"
+				onchange={onFilesChosen}
+				class="sr-only"
+				id="media-file-input"
+				aria-label={m.cms_media_file()}
+			/>
+			<Button type="button" variant="outline" class="mt-3" disabled={uploading} onclick={() => fileInput?.click()}>
+				{uploading ? m.cms_media_uploading() : m.admin_media_choose_files()}
 			</Button>
 		</div>
+		<label class="block max-w-md">
+			<span class="text-sm font-medium">{m.admin_media_alt_single()}</span>
+			<input
+				bind:value={altText}
+				type="text"
+				class="mt-1 w-full rounded-md border border-input bg-card px-3 py-2 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			/>
+		</label>
 		{#if activeFolderId}
 			{@const f = folderById.get(activeFolderId)}
 			{#if f}
-				<p class="text-xs text-muted-foreground">
+				<p class="text-[13px] text-muted-foreground">
 					{m.cms_media_upload_target({ folder: f.name })}
 				</p>
 			{/if}
+		{/if}
+		{#if uploads.length > 0}
+			<ul class="space-y-1.5 text-sm" aria-live="polite">
+				{#each uploads as row (row.id)}
+					<li class="flex items-start gap-2">
+						{#if row.state === 'done'}
+							<CheckCircle2 class="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--admin-success-text)]" aria-hidden="true" />
+						{:else if row.state === 'error'}
+							<CircleAlert class="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+						{:else}
+							<LoaderCircle class="mt-0.5 h-4 w-4 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
+						{/if}
+						<span class="min-w-0 flex-1 truncate">{row.name}</span>
+						<span class="shrink-0 text-[13px] {row.state === 'error' ? 'text-destructive' : 'text-muted-foreground'}">
+							{row.state === 'done'
+								? m.admin_media_upload_done()
+								: row.state === 'error'
+									? row.message
+									: row.state === 'uploading'
+										? m.cms_media_uploading()
+										: ''}
+						</span>
+					</li>
+				{/each}
+			</ul>
 		{/if}
 		{#if uploadError}
 			<p role="alert" class="text-sm text-destructive">{uploadError}</p>
 		{/if}
 		<p role="status" aria-live="polite" class="text-sm text-muted-foreground empty:hidden">{notice ?? ''}</p>
-	</form>
+	</Card>
 
 	<div class="grid lg:grid-cols-[220px_1fr] gap-6">
 		<!-- Folder tree sidebar -->
-		<aside class="space-y-2">
+		<Card class="h-fit p-3 [&>*+*]:mt-2"><aside class="space-y-2">
 			<div class="flex items-center justify-between">
 				<h2 class="text-sm font-semibold">{m.cms_media_folders()}</h2>
 				{#if canManage}
@@ -376,13 +476,8 @@
 									<form
 										method="POST"
 										action="?/deleteFolder"
-										use:enhance={({ cancel }) => {
-											if (!confirm(m.cms_media_folder_delete_confirm())) {
-												cancel();
-												return;
-											}
-											return async ({ update }) => update();
-										}}
+										onsubmit={(e) => confirmDelete(e, m.cms_media_folder_delete_confirm())}
+										use:enhance
 									>
 										<input type="hidden" name="id" value={folder.id} />
 										<Button
@@ -412,12 +507,18 @@
 					{@render folderRow(folder, 0)}
 				{/each}
 			</ul>
-		</aside>
+		</aside></Card>
 
 		<!-- Media grid -->
 		<div>
 			{#if data.items.length === 0}
-				<p class="text-sm text-muted-foreground">{m.cms_media_empty()}</p>
+				<Card>
+					<EmptyState class="border-0" title={m.admin_media_empty_title()} description={m.cms_media_empty()}>
+						{#snippet action()}
+							<Button type="button" onclick={() => fileInput?.click()}>{m.admin_media_upload_files()}</Button>
+						{/snippet}
+					</EmptyState>
+				</Card>
 			{:else}
 				<ul class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
 					{#each data.items as item (item.id)}
@@ -456,6 +557,7 @@
 										<form
 											method="POST"
 											action="?/delete"
+											onsubmit={(e) => confirmDelete(e, m.cms_media_delete_confirm())}
 											use:enhance={() =>
 												async ({ result, update }) => {
 													await update();
@@ -468,9 +570,6 @@
 												variant="ghost"
 												size="sm"
 												class="h-7 px-1.5 text-xs text-destructive hover:text-destructive sm:h-7"
-												onclick={(e: MouseEvent) => {
-													if (!confirm(m.cms_media_delete_confirm())) e.preventDefault();
-												}}
 											>
 												{m.cms_delete()}
 											</Button>
@@ -485,4 +584,4 @@
 		</div>
 	</div>
 	</div>
-</PageShell>
+</Page>

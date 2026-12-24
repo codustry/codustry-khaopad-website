@@ -14,6 +14,8 @@
 	import Card from '$lib/components/admin/Card.svelte';
 	import ResourceLayout from '$lib/components/admin/ResourceLayout.svelte';
 	import Select from '$lib/components/admin/Select.svelte';
+	import LocaleTabs, { type LocaleTabState } from '$lib/components/admin/LocaleTabs.svelte';
+	import MediaField from '$lib/components/admin/MediaField.svelte';
 	import { toast } from '$lib/components/admin/toast.svelte';
 	import { DirtyState, guardUnsavedChanges } from '$lib/components/admin/dirty-state.svelte';
 	import type { Snippet } from 'svelte';
@@ -114,6 +116,16 @@
 	let publishedAtLocal = $state(seed.publishedAtLocal);
 	let commentsMode = $state<CommentsMode>(seed.commentsMode);
 	let loading = $state(false);
+	let activeLocale = $state('en');
+
+	// Tab dots: EN is required (title + body); TH is optional, so it is
+	// only flagged when started but incomplete.
+	const enState = $derived<LocaleTabState>(
+		titleEn.trim() && bodyEn.trim() ? 'complete' : 'missing'
+	);
+	const thState = $derived<LocaleTabState>(
+		!titleTh.trim() && !bodyTh.trim() ? 'empty' : titleTh.trim() && bodyTh.trim() ? 'complete' : 'missing'
+	);
 	$effect(() => {
 		saving = loading;
 	});
@@ -209,12 +221,11 @@
 	guardUnsavedChanges(() => dirty.dirty, m.admin_leave_confirm());
 </script>
 
-{#snippet localeCard(locale: 'en' | 'th')}
+{#snippet localeFields(locale: 'en' | 'th')}
 	{@const en = locale === 'en'}
-	<Card
-		title={en ? m.admin_article_content_en() : m.admin_article_content_th()}
-		description={en ? m.cms_article_en_required_help() : m.cms_article_th_optional_help()}
-	>
+	<p class="text-[13px] leading-[18px] text-muted-foreground">
+		{en ? m.cms_article_en_required_help() : m.cms_article_th_optional_help()}
+	</p>
 		{#if en}
 			<label class="block">
 				<span class="text-sm font-medium">
@@ -304,7 +315,6 @@
 				{/if}
 			</div>
 		</details>
-	</Card>
 {/snippet}
 
 <form
@@ -355,8 +365,19 @@
 	-->
 	<ResourceLayout>
 		{#snippet main()}
-			{@render localeCard('en')}
-			{@render localeCard('th')}
+			<Card title={m.admin_article_content()}>
+				<LocaleTabs
+					locales={[
+						{ code: 'en', label: m.admin_article_content_en(), state: enState },
+						{ code: 'th', label: m.admin_article_content_th(), state: thState }
+					]}
+					bind:active={activeLocale}
+				>
+					{#snippet panel(code)}
+						{@render localeFields(code === 'th' ? 'th' : 'en')}
+					{/snippet}
+				</LocaleTabs>
+			</Card>
 		{/snippet}
 
 		{#snippet priority()}
@@ -422,43 +443,12 @@
 
 		{#snippet aside()}
 			<Card title={m.cms_cover_media()}>
-				<div class="flex items-start gap-3">
-					{#if coverMediaId}
-						<img
-							src={`/api/media/${coverMediaId}`}
-							alt=""
-							class="h-20 w-20 rounded-md border border-border object-cover"
-							onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')}
-						/>
-					{:else}
-						<div
-							class="flex h-20 w-20 shrink-0 items-center justify-center rounded-md border border-dashed border-border p-1 text-center text-xs text-muted-foreground"
-						>
-							{m.cms_cover_media_none()}
-						</div>
-					{/if}
-					<div class="min-w-0 flex-1 space-y-1">
-						<input
-							name="cover_media_id"
-							bind:value={coverMediaId}
-							placeholder="media-id"
-							aria-label={m.cms_cover_media()}
-							class="w-full rounded-md border border-input bg-card px-3 py-2 font-mono text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-						/>
-						<span class="block text-[13px] leading-[18px] text-muted-foreground">
-							{m.cms_cover_media_help()}
-						</span>
-						{#if coverMediaId}
-							<button
-								type="button"
-								class="text-[13px] text-destructive hover:underline"
-								onclick={() => (coverMediaId = '')}
-							>
-								{m.cms_cover_media_clear()}
-							</button>
-						{/if}
-					</div>
-				</div>
+				<MediaField
+					name="cover_media_id"
+					bind:value={coverMediaId}
+					label={m.cms_cover_media()}
+					help={m.admin_cover_media_help()}
+				/>
 			</Card>
 
 			<Card title={m.admin_article_organisation()}>

@@ -27,7 +27,12 @@ export { default as Chip } from "./Chip.svelte";
 export { default as Banner } from "./Banner.svelte";
 export { default as Field } from "./Field.svelte";
 export { default as Select } from "./Select.svelte";
+export { default as IndexTable } from "./IndexTable.svelte";
+export { default as LocaleTabs } from "./LocaleTabs.svelte";
+export { default as MediaField } from "./MediaField.svelte";
 export type { Filter, FilterOption } from "./TableToolbar.svelte";
+export type { IndexView } from "./IndexTable.svelte";
+export type { LocaleTab, LocaleTabState } from "./LocaleTabs.svelte";
 
 // CommandPalette is deliberately NOT exported here.
 //

@@ -37,7 +37,9 @@
 		selectedCount = 0,
 		bulkActions,
 		onClearSelection,
-		extra
+		extra,
+		showSearch = true,
+		inset = false
 	}: {
 		searchParam?: string;
 		searchPlaceholder?: string;
@@ -47,6 +49,10 @@
 		bulkActions?: Snippet;
 		onClearSelection?: () => void;
 		extra?: Snippet;
+		/** Hide the search box (filters only). */
+		showSearch?: boolean;
+		/** Inside an IndexTable card: no outer margin. */
+		inset?: boolean;
 	} = $props();
 
 	let searchValue = $state(page.url.searchParams.get(searchParam) ?? '');
@@ -92,7 +98,9 @@
 	<div
 		role="status"
 		aria-live="polite"
-		class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted px-4 py-3"
+		class="{inset
+			? 'mb-3'
+			: 'mb-4'} flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted px-4 py-3"
 	>
 		<p class="text-sm font-medium">
 			{m.admin_n_selected({ count: selectedCount })}
@@ -107,7 +115,8 @@
 		</div>
 	</div>
 {:else}
-	<div class="mb-4 flex flex-wrap items-center gap-3">
+	<div class="{inset ? 'mb-3' : 'mb-4'} flex flex-wrap items-center gap-3">
+		{#if showSearch}
 		<div class="relative min-w-48 flex-1">
 			<Search
 				class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -132,6 +141,7 @@
 				</button>
 			{/if}
 		</div>
+		{/if}
 
 		{#each filters as filter (filter.param)}
 			<label class="flex items-center gap-2 text-sm">

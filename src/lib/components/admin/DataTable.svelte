@@ -39,6 +39,13 @@
 		class?: string;
 		/** Renders numbers with `tabular-nums` so digits align down the column. */
 		numeric?: boolean;
+		/**
+		 * How IndexTable's phone list shows this column: `secondary` puts it
+		 * on the second line, `end` at the right of the first line (row
+		 * menus), `hidden` drops it. The first column is always the primary
+		 * line. Unset means secondary.
+		 */
+		mobile?: 'secondary' | 'end' | 'hidden';
 	};
 </script>
 
@@ -59,6 +66,7 @@
 		selected = [],
 		onSelectionChange,
 		rowHref,
+		bare = false,
 		class: className = ''
 	}: {
 		columns: Column<T>[];
@@ -77,6 +85,8 @@
 		onSelectionChange?: (keys: string[]) => void;
 		/** Makes rows navigable; renders the first cell as a link. */
 		rowHref?: (row: T) => string;
+		/** No border, radius or shadow: the table sits inside a Card (IndexTable). */
+		bare?: boolean;
 		class?: string;
 	} = $props();
 
@@ -119,7 +129,12 @@
 	-->
 	<div
 		class={cn(
-			'overflow-x-auto rounded-[var(--admin-radius-card)] border border-border bg-card shadow-[var(--admin-shadow-card)]',
+			'overflow-x-auto bg-card',
+			// Inside an IndexTable the row ⋯ menus would be clipped by the
+			// scroll container; from lg up the table fits, so let them out.
+			bare
+				? 'lg:overflow-visible'
+				: 'rounded-[var(--admin-radius-card)] border border-border shadow-[var(--admin-shadow-card)]',
 			className
 		)}
 	>

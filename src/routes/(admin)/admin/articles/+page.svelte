@@ -9,24 +9,26 @@
 	import { Button } from '$lib/components/ui';
 	import {
 		Page,
-		DataTable,
-		TableToolbar,
+		IndexTable,
+		ActionMenu,
 		StatusBadge,
 		EmptyState,
 		confirmAction,
 		toast,
 		type Column,
+		type IndexView,
+		type MenuAction,
 		type SortDirection
 	} from '$lib/components/admin';
-	import PageNav from '$lib/components/PageNav.svelte';
+	import { BarChart3, ExternalLink, Pencil, Trash2 } from 'lucide-svelte';
 	import type { ArticleRecord } from '$lib/server/content/types';
 
 	type Data = {
 		articles: { items: ArticleRecord[] };
 		page: number;
-		totalPages: number;
-		status: ArticleRecord['status'] | null;
-		search: string;
+		total: number;
+		pageSize: number;
+		counts: Record<'all' | ArticleRecord['status'], number | undefined>;
 		sort: string | null;
 		dir: SortDirection;
 	};
@@ -42,43 +44,76 @@
 		goto(url, { noScroll: true });
 	}
 
-	const STATUSES: ArticleRecord['status'][] = ['draft', 'published', 'archived'];
+	// Tabs replace the native "Status:" select: the counts are visible up
+	// front and each view is a linkable URL.
+	const views = $derived<IndexView[]>([
+		{ label: m.admin_view_all(), value: '', count: data.counts.all },
+		{ label: m.status_draft(), value: 'draft', count: data.counts.draft },
+		{ label: m.status_published(), value: 'published', count: data.counts.published },
+		{ label: m.status_archived(), value: 'archived', count: data.counts.archived }
+	]);
 
-	function statusLabel(s: ArticleRecord['status']) {
-		if (s === 'published') return m.status_published();
-		if (s === 'draft') return m.status_draft();
-		return m.status_archived();
+	const titleOf = (a: ArticleRecord) =>
+		a.localizations.en?.title ?? a.localizations.th?.title ?? a.slug;
+
+	// One hidden delete form per row, outside the table: the table renders
+	// twice (desktop table, phone list), and a form id must be unique.
+	let deleteForms: Record<string, HTMLFormElement | null> = $state({});
+
+	async function deleteArticle(article: ArticleRecord) {
+		const ok = await confirmAction({
+			title: m.admin_delete_named_confirm({ name: titleOf(article) }),
+			body: m.cms_delete_confirm(),
+			confirmLabel: m.cms_delete(),
+			tone: 'critical'
+		});
+		if (ok) deleteForms[article.id]?.requestSubmit();
 	}
 
-	// TableToolbar owns navigation now. The previous handler assigned
-	// `window.location.href`, which forced a full document reload on every
-	// filter change — discarding the SPA's loaded modules to re-fetch a
-	// page SvelteKit could have swapped client-side.
-	const filters = [
-		{
-			param: 'status',
-			label: m.cms_filter_status(),
-			options: STATUSES.map((s) => ({ value: s, label: statusLabel(s) }))
-		}
-	];
+	function rowActions(article: ArticleRecord): MenuAction[] {
+		return [
+			{
+				label: m.cms_edit(),
+				href: resolve('/(admin)/admin/articles/[id]', { id: article.id }),
+				icon: Pencil
+			},
+			...(article.status === 'published'
+				? [
+						{
+							label: m.admin_view_on_site(),
+							href: resolve('/(www)/[locale]/blog/[slug]', { locale: 'en', slug: article.slug }),
+							icon: ExternalLink,
+							external: true
+						}
+					]
+				: []),
+			{
+				label: m.shop_admin_analytics(),
+				href: resolve('/(admin)/admin/articles/[id]/analytics', { id: article.id }),
+				icon: BarChart3
+			},
+			{ label: m.cms_delete(), onSelect: () => deleteArticle(article), icon: Trash2, tone: 'critical' }
+		];
+	}
 
 	const columns: Column<ArticleRecord>[] = [
 		{ key: 'title', header: m.col_title(), sortable: true, cell: titleCell },
 		{ key: 'status', header: m.col_status(), sortable: true, cell: statusCell },
 		{ key: 'languages', header: m.col_languages(), cell: languagesCell },
 		{ key: 'updated', header: m.col_updated(), sortable: true, cell: updatedCell },
-		{ key: 'actions', header: m.col_actions(), align: 'right', cell: actionsCell }
+		{
+			key: 'actions',
+			header: m.col_actions(),
+			align: 'right',
+			cell: actionsCell,
+			mobile: 'end'
+		}
 	];
 </script>
 
 {#snippet titleCell(article: ArticleRecord)}
-	<a
-		href={resolve('/(admin)/admin/articles/[id]', { id: article.id })}
-		class="rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-	>
-		{article.localizations.en?.title ?? article.localizations.th?.title ?? article.slug}
-	</a>
-	<div class="text-xs text-muted-foreground">{article.slug}</div>
+	<span class="block">{titleOf(article)}</span>
+	<span class="block text-xs font-normal text-muted-foreground">{article.slug}</span>
 {/snippet}
 
 {#snippet statusCell(article: ArticleRecord)}
@@ -96,78 +131,67 @@
 {/snippet}
 
 {#snippet actionsCell(article: ArticleRecord)}
-	<form
-		method="POST"
-		action="?/delete"
-		use:enhance={async ({ cancel }) => {
-			const name =
-				article.localizations.en?.title ?? article.localizations.th?.title ?? article.slug;
-			const ok = await confirmAction({
-				title: m.admin_delete_named_confirm({ name }),
-				body: m.cms_delete_confirm(),
-				confirmLabel: m.cms_delete(),
-				tone: 'critical'
-			});
-			if (!ok) {
-				cancel();
-				return;
-			}
-			return async ({ result, update }) => {
-				await update();
-				if (result.type === 'success' || result.type === 'redirect') {
-					toast.success(m.admin_toast_deleted({ name }));
-				}
-			};
-		}}
-		class="inline"
-	>
-		<input type="hidden" name="id" value={article.id} />
-		<Button type="submit" variant="ghost" size="sm" class="text-destructive">
-			{m.cms_delete()}
-		</Button>
-	</form>
+	<ActionMenu
+		items={rowActions(article)}
+		label={m.admin_row_actions({ name: titleOf(article) })}
+		iconOnly
+		variant="ghost"
+		size="sm"
+	/>
 {/snippet}
 
 <svelte:head>
 	<title>{m.cms_articles()} — {m.cms_app_name()}</title>
 </svelte:head>
 
+{#each data.articles.items as article (article.id)}
+	<form
+		bind:this={deleteForms[article.id]}
+		method="POST"
+		action="?/delete"
+		class="hidden"
+		use:enhance={() =>
+			async ({ result, update }) => {
+				await update();
+				if (result.type === 'success' || result.type === 'redirect') {
+					toast.success(m.admin_toast_deleted({ name: titleOf(article) }));
+				}
+			}}
+	>
+		<input type="hidden" name="id" value={article.id} />
+	</form>
+{/each}
+
 <Page
 	width="wide"
 	title={m.cms_articles()}
 	primaryAction={{ label: m.cms_new_article(), href: resolve('/(admin)/admin/articles/new') }}
 >
-
-	<TableToolbar searchPlaceholder={m.cms_search_articles()} {filters} />
-
-	<DataTable
-		columns={columns}
+	<IndexTable
+		caption={m.cms_articles()}
+		{columns}
 		rows={data.articles.items}
 		getKey={(a) => a.id}
+		rowHref={(a) => resolve('/(admin)/admin/articles/[id]', { id: a.id })}
+		{views}
+		searchPlaceholder={m.cms_search_articles()}
 		sortKey={data.sort ?? undefined}
 		sortDir={data.dir}
 		{onSort}
+		page={data.page}
+		pageSize={data.pageSize}
+		total={data.total}
 	>
 		{#snippet empty()}
-			<!--
-				A search that matches nothing must not read as "you have no
-				articles" — that looks like data loss rather than a filter.
-			-->
-			{#if data.search || data.status}
-				<p class="text-sm text-muted-foreground">{m.admin_no_results()}</p>
-			{:else}
-				<EmptyState
-					class="border-0"
-					title={m.cms_no_articles()}
-					description={m.admin_articles_empty_body()}
-				>
-					{#snippet action()}
-						<Button href={resolve('/(admin)/admin/articles/new')}>{m.cms_new_article()}</Button>
-					{/snippet}
-				</EmptyState>
-			{/if}
+			<EmptyState
+				class="border-0"
+				title={m.cms_no_articles()}
+				description={m.admin_articles_empty_body()}
+			>
+				{#snippet action()}
+					<Button href={resolve('/(admin)/admin/articles/new')}>{m.cms_new_article()}</Button>
+				{/snippet}
+			</EmptyState>
 		{/snippet}
-	</DataTable>
-
-	<PageNav page={data.page} totalPages={data.totalPages} class="mt-4" />
+	</IndexTable>
 </Page>

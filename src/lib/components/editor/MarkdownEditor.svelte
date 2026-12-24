@@ -2,6 +2,9 @@
 	import * as m from '$lib/paraglide/messages';
 	import { renderMarkdown } from '$lib/markdown';
 	import MediaPicker from './MediaPicker.svelte';
+	// Lucide icons, not emoji: 🔗 and 🖼 render as empty boxes where the
+	// system emoji font lacks them (X18).
+	import { ImagePlus, Link } from 'lucide-svelte';
 	import type { MediaRecord } from '$lib/server/media/types';
 
 	let {
@@ -286,7 +289,7 @@
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				aria-label={m.cms_editor_btn_link()}
 			>
-				🔗
+				<Link class="h-4 w-4" aria-hidden="true" />
 			</button>
 			<button
 				type="button"
@@ -295,7 +298,7 @@
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				aria-label={m.cms_editor_btn_image()}
 			>
-				🖼
+				<ImagePlus class="h-4 w-4" aria-hidden="true" />
 			</button>
 			<span class="mx-1 h-5 w-px bg-border"></span>
 			<button
