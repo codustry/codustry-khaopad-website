@@ -134,6 +134,19 @@ Example: `MEDIA_PUBLIC_BASE_URL=https://cdn.example.com` + `MEDIA_KEY_PREFIX=web
 
 Both are unset by default and behaviour is then unchanged. Existing media rows keep working: serve and delete always use the `r2_key` stored on the row, never a recomputed key, so changing the prefix later does not orphan old files. `/api/media/<id>` keeps working regardless, so old links never break.
 
+## Resized shop images (optional)
+
+Product cards, the product page and cart thumbnails can serve resized images through Cloudflare's URL transformations (`/cdn-cgi/image/width=…,format=auto/…`), so a phone downloads a 320 px tile instead of the original upload.
+
+This needs Image Transformations enabled for the zone (Cloudflare dashboard → Images → Transformations). Those URLs fail on a zone without it, so resizing is off by default. Turn it on per environment with a variable:
+
+```toml
+[env.production.vars]
+IMAGE_TRANSFORMS = "true"
+```
+
+Without it, the original image is served, still with width/height, `sizes`, lazy loading, and a high fetch priority on the product-page hero.
+
 ## Environments (prod/staging/dev)
 
 Cloudflare Workers supports `[env.staging]` / `[env.production]` blocks in `wrangler.toml`, and Khao Pad now ships with both. Each env gets its own D1 database, R2 bucket, and KV namespace — **never share state across envs** or a destructive migration run against staging will wipe prod.

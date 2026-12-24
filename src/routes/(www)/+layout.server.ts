@@ -103,6 +103,9 @@ export const load: LayoutServerLoad = async ({
     siteSettings: publicSiteSettings(siteSettings),
     hasPrivacyPage,
     hasCareers,
+    // Resized shop images need Cloudflare Image Transformations on the
+    // zone; opt-in per deployment (see $lib/shop/image).
+    imageTransforms: platform?.env?.IMAGE_TRANSFORMS === "true",
     cartItemCount,
     nav: {
       primary: renderMenu("primary"),
