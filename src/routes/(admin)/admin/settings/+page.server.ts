@@ -98,8 +98,7 @@ export const actions: Actions = {
     // operator can hard-disable without reaching this form.
     const telemetryEnabled = form.get("telemetry_enabled") === "on";
     // v3.16 (C4): operator email for new-paid-order notifications.
-    // Empty = channel off (LINE Notify is configured separately in the
-    // secrets portal).
+    // Empty = notifications off.
     const shopNotifyEmail = String(form.get("shop_notify_email") ?? "").trim();
     // v3.17 (D5): merchant identity for the finance report header —
     // ใบกำกับภาษี groundwork. Both optional; free-text on purpose (the

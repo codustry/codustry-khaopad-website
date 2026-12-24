@@ -183,9 +183,7 @@ export interface SiteSettings {
   enabledPlugins?: string[];
   /**
    * v3.16 (C4): operator address for new-paid-order notifications.
-   * Empty/undefined disables the email channel; the LINE channel is
-   * configured independently via the managed-secrets portal
-   * (LINE_NOTIFY_TOKEN).
+   * Empty/undefined disables the notification.
    */
   shopNotifyEmail?: string;
   /**

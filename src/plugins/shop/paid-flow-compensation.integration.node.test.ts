@@ -466,7 +466,6 @@ describe("paid-order flow: receipt and notification failures (Beam settle)", () 
       RESEND_API_KEY: "re_test",
       RESEND_FROM: "shop@example.com",
       PUBLIC_SITE_URL: "https://shop.example.com",
-      LINE_NOTIFY_TOKEN: "line_test",
     } as unknown as App.Platform["env"],
     content: {
       getSettings: async () => {
