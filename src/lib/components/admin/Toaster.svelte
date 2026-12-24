@@ -6,7 +6,7 @@
 	 * top-centre from `sm` up, as in the Shopify admin. The live regions
 	 * exist before any toast does, so the first message is announced.
 	 */
-	import { CircleAlert, CircleCheck, Info, X } from 'lucide-svelte';
+	import { CircleAlert, CircleCheck, Info, X } from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
 	import { cn } from '$lib/utils';
 	import { toaster, type ToastItem } from './toast.svelte';

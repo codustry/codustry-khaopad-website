@@ -15,13 +15,11 @@
 	 * than a route segment.
 	 */
 	import { cn } from '$lib/utils';
-	import { ArrowLeft, ChevronRight } from 'lucide-svelte';
+	import { ArrowLeft, ChevronRight } from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
 	import type { Snippet } from 'svelte';
-	// `ComponentType`, not `Component`: lucide-svelte still ships legacy
-	// component constructors, and this is the same type `sidebar-nav.ts`
-	// uses for exactly the same icons.
-	import type { ComponentType } from 'svelte';
+	// Same icon type `sidebar-nav.ts` uses for exactly the same icons.
+	import type { LucideIcon } from '@lucide/svelte';
 
 	export type Crumb = { label: string; href?: string };
 
@@ -38,7 +36,7 @@
 	}: {
 		title: string;
 		description?: string;
-		icon?: ComponentType;
+		icon?: LucideIcon;
 		breadcrumbs?: Crumb[];
 		/**
 		 * One back link, shown as an arrow before the title (the Polaris

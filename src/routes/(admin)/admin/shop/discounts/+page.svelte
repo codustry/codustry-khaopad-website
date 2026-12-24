@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { Ticket, Plus } from 'lucide-svelte';
+	import { Ticket, Plus } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
 	import { formatSatang, type Satang } from '$plugins/shop/money';

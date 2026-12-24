@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Languages } from 'lucide-svelte';
+	import { Languages } from '@lucide/svelte';
 	import { getLocale, locales, cookieName, cookieMaxAge } from '$lib/paraglide/runtime';
 	import * as m from '$lib/paraglide/messages';
 	import ActionMenu, { type MenuAction } from './ActionMenu.svelte';

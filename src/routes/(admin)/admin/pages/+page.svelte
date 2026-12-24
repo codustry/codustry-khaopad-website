@@ -14,7 +14,7 @@
 		type IndexView,
 		type MenuAction
 	} from '$lib/components/admin';
-	import { ExternalLink, Pencil } from 'lucide-svelte';
+	import { ExternalLink, Pencil } from '@lucide/svelte';
 	import type { PageRecord } from '$lib/server/content/types';
 
 	let {

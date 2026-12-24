@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
-	import { Package, RefreshCw, Truck, Undo2 } from 'lucide-svelte';
+	import { Package, RefreshCw, Truck, Undo2 } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
 	import { formatSatang, type Satang } from '$plugins/shop/money';

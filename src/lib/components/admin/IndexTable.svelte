@@ -28,7 +28,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { pageHref } from '$lib/pagination';
 	import { cn } from '$lib/utils';
-	import { ChevronLeft, ChevronRight } from 'lucide-svelte';
+	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 	import DataTable, { type Column, type SortDirection } from './DataTable.svelte';
 	import TableToolbar, { type Filter } from './TableToolbar.svelte';

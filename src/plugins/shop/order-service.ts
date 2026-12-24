@@ -107,6 +107,23 @@ import { formatSatang, type Satang } from "./money";
 export type OrderFinancialStatus =
   "pending" | "paid" | "partially_refunded" | "refunded" | "cancelled";
 
+/**
+ * Whether money was ever taken on this order, so a refund can apply.
+ * A pending order was never paid; a cancelled order counts only if it
+ * was paid before it was cancelled (markCancelled also cancels paid
+ * orders). Recording a refund on an unpaid order would flip it to
+ * `partially_refunded`/`refunded` — a state that also blocks a later
+ * genuine payment, since markPaid only settles `pending` orders.
+ */
+export function orderHasBeenPaid(order: {
+  financialStatus: string;
+  paidAt: string | null;
+}): boolean {
+  if (order.financialStatus === "pending") return false;
+  if (order.financialStatus === "cancelled") return order.paidAt !== null;
+  return true;
+}
+
 export type OrderFulfillmentStatus = "unfulfilled" | "fulfilled" | "delivered";
 
 export type OrderReturnStatus =
@@ -1724,6 +1741,12 @@ export class OrderService {
       .limit(1)
       .get();
     if (!order) throw new ShopValidationError("Order not found", "orderId");
+    if (!orderHasBeenPaid(order)) {
+      throw new ShopValidationError(
+        `Order ${order.orderNumber} has not been paid — there is nothing to refund`,
+        "orderId",
+      );
+    }
 
     const findByKey = async () =>
       input.idempotencyKey
@@ -1772,34 +1795,72 @@ export class OrderService {
     const priorRow = await findByKey();
     if (priorRow) return asReplay(priorRow);
 
-    // Refundable-balance guard, in the domain (#110): the ledger sum
-    // caps every caller, not just the admin route.
-    const priorRefunded = await this.refundedTotalSatang(input.orderId);
-    const refundable = order.totalSatang - priorRefunded;
-    if (amount > refundable) {
-      throw new ShopValidationError(
-        `Refund of ${amount} satang exceeds remaining refundable balance (${refundable} of ${order.totalSatang} total; ${priorRefunded} already refunded)`,
-        "amountSatang",
-      );
-    }
+    // The same PROVIDER refund recorded under a different key: the
+    // admin action and the provider's refund webhook both book the
+    // refund they see, keyed differently (form nonce vs
+    // `<provider>:refund:<id>`). Whichever lands second is a replay.
+    const findByProviderRefundId = async () =>
+      input.providerRefundId
+        ? await this.db
+            .select()
+            .from(shopOrderAdjustments)
+            .where(
+              and(
+                eq(shopOrderAdjustments.orderId, input.orderId),
+                eq(
+                  shopOrderAdjustments.providerRefundId,
+                  input.providerRefundId,
+                ),
+              ),
+            )
+            .limit(1)
+            .get()
+        : undefined;
+    const priorProviderRow = await findByProviderRefundId();
+    if (priorProviderRow) return asReplay(priorProviderRow);
 
     const nowIso = this.nowIso();
     const adjustmentId = nanoid();
+    // ONE statement, so the balance check and the insert are atomic:
+    // a read-then-insert lets two concurrent refunds both see the same
+    // remaining balance and together book more than the order total,
+    // or lets the admin action and the provider's webhook both book
+    // the same provider refund. The row is inserted only if it still
+    // fits the remaining balance and its provider refund id is not
+    // already in the ledger.
+    let inserted: number;
     try {
-      await this.db.insert(shopOrderAdjustments).values({
-        id: adjustmentId,
-        orderId: input.orderId,
-        kind: input.kind,
-        amountSatang: -amount, // refunds are negative in the ledger
-        reason: input.reason ?? null,
-        createdBy: input.createdBy ?? null,
-        createdAt: nowIso,
-        providerRefundId: input.providerRefundId ?? null,
-        idempotencyKey: input.idempotencyKey ?? null,
-      });
+      const res = await this.d1
+        .prepare(
+          `INSERT INTO shop_order_adjustments
+             (id, order_id, kind, amount_satang, reason, created_by,
+              created_at, provider_refund_id, idempotency_key)
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+           WHERE (SELECT total_satang FROM shop_orders WHERE id = ?2)
+                 - COALESCE((SELECT SUM(ABS(amount_satang))
+                               FROM shop_order_adjustments
+                              WHERE order_id = ?2
+                                AND kind IN ('refund_full', 'refund_partial')), 0)
+                 >= ?10
+             AND (?8 IS NULL OR NOT EXISTS (
+                   SELECT 1 FROM shop_order_adjustments
+                    WHERE order_id = ?2 AND provider_refund_id = ?8))`,
+        )
+        .bind(
+          adjustmentId,
+          input.orderId,
+          input.kind,
+          -amount, // refunds are negative in the ledger
+          input.reason ?? null,
+          input.createdBy ?? null,
+          nowIso,
+          input.providerRefundId ?? null,
+          input.idempotencyKey ?? null,
+          amount,
+        )
+        .run();
+      inserted = (res.meta as { changes?: number })?.changes ?? 0;
     } catch (err) {
-      // Concurrent duplicate hit the UNIQUE partial index — resolve as
-      // a replay of whichever writer won.
       const msg = dbErrorMessage(err);
       if (msg.includes("UNIQUE") && msg.includes("idempotency_key")) {
         const winner = await findByKey();
@@ -1808,8 +1869,19 @@ export class OrderService {
       throw err;
     }
 
-    // Derive the financial axis from the ledger (#110), and the legacy
-    // status from the axes (#109).
+    if (inserted === 0) {
+      // Lost a race: either the provider refund was booked meanwhile
+      // (a replay) or the balance no longer covers this amount.
+      const providerWinner = await findByProviderRefundId();
+      if (providerWinner) return asReplay(providerWinner);
+      const priorRefunded = await this.refundedTotalSatang(input.orderId);
+      const refundable = order.totalSatang - priorRefunded;
+      throw new ShopValidationError(
+        `Refund of ${amount} satang exceeds remaining refundable balance (${refundable} of ${order.totalSatang} total; ${priorRefunded} already refunded)`,
+        "amountSatang",
+      );
+    }
+
     const refundedTotal = await this.refundedTotalSatang(input.orderId);
     const financialStatus: OrderFinancialStatus =
       refundedTotal >= order.totalSatang ? "refunded" : "partially_refunded";
