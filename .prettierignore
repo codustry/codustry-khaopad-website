@@ -18,3 +18,5 @@ drizzle/
 # Local tool output (graphify knowledge-graph export). Never committed;
 # ignored here so `pnpm lint` is usable locally after running the tool.
 graphify-out/
+# Shared connector contract fixtures: signed bytes, never reformat.
+contracts/connectors/fixtures/
