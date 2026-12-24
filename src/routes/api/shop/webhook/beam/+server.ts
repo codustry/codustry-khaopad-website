@@ -303,6 +303,7 @@ export const POST: RequestHandler = async ({
       const check = checkSettlement(order, {
         amount: verified.amount,
         referenceId: verified.referenceId,
+        currency: verified.currency,
       });
       if (!check.ok) {
         console.error(
