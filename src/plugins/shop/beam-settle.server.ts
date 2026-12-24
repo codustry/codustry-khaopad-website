@@ -42,10 +42,26 @@ export type SettleContext = {
  * both the signed webhook and the direct status check. Each field is
  * compared only when the provider reported it.
  */
+/** Currency every order is charged in (see checkout/pay). */
+export const ORDER_CURRENCY = "THB";
+
 export function checkSettlement(
   order: Pick<ShopOrderRow, "totalSatang" | "orderNumber">,
-  reported: { amount?: number; referenceId?: string },
+  reported: { amount?: number; referenceId?: string; currency?: string },
 ): { ok: true } | { ok: false; reason: string } {
+  // Orders are charged in THB (checkout sends currency "THB"). The
+  // amount comparison alone is unit-blind: 25000 in another currency
+  // is not 25000 satang.
+  if (
+    reported.currency !== undefined &&
+    reported.currency !== "" &&
+    reported.currency.toUpperCase() !== ORDER_CURRENCY
+  ) {
+    return {
+      ok: false,
+      reason: `currency ${reported.currency.toUpperCase()} != ${ORDER_CURRENCY}`,
+    };
+  }
   if (reported.amount !== undefined && reported.amount !== order.totalSatang) {
     return {
       ok: false,

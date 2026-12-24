@@ -31,10 +31,7 @@ import { dbErrorMessage } from "$lib/db-error";
  * checkout/start) needs no further proof.
  */
 import { error, json } from "@sveltejs/kit";
-import { drizzle } from "drizzle-orm/d1";
-import { eq } from "drizzle-orm";
 import { OrderService } from "$plugins/shop/order-service";
-import { shopOrders } from "$plugins/shop/schema-cart";
 import {
   diagnoseProviderConfig,
   providerConfigMessage,
@@ -247,17 +244,27 @@ export const POST: RequestHandler = async ({
     }
   }
 
-  const persistProviderName = async () => {
-    if (provider.name !== (order.providerName ?? "beam")) {
-      await drizzle(env.DB)
-        .update(shopOrders)
-        .set({
-          providerName: provider.name,
-          updatedAt: new Date().toISOString(),
-        })
-        .where(eq(shopOrders.id, order.id));
-    }
-  };
+  // Stores the new charge (and the provider that minted it) only while
+  // the order is still unpaid. If a payment webhook settled, or the
+  // sweep cancelled, the order while this request was creating a
+  // charge, the fresh QR / link must not be shown (paying it would
+  // charge the customer twice) and the settled charge id must not be
+  // overwritten.
+  const attachCharge = (providerChargeId: string) =>
+    orderSvc.attachProviderCharge({
+      orderId: order.id,
+      providerChargeId,
+      providerName: provider.name,
+    });
+  const settledMeanwhile = () =>
+    json(
+      {
+        ok: false,
+        code: "ORDER_NOT_PENDING",
+        message: "This order is no longer awaiting payment.",
+      },
+      { status: 409 },
+    );
 
   // Return URL: localized order page + ?payment=returned (#157). This
   // is an API route with no locale param, so the locale comes from the
@@ -302,14 +309,12 @@ export const POST: RequestHandler = async ({
     try {
       const qr = await provider.createQrCharge(chargeInput);
       if (qr.ok) {
-        await persistProviderName();
-        await holdUntil(QR_HOLD_MS);
         // Persisted exactly like createCharge's providerChargeId — the
         // webhook route swaps in the settled charge id via markPaid.
-        await orderSvc.attachProviderCharge({
-          orderId: order.id,
-          providerChargeId: qr.providerChargeId,
-        });
+        if (!(await attachCharge(qr.providerChargeId))) {
+          return settledMeanwhile();
+        }
+        await holdUntil(QR_HOLD_MS);
         return json({
           ok: true,
           providerChargeId: qr.providerChargeId,
@@ -341,12 +346,10 @@ export const POST: RequestHandler = async ({
     );
   }
 
-  await persistProviderName();
+  if (!(await attachCharge(charge.providerChargeId))) {
+    return settledMeanwhile();
+  }
   await holdUntil(LINK_HOLD_MS);
-  await orderSvc.attachProviderCharge({
-    orderId: order.id,
-    providerChargeId: charge.providerChargeId,
-  });
 
   return json({
     ok: true,

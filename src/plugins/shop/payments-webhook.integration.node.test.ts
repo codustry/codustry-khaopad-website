@@ -13,6 +13,7 @@ import { actions as adminOrderActions } from "../../routes/(admin)/admin/shop/or
 import { resolveProviderForMethod } from "./beam-config.server";
 import { registerPaymentProvider } from "./payment";
 import { OrderService } from "./order-service";
+import { POST as payPOST } from "../../routes/api/shop/checkout/pay/+server";
 import type { PaymentProvider } from "./payment";
 
 /**
@@ -1331,6 +1332,108 @@ describe("admin refund action is idempotent BEFORE the provider is called", () =
     expect(await submit()).toMatchObject({ success: true });
     expect(calls).toEqual([{ amount: 10000, idempotencyKey: "form-nonce-7" }]);
     expect(adjustmentRows("ord-r")).toHaveLength(1);
+  });
+});
+
+// ─── /pay never touches a settled order ─────────────────────
+
+describe("checkout/pay racing a payment webhook", () => {
+  async function postPay(orderId: string) {
+    const url = new URL("http://localhost/api/shop/checkout/pay");
+    return payPOST({
+      request: new Request(url, {
+        method: "POST",
+        body: JSON.stringify({ orderId }),
+        headers: {
+          "content-type": "application/json",
+          origin: "http://localhost",
+        },
+      }),
+      url,
+      cookies: { get: () => undefined },
+      platform: { env: paymentsEnv() },
+      locals: { content: contentStub, user: null },
+    } as unknown as Parameters<typeof payPOST>[0]);
+  }
+
+  it("does not overwrite the charge id or show a new link when the order was paid mid-request", async () => {
+    seedOrder("ord-1", {
+      status: "pending",
+      financialStatus: "pending",
+      providerName: "racepay",
+      providerChargeId: "link_old",
+    });
+    registerPaymentProvider({
+      name: "racepay",
+      createCharge: async () => {
+        // The payment webhook settles the order while this request is
+        // still creating a fresh charge at the provider.
+        await new OrderService(d1).markPaid({
+          orderId: "ord-1",
+          providerChargeId: "ch_settled",
+        });
+        return {
+          ok: true,
+          providerChargeId: "link_new",
+          paymentUrl: "https://pay.example/new",
+        };
+      },
+      refund: async () => ({ ok: true, providerRefundId: "rf" }),
+      verifyWebhook: () => ({ ok: false, code: "NOPE", message: "unused" }),
+    });
+    const res = await postPay("ord-1");
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { code?: string; paymentUrl?: string };
+    expect(body.code).toBe("ORDER_NOT_PENDING");
+    expect(body.paymentUrl).toBeUndefined();
+    const row = orderRow("ord-1");
+    expect(row.financial_status).toBe("paid");
+    expect(row.provider_charge_id).toBe("ch_settled");
+  });
+
+  it("still stores the new charge and provider on a pending order", async () => {
+    seedOrder("ord-1", {
+      status: "pending",
+      financialStatus: "pending",
+      providerName: "beam",
+      providerChargeId: null,
+    });
+    registerPaymentProvider({
+      name: "racepay",
+      createCharge: async () => ({
+        ok: true,
+        providerChargeId: "link_new",
+        paymentUrl: "https://pay.example/new",
+      }),
+      refund: async () => ({ ok: true, providerRefundId: "rf" }),
+      verifyWebhook: () => ({ ok: false, code: "NOPE", message: "unused" }),
+    });
+    sqlite
+      .prepare(
+        `UPDATE shop_orders SET provider_name = 'racepay' WHERE id = 'ord-1'`,
+      )
+      .run();
+    const res = await postPay("ord-1");
+    expect(res.status).toBe(200);
+    const row = orderRow("ord-1");
+    expect(row.provider_charge_id).toBe("link_new");
+    expect(row.provider_name).toBe("racepay");
+  });
+
+  it("attachProviderCharge leaves a paid order untouched", async () => {
+    seedOrder("ord-1", {
+      providerChargeId: "pi_settled",
+      providerName: "stripe",
+    });
+    const changed = await new OrderService(d1).attachProviderCharge({
+      orderId: "ord-1",
+      providerChargeId: "cs_new",
+      providerName: "beam",
+    });
+    expect(changed).toBe(false);
+    const row = orderRow("ord-1");
+    expect(row.provider_charge_id).toBe("pi_settled");
+    expect(row.provider_name).toBe("stripe");
   });
 });
 

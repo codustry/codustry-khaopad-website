@@ -199,36 +199,35 @@ describe("pay route persists providerName only AFTER a successful charge (audit 
   // Source-order pin, same spirit as the blocks above — no unit test
   // can observe "the DB write happens after the provider call" without
   // replaying the whole route.
-  it("defines a deferred persist helper instead of an eager update", () => {
-    expect(paySrc).toContain("const persistProviderName = async ()");
-    // The eager pre-charge update must not come back: no providerName
-    // write may appear between provider resolution and the helper.
-    const helperAt = paySrc.indexOf("const persistProviderName");
+  // The provider name is written together with the new charge id by
+  // attachProviderCharge (which also touches updatedAt and only writes
+  // while the order is pending), via the deferred attachCharge helper.
+  it("defines a deferred attach helper instead of an eager update", () => {
+    expect(paySrc).toContain("const attachCharge = (providerChargeId: string)");
+    const helperAt = paySrc.indexOf("const attachCharge");
     const firstWrite = paySrc.indexOf("providerName: provider.name");
     expect(firstWrite).toBeGreaterThan(helperAt);
   });
 
-  it("invokes the persist only inside the charge-success branches", () => {
-    const calls = [...paySrc.matchAll(/await persistProviderName\(\);/g)].map(
+  it("invokes the attach only inside the charge-success branches", () => {
+    const calls = [...paySrc.matchAll(/await attachCharge\(/g)].map(
       (m) => m.index ?? -1,
     );
     expect(calls).toHaveLength(2);
-    // QR branch: after the qr.ok check.
     const qrOkAt = paySrc.indexOf("if (qr.ok)");
     expect(calls[0]).toBeGreaterThan(qrOkAt);
-    // Hosted-link branch: after createCharge and its failure return.
     const chargeAt = paySrc.indexOf("await provider.createCharge(chargeInput)");
     const failReturnAt = paySrc.indexOf("if (!charge.ok)");
     expect(calls[1]).toBeGreaterThan(chargeAt);
     expect(calls[1]).toBeGreaterThan(failReturnAt);
   });
 
-  it("touches updatedAt alongside providerName", () => {
+  it("writes providerName through attachProviderCharge", () => {
     const helper = paySrc.slice(
-      paySrc.indexOf("const persistProviderName"),
-      paySrc.indexOf("await persistProviderName"),
+      paySrc.indexOf("const attachCharge"),
+      paySrc.indexOf("const settledMeanwhile"),
     );
+    expect(helper).toContain("orderSvc.attachProviderCharge");
     expect(helper).toContain("providerName: provider.name");
-    expect(helper).toContain("updatedAt");
   });
 });

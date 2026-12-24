@@ -68,7 +68,7 @@ simple = { limit = 5, period = 10 }
 [[unsafe.bindings]]
 name = "ANALYTICS_RATE_LIMITER"
 type = "ratelimit"
-namespace_id = "1822"
+namespace_id = "1823"
 simple = { limit = 60, period = 60 }
 
 [[kv_namespaces]]
@@ -166,6 +166,15 @@ type = "ratelimit"
 namespace_id = "1822"
 simple = { limit = 5, period = 10 }
 
+# Not inherited from the top level either. Own namespace_id: ids are
+# account-wide, so sharing one would merge this limiter's counters with
+# another environment's or another limiter's.
+[[env.staging.unsafe.bindings]]
+name = "ANALYTICS_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1824"
+simple = { limit = 60, period = 60 }
+
 [env.production]
 name = "khaopad"
 # routes = [
@@ -200,6 +209,15 @@ name = "AUTH_RATE_LIMITER"
 type = "ratelimit"
 namespace_id = "1821"
 simple = { limit = 5, period = 10 }
+
+# Not inherited from the top level either. Own namespace_id: ids are
+# account-wide, so sharing one would merge this limiter's counters with
+# another environment's or another limiter's.
+[[env.production.unsafe.bindings]]
+name = "ANALYTICS_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1823"
+simple = { limit = 60, period = 60 }
 
 # ──────────────────────────────────────
 # Cron Triggers (v3.2 shop plugin)

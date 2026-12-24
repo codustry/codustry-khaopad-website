@@ -511,6 +511,39 @@ describe("#109/#113 — transitions write the axes and emit domain events", () =
     });
   }
 
+  it("order lines are named after the product, not the implicit Default variant", async () => {
+    seedVariant(sqlite, "var-1");
+    seedVariant(sqlite, "var-2");
+    sqlite
+      .prepare(
+        `INSERT INTO shop_product_localizations (product_id, locale, title)
+         VALUES ('prod-var-1', 'en', 'Celadon Rice Bowl'),
+                ('prod-var-1', 'th', 'ชามข้าวศิลาดล')`,
+      )
+      .run();
+    seedCheckoutCart(sqlite, "cart-1", {
+      items: [
+        { variantId: "var-1", qty: 1 },
+        { variantId: "var-2", qty: 1 },
+      ],
+    });
+    const { orderId } = await svc.createFromCart({
+      cartId: "cart-1",
+      email: "buyer@example.com",
+      providerName: "beam",
+    });
+    const titles = (
+      sqlite
+        .prepare(
+          `SELECT title_snapshot FROM shop_order_items
+            WHERE order_id = ? ORDER BY variant_id`,
+        )
+        .all(orderId) as Array<{ title_snapshot: string }>
+    ).map((r) => r.title_snapshot);
+    // var-1's product has an English title; var-2's has none, so its slug.
+    expect(titles).toEqual(["Celadon Rice Bowl", "prod-var-2"]);
+  });
+
   it("createFromCart starts at pending/unfulfilled/online_store and emits order.created", async () => {
     const { orderId, orderNumber } = await createOrder();
     const row = orderRow(sqlite, orderId);
