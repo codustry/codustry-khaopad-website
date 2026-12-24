@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { BarChart3 } from 'lucide-svelte';
+	import { BarChart3 } from '@lucide/svelte';
 	import { Badge } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
 	import type { PageData } from './$types';

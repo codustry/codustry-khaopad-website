@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
-	import { Plus, Star } from 'lucide-svelte';
+	import { Plus, Star } from '@lucide/svelte';
 	import { Badge, Button, Input, Label } from '$lib/components/ui';
 	import {
 		PageShell,

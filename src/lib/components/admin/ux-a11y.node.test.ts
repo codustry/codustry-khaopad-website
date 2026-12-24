@@ -114,9 +114,13 @@ describe("storefront", () => {
 
 describe("editor back links", () => {
   it("pages and forms editors link back with their own label", () => {
-    expect(read("src/routes/(admin)/admin/pages/PageForm.svelte")).toMatch(
-      /m\.cms_back_to_pages\(\)/,
-    );
+    // Pages (admin redesign PR2): the header back arrow, labelled
+    // "Pages", replaces the bottom "Back to articles"-style link.
+    for (const f of ["pages/new/+page.svelte", "pages/[id]/+page.svelte"]) {
+      const src = read(`src/routes/(admin)/admin/${f}`);
+      expect(src).toContain("backHref={resolve('/(admin)/admin/pages')}");
+      expect(src).toContain("backLabel={m.cms_pages()}");
+    }
     expect(read("src/routes/(admin)/admin/forms/FormEditor.svelte")).toMatch(
       /m\.cms_back_to_forms\(\)/,
     );

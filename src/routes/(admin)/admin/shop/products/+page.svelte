@@ -3,7 +3,7 @@
 	import { enhance } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Package, Plus, Archive, Trash2 } from 'lucide-svelte';
+	import { Package, Plus, Archive, Trash2 } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import {
 		PageShell,

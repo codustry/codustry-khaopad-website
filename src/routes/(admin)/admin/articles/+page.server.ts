@@ -40,7 +40,21 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const search = url.searchParams.get("q")?.trim();
   if (search) filter.search = search;
 
-  const articles = await locals.content.listArticles(filter);
+  // Counts for the view tabs. A `limit: 1` list returns the provider's
+  // total for that status without loading rows; four small COUNT-backed
+  // reads, run in parallel with the page itself.
+  const countFor = (status?: ArticleRecord["status"]) =>
+    locals.content
+      .listArticles({ ...(status ? { status } : {}), page: 1, limit: 1 })
+      .then((r) => r.total)
+      .catch(() => undefined);
+
+  const [articles, ...counts] = await Promise.all([
+    locals.content.listArticles(filter),
+    countFor(),
+    ...STATUSES.map((s) => countFor(s)),
+  ]);
+  const [all, ...byStatus] = counts;
 
   // In-memory sort over the loaded page (50 rows) — the provider has
   // no orderBy seam yet; see $lib/server/admin/sort. With pagination this
@@ -52,6 +66,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     articles,
     page,
     totalPages: pageCount(articles.total, PAGE_SIZE),
+    total: articles.total,
+    pageSize: PAGE_SIZE,
+    counts: {
+      all,
+      ...Object.fromEntries(STATUSES.map((s, i) => [s, byStatus[i]])),
+    } as Record<"all" | ArticleRecord["status"], number | undefined>,
     status: filter.status ?? null,
     search: search ?? "",
     sort,

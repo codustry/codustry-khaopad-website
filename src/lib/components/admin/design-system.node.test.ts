@@ -83,9 +83,10 @@ describe("admin design system", () => {
   });
 
   it("routes every page through PageShell (directly or via <Page>)", () => {
-    // `Page` renders PageShell + PageHeader itself (admin redesign PR1).
+    // `Page` renders PageShell + PageHeader itself (admin redesign PR1);
+    // `TaxonomyIndex` renders `Page` for categories and tags (PR2).
     const missing = shelled
-      .filter((p) => !/PageShell|<Page[\s>]/.test(read(p)))
+      .filter((p) => !/PageShell|<Page[\s>]|<TaxonomyIndex[\s>]/.test(read(p)))
       .map(rel);
     expect(missing).toEqual([]);
   });
@@ -250,18 +251,14 @@ const CONFIRM_ALLOWED = new Set([
   "/admin/api-keys/+page.svelte",
   "/admin/articles/[id]/history/[versionId]/+page.svelte",
   "/admin/blocks/+page.svelte",
-  "/admin/categories/+page.svelte",
   "/admin/comments/+page.svelte",
   "/admin/forms/[id]/+page.svelte",
-  "/admin/media/+page.svelte",
   "/admin/navigation/+page.svelte",
-  "/admin/pages/[id]/+page.svelte",
   "/admin/shop/collections/[id]/+page.svelte",
   "/admin/shop/orders/[id]/+page.svelte",
   "/admin/shop/products/[id]/+page.svelte",
   "/admin/shop/products/+page.svelte",
   "/admin/subscribers/+page.svelte",
-  "/admin/tags/+page.svelte",
   "/admin/users/+page.svelte",
   "/admin/webhooks/+page.svelte",
 ]);

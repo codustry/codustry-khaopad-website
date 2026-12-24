@@ -10,7 +10,7 @@
 		DirtyState,
 		guardUnsavedChanges
 	} from '$lib/components/admin';
-	import { Settings } from 'lucide-svelte';
+	import { Settings } from '@lucide/svelte';
 	import type { PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: { ok?: boolean; error?: string } | null } =

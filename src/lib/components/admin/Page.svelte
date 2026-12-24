@@ -19,7 +19,7 @@
 	 *
 	 * PageShell and PageHeader stay exported for pages not yet migrated.
 	 */
-	import { ExternalLink } from 'lucide-svelte';
+	import { ExternalLink } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import PageShell, { type ShellWidth } from './PageShell.svelte';

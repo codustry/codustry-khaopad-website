@@ -248,7 +248,6 @@ const paraglideLocaleHook: Handle = async ({ event, resolve }) => {
     {
       locale,
       origin: event.url.origin,
-      messageCalls: new Set(),
     },
     () => resolve(event),
   );

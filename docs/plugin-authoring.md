@@ -45,7 +45,7 @@ Do registrations at **module load** (top of `index.ts`), not inside `onInit`. Th
 ```ts
 import { registerNavGroup } from "$lib/components/admin/sidebar-nav";
 import { registerWebhookEvent } from "$lib/server/content/types";
-import { CircleHelp } from "lucide-svelte";
+import { CircleHelp } from "@lucide/svelte";
 
 registerNavGroup({
   id: "hello",
@@ -198,7 +198,7 @@ SSR and hydration filter the same static registry with the same array.
 
 Also add the slug to `OPTIONAL_PLUGIN_SLUGS` in
 `src/lib/plugins/optional.ts`. That list is a hand-maintained mirror of
-the manifests (it must stay free of `lucide-svelte` so the client bundle
+the manifests (it must stay free of `@lucide/svelte` so the client bundle
 and unit tests can import it); `optional-plugins.node.test.ts` pins the
 two in sync.
 

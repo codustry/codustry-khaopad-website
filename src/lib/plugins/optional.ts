@@ -6,7 +6,7 @@
  *
  * It is imported from BOTH bundles and from the nav registry, so it may
  * not pull in anything server-only (`$lib/server/*`, D1, `env`) nor
- * anything Svelte-aware (`lucide-svelte`). Keeping it free of imports
+ * anything Svelte-aware (`@lucide/svelte`). Keeping it free of imports
  * entirely also keeps it out of the sidebar-nav ↔ registrations import
  * cycle that caused the two TDZ outages documented in
  * `$lib/components/admin/sidebar-nav.ts`.
@@ -32,7 +32,7 @@
  *
  * A hand-maintained mirror of the `optional: true` manifests, for the
  * same reason `registrations.ts` mirrors `runtime.ts`: the manifest
- * objects live behind `lucide-svelte` imports, and the nav registry
+ * objects live behind `@lucide/svelte` imports, and the nav registry
  * (which needs this list) must stay importable from a plain unit test
  * and from the client bundle without Svelte-aware resolution.
  * `optional-plugins.node.test.ts` pins the two in sync.

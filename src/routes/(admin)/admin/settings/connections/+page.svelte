@@ -1,6 +1,6 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { Plug } from "lucide-svelte";
+  import { Plug } from "@lucide/svelte";
   import { PageShell, PageHeader, StatusBadge } from "$lib/components/admin";
   import type { PageData } from "./$types";
 

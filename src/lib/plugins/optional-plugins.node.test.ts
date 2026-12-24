@@ -18,7 +18,7 @@ import {
  * Behavioural assertions on the pure gate; STRUCTURAL assertions on the
  * wiring, following the precedent in `sidebar-nav.node.test.ts`:
  * importing the plugin manifests or the nav registry would drag
- * `lucide-svelte` (Svelte-aware resolution) into unit tests, and
+ * `@lucide/svelte` (Svelte-aware resolution) into unit tests, and
  * vitest's module ordering does not reproduce the production bundle
  * anyway.
  */
@@ -89,7 +89,7 @@ describe("the manifest declares optionality (not a downstream sidebar edit)", ()
 
   it("keeps OPTIONAL_PLUGIN_SLUGS in sync with the manifests", () => {
     // The slug list is a hand-maintained mirror (it must stay free of
-    // lucide-svelte imports). This is the pin that keeps it honest.
+    // @lucide/svelte imports). This is the pin that keeps it honest.
     const optionalManifests = ["shop", "hello", "reviews", "careers"].filter(
       (slug) => /optional:\s*true/.test(read(`../../plugins/${slug}/index.ts`)),
     );

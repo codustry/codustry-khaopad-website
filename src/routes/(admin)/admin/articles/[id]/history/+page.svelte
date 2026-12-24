@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
-	import { History } from 'lucide-svelte';
+	import { History } from '@lucide/svelte';
 	import { Avatar, Badge, Button } from '$lib/components/ui';
 	import { PageShell, PageHeader, DataTable, type Column } from '$lib/components/admin';
 	import type { PageData } from './$types';

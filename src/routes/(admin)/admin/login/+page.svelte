@@ -3,7 +3,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { submitEmailLogin } from './login-submit';
 	import { Button, Input, Label, Card, CardContent } from '$lib/components/ui';
-	import { ArrowRight, Sparkles } from 'lucide-svelte';
+	import { ArrowRight, Sparkles } from '@lucide/svelte';
 
 	let { data }: { data: { bootstrapNeeded?: boolean } } = $props();
 
