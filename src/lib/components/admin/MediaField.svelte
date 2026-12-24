@@ -10,7 +10,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { Button } from '$lib/components/ui';
 	import MediaPicker from '$lib/components/editor/MediaPicker.svelte';
-	import { ImageIcon } from 'lucide-svelte';
+	import { ImageIcon } from '@lucide/svelte';
 	import type { MediaRecord } from '$lib/server/media/types';
 
 	let {

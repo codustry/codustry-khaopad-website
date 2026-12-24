@@ -18,7 +18,7 @@
 	 */
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { ChevronDown, ChevronLeft, ChevronsUpDown, LogOut, UserCircle, X } from 'lucide-svelte';
+	import { ChevronDown, ChevronLeft, ChevronsUpDown, LogOut, UserCircle, X } from '@lucide/svelte';
 	import { Avatar } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import { cn } from '$lib/utils';

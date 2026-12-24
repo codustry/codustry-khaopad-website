@@ -11,7 +11,7 @@
 	 * swapping a table row for an inline form.
 	 */
 	import { focusTrap } from './focus-trap';
-	import { X } from 'lucide-svelte';
+	import { X } from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
 	import type { Snippet } from 'svelte';
 

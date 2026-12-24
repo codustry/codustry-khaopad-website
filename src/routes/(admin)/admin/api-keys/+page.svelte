@@ -3,7 +3,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { Button } from '$lib/components/ui';
 	import { PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
-	import { KeyRound } from 'lucide-svelte';
+	import { KeyRound } from '@lucide/svelte';
 	import type { ApiKeyRecord, ApiKeyScope } from '$lib/server/content/types';
 
 	let {

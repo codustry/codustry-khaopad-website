@@ -6,7 +6,7 @@
 	import Sparkline from '$lib/components/analytics/Sparkline.svelte';
 	import RelatedProductsEditor from '$lib/components/admin/RelatedProductsEditor.svelte';
 	import { Page, Card, StatusBadge, confirmAction, toast, type MenuAction } from '$lib/components/admin';
-	import { BarChart3, History, Trash2 } from 'lucide-svelte';
+	import { BarChart3, History, Trash2 } from '@lucide/svelte';
 	import type { ArticleRecord, CategoryRecord, TagRecord } from '$lib/server/content/types';
 
 	type RefKind = 'featured' | 'mentioned' | 'promoted';

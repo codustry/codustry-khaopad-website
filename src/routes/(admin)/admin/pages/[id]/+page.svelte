@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
-	import { Trash2 } from 'lucide-svelte';
+	import { Trash2 } from '@lucide/svelte';
 	import { Page, StatusBadge, confirmAction, toast, type MenuAction } from '$lib/components/admin';
 	import PageForm from '../PageForm.svelte';
 	import type { PageRecord } from '$lib/server/content/types';

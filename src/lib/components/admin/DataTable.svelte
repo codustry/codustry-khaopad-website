@@ -51,7 +51,7 @@
 
 <script lang="ts" generics="T">
 	import { cn } from '$lib/utils';
-	import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-svelte';
+	import { ArrowDown, ArrowUp, ArrowUpDown } from '@lucide/svelte';
 
 	let {
 		columns,

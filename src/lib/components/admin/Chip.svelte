@@ -7,7 +7,7 @@
 	 * With `onRemove` it gets a remove button (for chip inputs and filter
 	 * chips); the button's accessible name includes the chip's label.
 	 */
-	import { X } from 'lucide-svelte';
+	import { X } from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
 	import { cn } from '$lib/utils';
 	import type { Snippet } from 'svelte';
