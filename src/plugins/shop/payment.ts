@@ -140,6 +140,12 @@ export type WebhookVerifyResult =
       /** Amount at the event moment (for partial refunds this may differ from original charge). */
       amount?: number;
       /**
+       * ISO currency of `amount` as the provider reported it (e.g.
+       * "THB", any case), when the event carries one. Settlement
+       * refuses an event whose currency differs from the order's.
+       */
+      currency?: string;
+      /**
        * Provider-native refund id, present on refund lifecycle events
        * (Beam `refund.succeeded`/`refund.failed` carry `refundId`,
        * Stripe refund events carry `re_...`). The webhook route keys

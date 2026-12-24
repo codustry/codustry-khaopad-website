@@ -100,6 +100,7 @@ type StripeCheckoutSession = {
   payment_intent?: string | null;
   client_reference_id?: string | null;
   amount_total?: number | null;
+  currency?: string | null;
   payment_status?: string;
 };
 
@@ -425,6 +426,7 @@ export class StripePaymentProvider implements PaymentProvider {
       referenceId: session.client_reference_id ?? undefined,
       status,
       amount: session.amount_total ?? undefined,
+      currency: session.currency ?? undefined,
       raw: event,
     };
   }
