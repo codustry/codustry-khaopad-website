@@ -109,8 +109,8 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
     : null;
 
   const jsonLd = buildCollectionJsonLd({
-    siteOrigin: origin,
-    slug: collection.slug,
+    canonicalUrl: canonical,
+    productUrl: (slug) => canonicalUrl(origin, `/${locale}/products/${slug}`),
     title: localization.title,
     description: localization.descriptionMarkdown,
     productSlugs: filtered.map((p) => p.slug),
