@@ -1208,5 +1208,22 @@
   "admin_media_choose_files": "เลือกไฟล์",
   "admin_media_alt_single": "ข้อความแทนรูป (ใช้เมื่ออัปโหลดรูปเดียว)",
   "admin_media_upload_done": "อัปโหลดแล้ว",
-  "admin_media_empty_title": "ยังไม่มีไฟล์"
+  "admin_media_empty_title": "ยังไม่มีไฟล์",
+  "mcp_consent_title": "เชื่อมต่อแอป AI",
+  "mcp_consent_heading": "{client} ขอเชื่อมต่อกับเว็บไซต์ของคุณ",
+  "mcp_consent_acts_as": "แอปจะทำงานในนามของคุณ ({name}, {role}) และทำได้เฉพาะสิ่งที่บทบาทของคุณอนุญาต",
+  "mcp_consent_read": "อ่านเนื้อหา สินค้า คำสั่งซื้อ และยอดขายที่บทบาทของคุณเห็นได้",
+  "mcp_consent_write": "สร้างและแก้ไขฉบับร่าง สต็อก ราคา และคำสั่งซื้อ การเผยแพร่ การคืนเงิน และการกระทำที่มีความเสี่ยงอื่น ๆ จะแสดงตัวอย่างก่อนเสมอ และต้องให้คุณยืนยันในแชท",
+  "mcp_consent_redirect": "เมื่ออนุญาตแล้ว ระบบจะพาคุณกลับไปที่ {host}",
+  "mcp_consent_revoke": "ยกเลิกการเชื่อมต่อได้ทุกเมื่อที่ ผู้ดูแล → แอป AI ที่เชื่อมต่อ (/admin/oauth/apps)",
+  "mcp_consent_allow": "อนุญาต",
+  "mcp_consent_deny": "ปฏิเสธ",
+  "mcp_connected_apps": "แอป AI ที่เชื่อมต่อ",
+  "mcp_connected_apps_help": "Claude, ChatGPT และไคลเอนต์ MCP อื่น ๆ ที่เชื่อมต่อกับเว็บไซต์นี้ แต่ละแอปทำงานในนามของผู้ที่อนุญาต",
+  "mcp_connected_apps_empty": "ยังไม่มีแอป AI ที่เชื่อมต่อ",
+  "mcp_disconnect": "ยกเลิกการเชื่อมต่อ",
+  "mcp_last_used": "ใช้ล่าสุด",
+  "mcp_never": "ยังไม่เคยใช้",
+  "mcp_consent_returning": "กำลังพาคุณกลับไปที่ {host}…",
+  "mcp_consent_continue": "ดำเนินการต่อ"
 }
