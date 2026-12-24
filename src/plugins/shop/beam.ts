@@ -819,6 +819,7 @@ export class BeamPaymentProvider implements PaymentProvider {
       referenceId: parsed.referenceId ?? parsed.order?.referenceId,
       status,
       amount: parsed.amount ?? parsed.order?.netAmount,
+      currency: parsed.currency ?? parsed.order?.currency,
       // Present on refund.* events only (see BeamWebhookBody) — the
       // route keys refund idempotency on it: `beam:refund:<refundId>`.
       providerRefundId: parsed.refundId,
