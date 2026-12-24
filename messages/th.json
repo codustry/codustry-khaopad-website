@@ -1014,7 +1014,7 @@
   "admin_secrets_cf_only_and": "และ",
   "admin_secrets_cf_only_deploy": "เป็นข้อมูลรับรองที่ใช้ตอนดีพลอยเพื่อสร้าง Worker จึงเก็บไว้ภายใน Worker ไม่ได้",
   "admin_settings_shop_notifications": "การแจ้งเตือนร้านค้า",
-  "admin_settings_shop_notifications_help": "รับการแจ้งเตือนทันทีเมื่อคำสั่งซื้อได้รับการชำระเงิน LINE Notify ตั้งค่าแยกได้ที่ การตั้งค่า → ข้อมูลรับรอง (LINE Notify token)",
+  "admin_settings_shop_notifications_help": "รับอีเมลแจ้งเตือนทันทีเมื่อคำสั่งซื้อได้รับการชำระเงิน",
   "admin_settings_shop_notify_email": "อีเมลแจ้งเตือนคำสั่งซื้อใหม่",
   "admin_settings_shop_notify_email_help": "ส่งผ่าน Resend เมื่อคำสั่งซื้อเปลี่ยนเป็นชำระแล้ว เว้นว่างเพื่อปิดการแจ้งเตือนทางอีเมล",
   "admin_settings_merchant_tax": "ข้อมูลภาษีของร้านค้า",

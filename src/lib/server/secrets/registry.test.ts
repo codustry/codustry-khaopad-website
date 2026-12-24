@@ -34,7 +34,6 @@ describe("managed secret registry", () => {
       "BEAM_API_KEY",
       "BEAM_MERCHANT_ID",
       "BEAM_WEBHOOK_SECRET",
-      "LINE_NOTIFY_TOKEN",
       "RESEND_API_KEY",
       "RESEND_FROM",
       "STRIPE_SECRET_KEY",

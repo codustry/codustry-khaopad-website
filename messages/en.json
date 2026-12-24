@@ -1014,7 +1014,7 @@
   "admin_secrets_cf_only_and": "and",
   "admin_secrets_cf_only_deploy": "are deploy-time credentials used to create the Worker, so they cannot live inside it.",
   "admin_settings_shop_notifications": "Shop notifications",
-  "admin_settings_shop_notifications_help": "Get notified the moment an order is paid. LINE Notify is configured separately under Settings → Secrets (LINE Notify token).",
+  "admin_settings_shop_notifications_help": "Get notified by email the moment an order is paid.",
   "admin_settings_shop_notify_email": "New-order notification email",
   "admin_settings_shop_notify_email_help": "Sent via Resend when an order transitions to paid. Leave empty to disable the email channel.",
   "admin_settings_merchant_tax": "Merchant tax details",

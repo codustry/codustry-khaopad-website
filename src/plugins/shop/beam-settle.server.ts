@@ -114,9 +114,9 @@ export async function settleBeamPayment(
       }),
     );
   }
-  // C4: operator notification (email + LINE Notify) — winner-only
-  // via markPaid's CAS flag, so Beam retries never re-notify. Both
-  // channels are best-effort and must never fail the webhook; the
+  // C4: operator notification (email) — winner-only
+  // via markPaid's CAS flag, so Beam retries never re-notify. It is
+  // best-effort and must never fail the webhook; the
   // settings read is wrapped for the same reason.
   if (paid.justPaid) {
     background(

@@ -517,7 +517,7 @@ describe("C4 — operator notification", () => {
     vi.unstubAllGlobals();
   });
 
-  it("sends email + LINE when both channels are configured", async () => {
+  it("sends the operator email when configured", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     vi.stubGlobal(
       "fetch",
@@ -530,37 +530,33 @@ describe("C4 — operator notification", () => {
       {
         RESEND_API_KEY: "re_test",
         RESEND_FROM: "shop@example.com",
-        LINE_NOTIFY_TOKEN: "line_test",
         PUBLIC_SITE_URL: "https://shop.example.com",
       },
       fakeOrder(),
       { notifyEmail: "owner@example.com" },
     );
-    expect(result).toEqual({ email: true, line: true });
-    expect(calls.map((c) => c.url)).toEqual([
-      "https://api.resend.com/emails",
-      "https://notify-api.line.me/api/notify",
-    ]);
+    expect(result).toEqual({ email: true });
+    // Email only: the removed LINE Notify endpoint is never called.
+    expect(calls.map((c) => c.url)).toEqual(["https://api.resend.com/emails"]);
     const emailBody = JSON.parse(String(calls[0].init.body));
     expect(emailBody.to).toEqual(["owner@example.com"]);
     expect(emailBody.subject).toContain("KHP-2026-00001");
-    expect(String(calls[1].init.body)).toContain("KHP-2026-00001");
   });
 
   it("skips channels that are not configured", async () => {
     const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchSpy);
-    // No notify email, no LINE token, no DB → nothing to send.
+    // No notify email → nothing to send.
     const result = await notifyNewOrder(
       { RESEND_API_KEY: "re_test", RESEND_FROM: "shop@example.com" },
       fakeOrder(),
       {},
     );
-    expect(result).toEqual({ email: false, line: false });
+    expect(result).toEqual({ email: false });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("NEVER throws — a dead network resolves to false/false", async () => {
+  it("NEVER throws — a dead network resolves to false", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -572,12 +568,11 @@ describe("C4 — operator notification", () => {
         {
           RESEND_API_KEY: "re_test",
           RESEND_FROM: "shop@example.com",
-          LINE_NOTIFY_TOKEN: "line_test",
         },
         fakeOrder(),
         { notifyEmail: "owner@example.com" },
       ),
-    ).resolves.toEqual({ email: false, line: false });
+    ).resolves.toEqual({ email: false });
   });
 
   it("markPaid's justPaid gates the winner-only send", async () => {
