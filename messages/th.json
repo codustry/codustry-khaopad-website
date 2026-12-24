@@ -1304,5 +1304,15 @@
   "admin_apps_job_failed": "ไม่สำเร็จ",
   "admin_apps_job_dead": "เลิกลองแล้ว",
   "admin_apps_job_cancelled": "ปิดรายการแล้ว",
-  "admin_apps_back": "แอปและช่องทางขาย"
+  "admin_apps_back": "แอปและช่องทางขาย",
+  "admin_apps_connect": "เชื่อมต่อ",
+  "admin_apps_pair_help": "สร้างรหัสจับคู่ แล้ววางในอีกระบบ รหัสใช้ได้ครั้งเดียวภายใน 30 นาที",
+  "admin_apps_pair_code_title": "รหัสจับคู่",
+  "admin_apps_pair_code_once": "คัดลอกตอนนี้ รหัสจะแสดงครั้งเดียวและหมดอายุเวลา {time}",
+  "admin_apps_copy": "คัดลอกรหัส",
+  "admin_apps_copied": "คัดลอกแล้ว",
+  "admin_apps_regenerate": "สร้างรหัสใหม่",
+  "admin_apps_regenerate_note": "รหัสใหม่จะยกเลิกรหัสเดิม",
+  "admin_apps_pending_help": "รอให้ใช้รหัสจับคู่",
+  "admin_apps_stock_managed_in": "จัดการใน {name}"
 }

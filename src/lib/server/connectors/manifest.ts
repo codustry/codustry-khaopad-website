@@ -100,6 +100,14 @@ export type ConnectorManifest = {
   onDisconnect?: (ctx: ConnectorContext) => Promise<void>;
   /** Admin URL with this connector's own setup screen, if it has one. */
   setupHref?: string;
+  /**
+   * For `auth: "pairing_code"`: create (or regenerate) a one-time code a
+   * super admin pastes into the other system. Shown once, never stored.
+   */
+  createPairing?: (
+    deps: { env: App.Platform["env"]; content: ContentProvider },
+    input: { siteUrl: string; siteName: string; actorId: string },
+  ) => Promise<{ code: string; connectorId: string; expiresAt: string }>;
 };
 
 /** A failure a job handler can classify. */

@@ -18,8 +18,10 @@
 
 	type Problem = { id: string; kind: string; status: string; lastError: string | null; updatedAt: string };
 	let {
-		data
+		data,
+		form
 	}: {
+		form: { pairing?: { code: string; expiresAt: string }; error?: string } | null;
 		data: {
 			manifest: {
 				kind: string;
@@ -43,6 +45,7 @@
 			health: { errors24h: number; lastActivityAt: string | null; queued: number };
 			problems: Problem[];
 			canDisconnect: boolean;
+			canPair: boolean;
 		};
 	} = $props();
 
@@ -51,6 +54,12 @@
 	const activityHref = $derived(
 		resolve('/(admin)/admin/settings/apps/[kind]/activity', { kind: data.manifest.kind })
 	);
+
+	let copied = $state(false);
+	async function copyCode(code: string) {
+		await navigator.clipboard.writeText(code);
+		copied = true;
+	}
 
 	async function confirmDisconnect(e: SubmitEvent) {
 		const form = e.currentTarget as HTMLFormElement;
@@ -109,15 +118,49 @@
 	></form>
 
 	<div class="space-y-5">
-		{#if !data.install}
+		{#if form?.pairing}
+			<Card title={m.admin_apps_pair_code_title()}>
+				<div class="space-y-3">
+					<Banner tone="attention">
+						{m.admin_apps_pair_code_once({ time: fmtTime(form.pairing.expiresAt, locale) })}
+					</Banner>
+					<label class="sr-only" for="pairing-code">{m.admin_apps_pair_code_title()}</label>
+					<textarea
+						id="pairing-code"
+						readonly
+						rows="4"
+						class="w-full break-all rounded-md border border-input bg-muted p-2 font-mono text-xs"
+						onfocus={(e) => (e.currentTarget as HTMLTextAreaElement).select()}>{form.pairing.code}</textarea
+					>
+					<Button type="button" onclick={() => copyCode(form!.pairing!.code)}>
+						{copied ? m.admin_apps_copied() : m.admin_apps_copy()}
+					</Button>
+				</div>
+			</Card>
+		{/if}
+
+		{#if !data.install || data.install.status === 'pending'}
 			<Card>
-				<EmptyState size="sm" title={m.admin_apps_not_connected_help()}>
+				<EmptyState
+					size="sm"
+					title={data.install ? m.admin_apps_pending_help() : m.admin_apps_not_connected_help()}
+					description={data.canPair ? m.admin_apps_pair_help() : undefined}
+				>
 					{#snippet action()}
-						{#if data.manifest.setupHref}
+						{#if data.canPair}
+							<form method="POST" action="?/pair" use:enhance={enhanceWithToast()}>
+								<Button type="submit">
+									{data.install ? m.admin_apps_regenerate() : m.admin_apps_connect()}
+								</Button>
+							</form>
+						{:else if data.manifest.setupHref}
 							<Button href={data.manifest.setupHref}>{m.admin_apps_setup()}</Button>
 						{/if}
 					{/snippet}
 				</EmptyState>
+				{#if data.install && data.canPair}
+					<p class="mt-2 text-center text-xs text-muted-foreground">{m.admin_apps_regenerate_note()}</p>
+				{/if}
 			</Card>
 			<Card title={m.admin_apps_capabilities()}>
 				<ul class="space-y-1 text-sm">
