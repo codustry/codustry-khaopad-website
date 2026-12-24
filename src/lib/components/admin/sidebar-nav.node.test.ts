@@ -8,10 +8,10 @@ import {
   type NavItem,
 } from "./sidebar-nav";
 
-// The behaviour tests below import the real module. `lucide-svelte`
+// The behaviour tests below import the real module. `@lucide/svelte`
 // would need Svelte-aware resolution, and icons are irrelevant to
 // ordering, so every named icon resolves to the same stub.
-vi.mock("lucide-svelte", () => {
+vi.mock("@lucide/svelte", () => {
   const Icon = (): null => null;
   return new Proxy(
     {},
@@ -49,7 +49,7 @@ vi.mock("$lib/plugins/registrations", () => ({ _pluginModules: [] }));
  *
  * Two reasons, both honest limitations rather than convenience:
  *
- * 1. Importing it pulls in `lucide-svelte`, which needs Svelte-aware
+ * 1. Importing it pulls in `@lucide/svelte`, which needs Svelte-aware
  *    resolution. Adding that plugin would drag SvelteKit build context
  *    into unit tests for no gain.
  * 2. More importantly, importing would NOT reproduce the bug. Vitest's

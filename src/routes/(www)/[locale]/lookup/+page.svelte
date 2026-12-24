@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { Search } from 'lucide-svelte';
+	import { Search } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import type { ActionData } from './$types';

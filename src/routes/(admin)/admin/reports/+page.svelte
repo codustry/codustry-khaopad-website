@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { BarChart3, Download } from 'lucide-svelte';
+	import { BarChart3, Download } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader, DataTable, type Column } from '$lib/components/admin';
 	import { formatSatang, type Satang } from '$plugins/shop/money';

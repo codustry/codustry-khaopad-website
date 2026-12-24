@@ -4,7 +4,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { Badge, Button } from '$lib/components/ui';
 	import { PageShell, PageHeader, StatusBadge, type StatusTone } from '$lib/components/admin';
-	import { MessageSquare } from 'lucide-svelte';
+	import { MessageSquare } from '@lucide/svelte';
 	import { maskEmail } from '$lib/comments/mask';
 	import type { CommentRecord, CommentStatus } from '$lib/server/content/types';
 

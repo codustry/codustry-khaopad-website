@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { Ruler, Plus, Boxes } from 'lucide-svelte';
+	import { Ruler, Plus, Boxes } from '@lucide/svelte';
 	import { Badge, Button, Input, Label } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import { PageShell, PageHeader, DataTable } from '$lib/components/admin';

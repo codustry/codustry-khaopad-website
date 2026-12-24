@@ -10,7 +10,7 @@
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { Save, History, Trash2 } from 'lucide-svelte';
+	import { Save, History, Trash2 } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
 	import RegistryField from '$lib/components/admin/registry/RegistryField.svelte';

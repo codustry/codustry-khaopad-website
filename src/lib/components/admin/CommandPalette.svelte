@@ -35,9 +35,9 @@
 	import { listNavGroups, type NavItem } from './sidebar-nav';
 	import { OPEN_PALETTE_EVENT } from './palette-event';
 	import * as m from '$lib/paraglide/messages';
-	import { FileText, Package, Search, ShoppingCart } from 'lucide-svelte';
+	import { FileText, Package, Search, ShoppingCart } from '@lucide/svelte';
 	import { onMount, tick } from 'svelte';
-	import type { ComponentType } from 'svelte';
+	import type { LucideIcon } from '@lucide/svelte';
 
 	let {
 		role,
@@ -110,7 +110,7 @@
 		label: string;
 		detail: string;
 		section: string;
-		icon: ComponentType;
+		icon: LucideIcon;
 	};
 
 	type SearchResponse = {

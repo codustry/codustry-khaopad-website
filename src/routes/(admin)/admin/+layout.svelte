@@ -4,7 +4,7 @@
 	import { afterNavigate, goto } from '$app/navigation';
 	import * as m from '$lib/paraglide/messages';
 	import { focusTrap } from '$lib/components/admin/focus-trap';
-	import { ExternalLink, Menu, Search, X } from 'lucide-svelte';
+	import { ExternalLink, Menu, Search, X } from '@lucide/svelte';
 	import Sidebar from '$lib/components/admin/Sidebar.svelte';
 	import AdminLocaleToggle from '$lib/components/admin/AdminLocaleToggle.svelte';
 	import ThemeToggle from '$lib/components/admin/ThemeToggle.svelte';
