@@ -19,7 +19,7 @@
   import * as m from "$lib/paraglide/messages";
   import { localePath, toLocale } from "$lib/i18n";
   import HeaderSearch from "$lib/components/www/HeaderSearch.svelte";
-  import { ShoppingCart, User } from "lucide-svelte";
+  import { ShoppingCart, User } from "@lucide/svelte";
 
   type NavItem = { id: string; href: string; label: string };
 

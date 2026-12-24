@@ -13,7 +13,7 @@
 	 * dependency for it.
 	 */
 	import * as m from '$lib/paraglide/messages';
-	import { TrendingUp } from 'lucide-svelte';
+	import { TrendingUp } from '@lucide/svelte';
 	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui';
 	import { PageShell, PageHeader, DataTable, type Column } from '$lib/components/admin';
 	import type { PageData } from './$types';

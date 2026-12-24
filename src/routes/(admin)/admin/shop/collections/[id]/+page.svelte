@@ -9,7 +9,7 @@
 	 */
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
-	import { Boxes, Trash2 } from 'lucide-svelte';
+	import { Boxes, Trash2 } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import {
 		PageShell,

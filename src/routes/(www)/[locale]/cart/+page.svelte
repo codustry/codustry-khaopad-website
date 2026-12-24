@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { invalidate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ShoppingCart, Trash2, ArrowRight } from 'lucide-svelte';
+	import { ShoppingCart, Trash2, ArrowRight } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';

@@ -20,7 +20,7 @@
 		type MenuAction,
 		type SortDirection
 	} from '$lib/components/admin';
-	import { BarChart3, ExternalLink, Pencil, Trash2 } from 'lucide-svelte';
+	import { BarChart3, ExternalLink, Pencil, Trash2 } from '@lucide/svelte';
 	import type { ArticleRecord } from '$lib/server/content/types';
 
 	type Data = {

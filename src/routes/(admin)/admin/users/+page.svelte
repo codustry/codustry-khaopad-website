@@ -6,7 +6,7 @@
 	import { formatDate } from '$lib/utils';
 	import { Avatar, Badge, Button, Card, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { Users } from 'lucide-svelte';
+	import { Users } from '@lucide/svelte';
 	import type { UserRole } from '$lib/server/auth/types';
 	import type { PageData } from './$types';
 

@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { Button, Input } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { Plug } from 'lucide-svelte';
+	import { Plug } from '@lucide/svelte';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();

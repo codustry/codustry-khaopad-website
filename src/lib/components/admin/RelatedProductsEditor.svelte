@@ -9,7 +9,7 @@
 	 * section shows a friendly disabled state.
 	 */
 	import { enhance } from '$app/forms';
-	import { Package, Save } from 'lucide-svelte';
+	import { Package, Save } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 
 	type RefKind = 'featured' | 'mentioned' | 'promoted';
