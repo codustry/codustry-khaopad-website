@@ -524,7 +524,7 @@
 										/>
 										{q.label}
 									</span>
-									<span class="tabular-nums">{formatSatang(q.amountSatang as Satang)}</span>
+									<span class="tabular-nums">{formatSatang(q.amountSatang as Satang, locale)}</span>
 								</label>
 							{/each}
 						</fieldset>
@@ -643,7 +643,7 @@
 				<Button type="submit" disabled={submitting} class="w-full">
 					{submitting
 						? m.shop_processing()
-						: m.shop_pay_amount({ amount: formatSatang(displayTotalSatang as Satang) })}
+						: m.shop_pay_amount({ amount: formatSatang(displayTotalSatang as Satang, locale) })}
 				</Button>
 			{/if}
 		</form>
@@ -667,7 +667,7 @@
 							</div>
 						</div>
 						<div class="text-right tabular-nums">
-							{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang)}
+							{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
 						</div>
 					</li>
 				{/each}
@@ -676,7 +676,7 @@
 				<div class="flex justify-between text-muted-foreground">
 					<span>{m.shop_subtotal()}</span>
 					<span class="tabular-nums">
-						{formatSatang(data.subtotalSatang as Satang)}
+						{formatSatang(data.subtotalSatang as Satang, locale)}
 					</span>
 				</div>
 				<DiscountCodeField discount={data.discount} {locale} />
@@ -684,9 +684,9 @@
 					<span>{m.shop_shipping()}</span>
 					<span class="tabular-nums">
 						{#if shipToAddress && chosenQuote}
-							{formatSatang(chosenQuote.amountSatang as Satang)}
+							{formatSatang(chosenQuote.amountSatang as Satang, locale)}
 						{:else if data.shippingSatang > 0}
-							{formatSatang(data.shippingSatang as Satang)}
+							{formatSatang(data.shippingSatang as Satang, locale)}
 						{:else}
 							{m.shop_shipping_calculated_next()}
 						{/if}
@@ -695,13 +695,13 @@
 				<div class="flex justify-between text-muted-foreground">
 					<span>{m.shop_tax()}</span>
 					<span class="tabular-nums">
-						{data.taxSatang > 0 ? formatSatang(data.taxSatang as Satang) : '—'}
+						{data.taxSatang > 0 ? formatSatang(data.taxSatang as Satang, locale) : '—'}
 					</span>
 				</div>
 				<div class="flex justify-between border-t border-border pt-2 font-semibold">
 					<span>{m.shop_total()}</span>
 					<span class="tabular-nums">
-						{formatSatang(displayTotalSatang as Satang)}
+						{formatSatang(displayTotalSatang as Satang, locale)}
 					</span>
 				</div>
 			</div>
