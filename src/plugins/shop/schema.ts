@@ -224,9 +224,19 @@ export const shopInventoryLevels = sqliteTable(
     // available = onHand - reserved is COMPUTED at query time.
     // Never stored — reserved is the mutable counter for pending carts.
     reserved: integer("reserved").notNull().default(0),
+    // Bumped by database triggers on every INSERT and every change to
+    // on_hand/reserved (migration 0044), so all the existing raw-SQL
+    // stock paths keep it current without touching each one. Drives the
+    // Admin API's `updated_since` on /inventory.
+    updatedAt: text("updated_at"),
+    // Newest `observed_at` applied by an external stock master through
+    // PUT /api/v1/admin/inventory/{sku}; older observations are ignored
+    // (last writer by observed_at wins).
+    observedAt: text("observed_at"),
   },
   (t) => ({
     pk: primaryKey({ columns: [t.itemId, t.locationId] }),
+    updatedIdx: index("shop_inventory_levels_updated_at_idx").on(t.updatedAt),
   }),
 );
 
