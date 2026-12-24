@@ -45,7 +45,11 @@ import { dbErrorMessage } from "$lib/db-error";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { shopProductVariants } from "./schema";
+import {
+  shopProductLocalizations,
+  shopProducts,
+  shopProductVariants,
+} from "./schema";
 import {
   shopCarts,
   shopCartItems,
@@ -103,6 +107,23 @@ import { carrierLabel } from "./carriers";
 import { formatSatang, type Satang } from "./money";
 
 // ─── Types ──────────────────────────────────────────────────
+
+/**
+ * The name an order line is sold under: "Product — Variant", or just
+ * the product when the variant is the implicit "Default" one. Falls back
+ * to the variant title, then "Default", when no product name is known.
+ */
+export function orderLineTitle(
+  productName: string | null | undefined,
+  variantTitle: string | null | undefined,
+): string {
+  const product = productName?.trim() ?? "";
+  const variant = variantTitle?.trim() ?? "";
+  const hasVariant = variant !== "" && variant.toLowerCase() !== "default";
+  if (product && hasVariant) return `${product} — ${variant}`;
+  if (product) return product;
+  return variant || "Default";
+}
 
 export type OrderFinancialStatus =
   "pending" | "paid" | "partially_refunded" | "refunded" | "cancelled";
@@ -506,6 +527,41 @@ export class OrderService {
       .all();
     const variantById = new Map(variants.map((v) => [v.id, v]));
 
+    // Product names for the line snapshot. The variant's own title is
+    // "Default" for single-variant products, so on its own it made
+    // receipts, operator emails and order pages read "Default". Same
+    // name source as the cart: the English title, then the slug.
+    const productIds = [...new Set(variants.map((v) => v.productId))];
+    const productRows = productIds.length
+      ? await this.db
+          .select({ id: shopProducts.id, slug: shopProducts.slug })
+          .from(shopProducts)
+          .where(inArray(shopProducts.id, productIds))
+          .all()
+      : [];
+    const productTitleRows = productIds.length
+      ? await this.db
+          .select({
+            productId: shopProductLocalizations.productId,
+            title: shopProductLocalizations.title,
+          })
+          .from(shopProductLocalizations)
+          .where(
+            and(
+              inArray(shopProductLocalizations.productId, productIds),
+              eq(shopProductLocalizations.locale, "en"),
+            ),
+          )
+          .all()
+      : [];
+    const productNameById = new Map<string, string>(
+      productRows.map((p) => [p.id, p.slug]),
+    );
+    for (const row of productTitleRows) {
+      if (row.title.trim())
+        productNameById.set(row.productId, row.title.trim());
+    }
+
     // The order is charged at the CURRENT price. checkout/start refreshes
     // stale cart snapshots (and asks the customer to confirm) before it
     // gets here; this re-check is the last line of defence so an order
@@ -666,7 +722,10 @@ export class OrderService {
         orderId,
         variantId: item.variantId,
         quantity: item.quantity,
-        titleSnapshot: variant.titleCached || "Default",
+        titleSnapshot: orderLineTitle(
+          productNameById.get(variant.productId),
+          variant.titleCached,
+        ),
         skuSnapshot: variant.sku,
         priceSnapshotSatang: item.priceSatangAtAdd,
         lineSubtotalSatang: lineSubtotal,
