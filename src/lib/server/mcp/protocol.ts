@@ -70,9 +70,10 @@ export function negotiateVersion(requested: unknown): string {
 
 const INSTRUCTIONS =
   "Khao Pad is a Thai-first CMS and web shop. Call site_info first. Money is integer satang " +
-  "(฿1 = 100 satang). Content has English (en) and Thai (th) versions. Tools that change data " +
-  "or move money return a preview unless you pass confirm: true — show the preview to the user " +
-  "and only confirm after they agree.";
+  "(฿1 = 100 satang). Content has English (en) and Thai (th) versions. Tools that publish, change " +
+  "stock or prices, or email customers are two-step: the first call changes nothing and returns a " +
+  "preview with a confirm token. Show the preview to the user, and only call again with that token " +
+  "after they clearly agree. Refunds are not available here; send the user to the admin.";
 
 // ─── Resources & prompts ─────────────────────────────────────
 
@@ -140,6 +141,20 @@ function promptMessages(
 }
 
 // ─── Dispatcher ──────────────────────────────────────────────
+
+/** Audit metadata keeps the shape of the call, not bodies of text. */
+function redactArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (k === "confirm") continue;
+    if (typeof v === "string")
+      out[k] = v.length > 120 ? `${v.slice(0, 120)}…` : v;
+    else if (typeof v === "number" || typeof v === "boolean" || v === null)
+      out[k] = v;
+    else out[k] = Array.isArray(v) ? `[${v.length} items]` : "{…}";
+  }
+  return out;
+}
 
 async function visibleTools(ctx: ToolContext): Promise<McpTool[]> {
   const shopOn = await ctx.shopEnabled();
@@ -214,17 +229,24 @@ export async function handleMessage(
       }
       try {
         const res = await tool.run(ctx, args);
-        if (!tool.annotations.readOnlyHint && !res.isError) {
+        // Audit every change that actually happened (previews change
+        // nothing). Actor = the human the credential acts as; the
+        // client rides along as `mcp:<client>`.
+        if (
+          !tool.annotations.readOnlyHint &&
+          !res.isError &&
+          res.structured?.preview !== true
+        ) {
           await logAudit(
             ctx.d1,
             ctx.principal.user?.id ?? null,
             `mcp.${tool.name}`,
             String(res.structured?.id ?? tool.name),
             {
+              actor: `mcp:${ctx.principal.clientName}`,
               via: ctx.principal.via,
-              client: `mcp:${ctx.principal.clientName}`,
               credential: ctx.principal.credentialId,
-              preview: res.structured?.preview === true,
+              args: redactArgs(args),
             },
           );
         }
