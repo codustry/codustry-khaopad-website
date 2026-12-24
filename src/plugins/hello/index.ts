@@ -10,7 +10,7 @@
  *
  * Copy this folder to bootstrap a new plugin.
  */
-import { CircleHelp } from "lucide-svelte";
+import { CircleHelp } from "@lucide/svelte";
 import { defineKhaopadPlugin } from "$lib/plugins/types";
 import { registerNavGroup } from "$lib/components/admin/sidebar-nav";
 import * as m from "$lib/paraglide/messages";

@@ -2,7 +2,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { Avatar, Badge, Button, Card } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { ScrollText } from 'lucide-svelte';
+	import { ScrollText } from '@lucide/svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();

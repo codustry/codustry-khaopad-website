@@ -5,7 +5,7 @@
 	 * `critical` renders as `role="alert"` (it interrupts, consistent with
 	 * the form-error rule from #239); the others are `role="status"`.
 	 */
-	import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from 'lucide-svelte';
+	import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
 	import { cn } from '$lib/utils';
 	import type { Snippet } from 'svelte';

@@ -18,7 +18,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Button } from '$lib/components/ui';
-	import { Search, X } from 'lucide-svelte';
+	import { Search, X } from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
 	import type { Snippet } from 'svelte';
 

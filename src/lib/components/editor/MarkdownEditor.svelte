@@ -4,7 +4,7 @@
 	import MediaPicker from './MediaPicker.svelte';
 	// Lucide icons, not emoji: 🔗 and 🖼 render as empty boxes where the
 	// system emoji font lacks them (X18).
-	import { ImagePlus, Link } from 'lucide-svelte';
+	import { ImagePlus, Link } from '@lucide/svelte';
 	import type { MediaRecord } from '$lib/server/media/types';
 
 	let {

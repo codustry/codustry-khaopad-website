@@ -27,7 +27,8 @@
 	 * database is unreachable sends them to fix the wrong thing.
 	 */
 	import { cn } from '$lib/utils';
-	import type { ComponentType, Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
+	import type { LucideIcon } from '@lucide/svelte';
 
 	let {
 		title,
@@ -43,7 +44,7 @@
 	}: {
 		title: string;
 		description?: string;
-		icon?: ComponentType;
+		icon?: LucideIcon;
 		action?: Snippet;
 		secondaryAction?: Snippet;
 		size?: 'sm' | 'md';

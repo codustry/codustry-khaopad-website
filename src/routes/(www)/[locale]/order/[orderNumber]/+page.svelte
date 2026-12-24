@@ -11,7 +11,7 @@
 		Truck,
 		Undo2,
 		ArrowRight,
-	} from 'lucide-svelte';
+	} from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';

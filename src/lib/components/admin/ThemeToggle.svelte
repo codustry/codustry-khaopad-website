@@ -10,7 +10,7 @@
 	 * is purely colour, which a screen-reader user cannot perceive, so
 	 * the state change has to be announced.
 	 */
-	import { Monitor, Moon, Sun } from 'lucide-svelte';
+	import { Monitor, Moon, Sun } from '@lucide/svelte';
 	import { theme } from './theme.svelte';
 	import * as m from '$lib/paraglide/messages';
 
