@@ -6,6 +6,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -241,6 +242,12 @@
 			</div>
 			<div class="text-xl font-semibold tabular-nums">
 				{formatSatang(data.subtotalSatang as Satang)}
+			</div>
+		</div>
+
+		<div class="mt-4 flex justify-end">
+			<div class="w-full sm:max-w-sm">
+				<DiscountCodeField discount={data.discount} {locale} />
 			</div>
 		</div>
 

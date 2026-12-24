@@ -15,6 +15,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
 	import {
 		getCheckoutSlots,
 		type CheckoutContribution,
@@ -126,8 +127,10 @@
 	const chosenQuote = $derived(quotes.find((q) => q.methodId === shippingMethod) ?? null);
 	// Display-only: the server recomputes the authoritative total in
 	// checkout/start from its own quote of the same method id.
+	const freeShipping = $derived(data.discount?.ok === true && data.discount.freeShipping);
 	const displayTotalSatang = $derived(
-		data.totalSatang + (shipToAddress && chosenQuote ? chosenQuote.amountSatang : 0),
+		data.totalSatang +
+			(shipToAddress && chosenQuote && !freeShipping ? chosenQuote.amountSatang : 0),
 	);
 
 	// Everything a slot component receives. Declared here rather than beside
@@ -676,6 +679,7 @@
 						{formatSatang(data.subtotalSatang as Satang)}
 					</span>
 				</div>
+				<DiscountCodeField discount={data.discount} {locale} />
 				<div class="flex justify-between text-muted-foreground">
 					<span>{m.shop_shipping()}</span>
 					<span class="tabular-nums">
