@@ -1042,14 +1042,28 @@ export class OrderService {
   async attachProviderCharge(input: {
     orderId: string;
     providerChargeId: string;
-  }): Promise<void> {
-    await this.db
+    /** Re-stamp the order's provider along with the charge. */
+    providerName?: string;
+  }): Promise<boolean> {
+    // Only while the order is still unpaid. A /pay request that started
+    // before the payment webhook landed must not overwrite the settled
+    // charge id (refunds use it) or relabel the provider (refunds
+    // dispatch on it) on an order that is already paid.
+    const res = await this.db
       .update(shopOrders)
       .set({
         providerChargeId: input.providerChargeId,
+        ...(input.providerName ? { providerName: input.providerName } : {}),
         updatedAt: this.nowIso(),
       })
-      .where(eq(shopOrders.id, input.orderId));
+      .where(
+        and(
+          eq(shopOrders.id, input.orderId),
+          eq(shopOrders.financialStatus, "pending"),
+        ),
+      )
+      .run();
+    return ((res.meta as { changes?: number } | undefined)?.changes ?? 0) > 0;
   }
 
   /**
