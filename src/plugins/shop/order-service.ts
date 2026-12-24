@@ -107,6 +107,23 @@ import { formatSatang, type Satang } from "./money";
 export type OrderFinancialStatus =
   "pending" | "paid" | "partially_refunded" | "refunded" | "cancelled";
 
+/**
+ * Whether money was ever taken on this order, so a refund can apply.
+ * A pending order was never paid; a cancelled order counts only if it
+ * was paid before it was cancelled (markCancelled also cancels paid
+ * orders). Recording a refund on an unpaid order would flip it to
+ * `partially_refunded`/`refunded` — a state that also blocks a later
+ * genuine payment, since markPaid only settles `pending` orders.
+ */
+export function orderHasBeenPaid(order: {
+  financialStatus: string;
+  paidAt: string | null;
+}): boolean {
+  if (order.financialStatus === "pending") return false;
+  if (order.financialStatus === "cancelled") return order.paidAt !== null;
+  return true;
+}
+
 export type OrderFulfillmentStatus = "unfulfilled" | "fulfilled" | "delivered";
 
 export type OrderReturnStatus =
@@ -1710,6 +1727,12 @@ export class OrderService {
       .limit(1)
       .get();
     if (!order) throw new ShopValidationError("Order not found", "orderId");
+    if (!orderHasBeenPaid(order)) {
+      throw new ShopValidationError(
+        `Order ${order.orderNumber} has not been paid — there is nothing to refund`,
+        "orderId",
+      );
+    }
 
     const findByKey = async () =>
       input.idempotencyKey
