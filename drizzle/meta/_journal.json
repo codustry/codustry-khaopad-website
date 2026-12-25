@@ -337,6 +337,13 @@
       "when": 1798160000000,
       "tag": "0052_discounts_v2_redeem_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1798180000000,
+      "tag": "0058_shop_payment_transactions",
+      "breakpoints": true
     }
   ]
 }

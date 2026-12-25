@@ -203,7 +203,10 @@ describe("pay route persists providerName only AFTER a successful charge (audit 
   // attachProviderCharge (which also touches updatedAt and only writes
   // while the order is pending), via the deferred attachCharge helper.
   it("defines a deferred attach helper instead of an eager update", () => {
-    expect(paySrc).toContain("const attachCharge = (providerChargeId: string)");
+    // 0058 added the attempt's method as a second parameter.
+    expect(paySrc).toMatch(
+      /const attachCharge = \(\s*providerChargeId: string,/,
+    );
     const helperAt = paySrc.indexOf("const attachCharge");
     const firstWrite = paySrc.indexOf("providerName: provider.name");
     expect(firstWrite).toBeGreaterThan(helperAt);

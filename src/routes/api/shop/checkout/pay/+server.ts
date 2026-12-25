@@ -250,11 +250,16 @@ export const POST: RequestHandler = async ({
   // charge, the fresh QR / link must not be shown (paying it would
   // charge the customer twice) and the settled charge id must not be
   // overwritten.
-  const attachCharge = (providerChargeId: string) =>
+  // 0058: also opens the attempt in the payment ledger (same batch).
+  // `method` is known up front only for an in-page QR (PromptPay) and a
+  // card-only Stripe session; a Beam hosted page lets the customer pick.
+  const attachCharge = (providerChargeId: string, method: string | null) =>
     orderSvc.attachProviderCharge({
       orderId: order.id,
       providerChargeId,
       providerName: provider.name,
+      method,
+      attempt: chargeInput.attempt ?? null,
     });
   const settledMeanwhile = () =>
     json(
@@ -311,7 +316,7 @@ export const POST: RequestHandler = async ({
       if (qr.ok) {
         // Persisted exactly like createCharge's providerChargeId — the
         // webhook route swaps in the settled charge id via markPaid.
-        if (!(await attachCharge(qr.providerChargeId))) {
+        if (!(await attachCharge(qr.providerChargeId, "promptpay"))) {
           return settledMeanwhile();
         }
         await holdUntil(QR_HOLD_MS);
@@ -346,7 +351,12 @@ export const POST: RequestHandler = async ({
     );
   }
 
-  if (!(await attachCharge(charge.providerChargeId))) {
+  if (
+    !(await attachCharge(
+      charge.providerChargeId,
+      provider.name === "stripe" ? "card" : null,
+    ))
+  ) {
     return settledMeanwhile();
   }
   await holdUntil(LINK_HOLD_MS);

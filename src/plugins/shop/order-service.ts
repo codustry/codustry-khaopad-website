@@ -57,6 +57,7 @@ import {
   shopOrders,
   shopOrderItems,
   shopOrderAdjustments,
+  shopPaymentTransactions,
   type ShopOrder,
   type ShopOrderItem,
 } from "./schema-cart";
@@ -89,6 +90,7 @@ import {
   releaseVariantWithComponents,
 } from "./bundles";
 import { ShopValidationError } from "./service";
+import { openAttemptStatements, settleStatements } from "./payment-ledger";
 import { allocateDiscount } from "./totals";
 
 /**
@@ -840,7 +842,7 @@ export class OrderService {
     let attempts = 0;
     while (attempts < 5) {
       try {
-        await this.db.insert(shopOrders).values({
+        const orderInsert = this.db.insert(shopOrders).values({
           id: orderId,
           orderNumber,
           userId: null,
@@ -872,6 +874,32 @@ export class OrderService {
           externalSource: input.externalSource,
           externalId: input.externalId,
         });
+        // 0058: a sale paid at the origin gets its one succeeded ledger
+        // row in the same batch (deterministic id: a replay can't add a
+        // second). Unpaid imports get none until they are paid.
+        if (input.paid) {
+          await this.db.batch([
+            orderInsert,
+            this.db.insert(shopPaymentTransactions).values({
+              id: `ptx_ext_${orderId}`,
+              orderId,
+              kind: "external",
+              provider: "external",
+              method: null,
+              providerRef: null,
+              providerChargeId: null,
+              reference: `${input.externalSource}:${input.externalId}`,
+              status: "succeeded",
+              amountSatang: input.totalSatang,
+              currency: "THB",
+              createdAt: placedAt,
+              processedAt: placedAt,
+              updatedAt: nowIso,
+            }),
+          ]);
+        } else {
+          await orderInsert;
+        }
         break;
       } catch (err) {
         const msg = dbErrorMessage(err);
@@ -1054,26 +1082,58 @@ export class OrderService {
     providerChargeId: string;
     /** Re-stamp the order's provider along with the charge. */
     providerName?: string;
+    /**
+     * Method of this attempt when it is fixed up front (an in-page
+     * PromptPay QR, a card-only Stripe session). NULL for a hosted page
+     * where the customer picks the method there.
+     */
+    method?: string | null;
+    /** The `attempt` token the charge was created with, if any. */
+    attempt?: string | null;
   }): Promise<boolean> {
     // Only while the order is still unpaid. A /pay request that started
     // before the payment webhook landed must not overwrite the settled
     // charge id (refunds use it) or relabel the provider (refunds
     // dispatch on it) on an order that is already paid.
-    const res = await this.db
-      .update(shopOrders)
-      .set({
-        providerChargeId: input.providerChargeId,
-        ...(input.providerName ? { providerName: input.providerName } : {}),
-        updatedAt: this.nowIso(),
-      })
-      .where(
-        and(
-          eq(shopOrders.id, input.orderId),
-          eq(shopOrders.financialStatus, "pending"),
+    //
+    // 0058: the attempt is recorded in the payment ledger in the same
+    // batch, guarded on this update having landed.
+    const now = this.nowIso();
+    let provider = input.providerName ?? null;
+    if (!provider) {
+      const row = await this.db
+        .select({ providerName: shopOrders.providerName })
+        .from(shopOrders)
+        .where(eq(shopOrders.id, input.orderId))
+        .limit(1)
+        .get();
+      provider = row?.providerName ?? "unknown";
+    }
+    const [res] = await this.d1.batch([
+      this.d1
+        .prepare(
+          `UPDATE shop_orders
+              SET provider_charge_id = ?1,
+                  provider_name = COALESCE(?2, provider_name),
+                  updated_at = ?3
+            WHERE id = ?4 AND financial_status = 'pending'`,
+        )
+        .bind(
+          input.providerChargeId,
+          input.providerName ?? null,
+          now,
+          input.orderId,
         ),
-      )
-      .run();
-    return ((res.meta as { changes?: number } | undefined)?.changes ?? 0) > 0;
+      ...openAttemptStatements(this.d1, {
+        orderId: input.orderId,
+        provider,
+        providerRef: input.providerChargeId,
+        method: input.method ?? null,
+        attempt: input.attempt ?? null,
+        now,
+      }),
+    ]);
+    return ((res?.meta as { changes?: number } | undefined)?.changes ?? 0) > 0;
   }
 
   /**
@@ -1205,8 +1265,26 @@ export class OrderService {
   async markPaid(input: {
     orderId: string;
     providerChargeId: string;
+    /**
+     * The provider that took the money, when the caller knows it (the
+     * Beam / Stripe webhooks do). Used for the ledger row only; the
+     * order's provider_name is re-stamped by the caller as before.
+     */
+    provider?: string;
+    /** Payment method the gateway reported (promptpay, card, …). */
+    method?: string | null;
   }): Promise<OrderWithItems & { justPaid: boolean }> {
     const nowIso = this.nowIso();
+
+    // The charge ref the order pointed at before this flip — a payment
+    // link's id, while the webhook reports the real charge id. Lets the
+    // ledger mark the right attempt succeeded (payment-ledger.ts).
+    const before = await this.db
+      .select({ providerChargeId: shopOrders.providerChargeId })
+      .from(shopOrders)
+      .where(eq(shopOrders.id, input.orderId))
+      .limit(1)
+      .get();
 
     // Atomic state-transition guard: only the ONE writer that flips
     // pending → paid proceeds to commit inventory. Concurrent webhook
@@ -1215,18 +1293,32 @@ export class OrderService {
     // #109: the CAS predicate lives on the financial axis now; the
     // legacy `status` is written as its derivation (paid+unfulfilled →
     // 'paid') in the same statement so the two can never diverge.
-    const flipResult = await this.d1
-      .prepare(
-        `UPDATE shop_orders
-         SET status = 'paid',
-             financial_status = 'paid',
-             provider_charge_id = ?1,
-             paid_at = ?2,
-             updated_at = ?2
-         WHERE id = ?3 AND financial_status = 'pending'`,
-      )
-      .bind(input.providerChargeId, nowIso, input.orderId)
-      .run();
+    //
+    // 0058: the payment ledger is written in the SAME batch (one D1
+    // transaction), each statement guarded on this flip having happened,
+    // so the ledger and the order can never disagree and a replay
+    // changes neither.
+    const [flipResult] = await this.d1.batch([
+      this.d1
+        .prepare(
+          `UPDATE shop_orders
+           SET status = 'paid',
+               financial_status = 'paid',
+               provider_charge_id = ?1,
+               paid_at = ?2,
+               updated_at = ?2
+           WHERE id = ?3 AND financial_status = 'pending'`,
+        )
+        .bind(input.providerChargeId, nowIso, input.orderId),
+      ...settleStatements(this.d1, {
+        orderId: input.orderId,
+        providerChargeId: input.providerChargeId,
+        previousRef: before?.providerChargeId ?? null,
+        provider: input.provider ?? null,
+        method: input.method ?? null,
+        now: nowIso,
+      }),
+    ]);
 
     const flipped = (flipResult.meta as { changes?: number })?.changes ?? 0;
 

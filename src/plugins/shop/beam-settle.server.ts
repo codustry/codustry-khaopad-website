@@ -84,6 +84,8 @@ export async function settleBeamPayment(
   { env, content, url, request, platform }: SettleContext,
   order: ShopOrderRow,
   providerChargeId: string,
+  /** Payment method Beam reported, when it did (ledger + order column). */
+  opts: { method?: string | null } = {},
 ) {
   const db = drizzle(env.DB);
   const orderSvc = new OrderService(env.DB, {
@@ -96,6 +98,8 @@ export async function settleBeamPayment(
     // checkout stored (#151) — refunds need the charge id. On the
     // rare event without one, keep whatever is already stored.
     providerChargeId: providerChargeId || (order.providerChargeId ?? ""),
+    provider: "beam",
+    method: opts.method ?? null,
   });
   if (!paid.justPaid && paid.status !== "paid") {
     // Money arrived for an order that is no longer payable (cancelled

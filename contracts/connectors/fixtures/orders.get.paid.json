@@ -24,7 +24,8 @@
     "tax_included_satang": 13221,
     "total_satang": 202100,
     "refunded_satang": 0,
-    "net_paid_satang": 202100
+    "net_paid_satang": 202100,
+    "paid_satang": 202100
   },
   "discount": {
     "code": "XMAS10",
@@ -90,6 +91,23 @@
     "method": "promptpay",
     "paid_at": "2026-12-25T04:12:09Z"
   },
+  "payments": [
+    {
+      "id": "ptx_Qm4r8T",
+      "kind": "charge",
+      "provider": "beam",
+      "method": "promptpay",
+      "status": "succeeded",
+      "amount_satang": 202100,
+      "currency": "THB",
+      "fee_satang": null,
+      "provider_charge_id": "chg_test_77f1",
+      "reference": "KHP-2026-00042",
+      "settlement_ref": null,
+      "captured_at": "2026-12-25T04:12:09Z",
+      "created_at": "2026-12-25T04:10:00Z"
+    }
+  ],
   "fulfillments": [],
   "refunds": [],
   "created_at": "2026-12-25T04:10:00Z",

@@ -27,6 +27,7 @@ import {
   shopOrders,
 } from "$plugins/shop/schema-cart";
 import { shopFulfillments } from "$plugins/shop/schema-operations";
+import { listSucceededPayments } from "$plugins/shop/payment-ledger";
 import { shopOrderTaxLines } from "$plugins/shop/schema-shipping-tax";
 import { shopDiscountCodes } from "$plugins/shop/schema-discount";
 import { shopProductVariants } from "$plugins/shop/schema";
@@ -219,39 +220,46 @@ export async function serializeOrders(
   const db = drizzle(d1);
   const ids = rows.map((r) => r.id);
 
-  const [items, adjustments, fulfillments, taxLines] = await Promise.all([
-    db
-      .select()
-      .from(shopOrderItems)
-      .where(inArray(shopOrderItems.orderId, ids))
-      .orderBy(asc(shopOrderItems.id))
-      .all(),
-    db
-      .select()
-      .from(shopOrderAdjustments)
-      .where(
-        and(
-          inArray(shopOrderAdjustments.orderId, ids),
-          inArray(shopOrderAdjustments.kind, ["refund_full", "refund_partial"]),
-        ),
-      )
-      .orderBy(
-        asc(shopOrderAdjustments.createdAt),
-        asc(shopOrderAdjustments.id),
-      )
-      .all(),
-    db
-      .select()
-      .from(shopFulfillments)
-      .where(inArray(shopFulfillments.orderId, ids))
-      .orderBy(asc(shopFulfillments.fulfilledAt), asc(shopFulfillments.id))
-      .all(),
-    db
-      .select()
-      .from(shopOrderTaxLines)
-      .where(inArray(shopOrderTaxLines.orderId, ids))
-      .all(),
-  ]);
+  const [items, adjustments, fulfillments, taxLines, payments] =
+    await Promise.all([
+      db
+        .select()
+        .from(shopOrderItems)
+        .where(inArray(shopOrderItems.orderId, ids))
+        .orderBy(asc(shopOrderItems.id))
+        .all(),
+      db
+        .select()
+        .from(shopOrderAdjustments)
+        .where(
+          and(
+            inArray(shopOrderAdjustments.orderId, ids),
+            inArray(shopOrderAdjustments.kind, [
+              "refund_full",
+              "refund_partial",
+            ]),
+          ),
+        )
+        .orderBy(
+          asc(shopOrderAdjustments.createdAt),
+          asc(shopOrderAdjustments.id),
+        )
+        .all(),
+      db
+        .select()
+        .from(shopFulfillments)
+        .where(inArray(shopFulfillments.orderId, ids))
+        .orderBy(asc(shopFulfillments.fulfilledAt), asc(shopFulfillments.id))
+        .all(),
+      db
+        .select()
+        .from(shopOrderTaxLines)
+        .where(inArray(shopOrderTaxLines.orderId, ids))
+        .all(),
+      // 0058: payment ledger — only money that arrived (succeeded rows);
+      // pending and failed attempts are noise for an ERP.
+      listSucceededPayments(d1, ids),
+    ]);
 
   const variantIds = [
     ...new Set(items.map((i) => i.variantId).filter((v): v is string => !!v)),
@@ -294,11 +302,14 @@ export async function serializeOrders(
   const refundsBy = group(adjustments);
   const fulfilBy = group(fulfillments);
   const taxBy = group(taxLines);
+  const paymentsBy = group(payments);
 
   return rows.map((o) => {
     const oItems = itemsBy.get(o.id) ?? [];
     const oRefunds = refundsBy.get(o.id) ?? [];
     const oTax = taxBy.get(o.id) ?? [];
+    const oPayments = paymentsBy.get(o.id) ?? [];
+    const paidLedger = oPayments.reduce((sum, p) => sum + p.amountSatang, 0);
     const inclusive = o.taxMode === "inclusive";
     // Refunds are stored negative in the ledger; the API reports them positive.
     const refunded = oRefunds.reduce((s, r) => s + Math.abs(r.amountSatang), 0);
@@ -382,6 +393,10 @@ export async function serializeOrders(
         total_satang: o.totalSatang,
         refunded_satang: refunded,
         net_paid_satang: o.paidAt ? o.totalSatang - refunded : 0,
+        // 0058: Σ succeeded payment rows (see `payments`). Equals
+        // total_satang for an order paid once; net_paid_satang keeps
+        // its meaning (total − refunded) for existing consumers.
+        paid_satang: paidLedger,
       },
       discount:
         o.discountCodeSnapshot || disc
@@ -424,10 +439,25 @@ export async function serializeOrders(
         ? {
             provider: o.providerName,
             charge_id: o.providerChargeId ?? null,
-            method: null,
+            method: o.paymentMethod ?? null,
             paid_at: o.paidAt ?? null,
           }
         : null,
+      payments: oPayments.map((p) => ({
+        id: p.id,
+        kind: p.kind,
+        provider: p.provider,
+        method: p.method ?? null,
+        status: p.status,
+        amount_satang: p.amountSatang,
+        currency: p.currency,
+        fee_satang: p.feeSatang ?? null,
+        provider_charge_id: p.providerChargeId ?? null,
+        reference: p.reference ?? null,
+        settlement_ref: p.settlementRef ?? null,
+        captured_at: p.processedAt ?? null,
+        created_at: p.createdAt,
+      })),
       fulfillments: (fulfilBy.get(o.id) ?? []).map((f) => ({
         id: f.id,
         carrier: f.carrier ?? null,

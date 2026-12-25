@@ -286,6 +286,9 @@ export const POST: RequestHandler = async ({
     // keep whatever is already stored.
     providerChargeId:
       verified.providerChargeId || (order.providerChargeId ?? ""),
+    // Sessions are card-only (stripe.ts pins payment_method_types).
+    provider: "stripe",
+    method: "card",
   });
   // The SETTLING provider is the source of truth for providerName. A
   // crossed retry (Stripe session minted → customer retries with

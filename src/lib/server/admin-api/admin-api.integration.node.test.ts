@@ -445,6 +445,88 @@ describe("orders", () => {
     });
   });
 
+  it("payments[] lists only money that arrived; paid_satang sums it; payment.method is filled (0058)", async () => {
+    seedVariant("var_a1", "SKU-A", 5);
+    seedOrder("o1", { updatedAt: "2026-12-25T04:12:09.000Z" });
+    sqlite
+      .prepare(
+        `UPDATE shop_orders SET payment_method = 'promptpay' WHERE id = 'o1'`,
+      )
+      .run();
+    const tx = sqlite.prepare(
+      `INSERT INTO shop_payment_transactions
+         (id, order_id, kind, provider, method, provider_ref, provider_charge_id,
+          reference, status, amount_satang, created_at, processed_at, updated_at)
+       VALUES (?, 'o1', 'charge', 'beam', ?, ?, ?, 'KHP-o1', ?, 95000, ?, ?, ?)`,
+    );
+    tx.run(
+      "ptx_failed",
+      "promptpay",
+      "ch_x",
+      null,
+      "failed",
+      "2026-12-25T04:00:00.000Z",
+      "2026-12-25T04:01:00.000Z",
+      "2026-12-25T04:01:00.000Z",
+    );
+    tx.run(
+      "ptx_ok",
+      "promptpay",
+      "plink_1",
+      "chg_1",
+      "succeeded",
+      "2026-12-25T04:10:00.000Z",
+      "2026-12-25T04:12:09.000Z",
+      "2026-12-25T04:12:09.000Z",
+    );
+    const key = seedKey(["orders:read"]);
+    const res = await call(getOrderRoute, {
+      key,
+      path: "/api/v1/admin/orders/o1",
+      params: { id: "o1" },
+    });
+    expect(res.status).toBe(200);
+    const fx = fixture("orders.get.paid.json");
+    expectSameKeys(res.body?.payments[0], fx.payments[0]);
+    expect(Object.keys(res.body?.payments[0]).sort()).toEqual(
+      Object.keys(fx.payments[0]).sort(),
+    );
+    expect(res.body?.payments).toEqual([
+      {
+        id: "ptx_ok",
+        kind: "charge",
+        provider: "beam",
+        method: "promptpay",
+        status: "succeeded",
+        amount_satang: 95000,
+        currency: "THB",
+        fee_satang: null,
+        provider_charge_id: "chg_1",
+        reference: "KHP-o1",
+        settlement_ref: null,
+        captured_at: "2026-12-25T04:12:09.000Z",
+        created_at: "2026-12-25T04:10:00.000Z",
+      },
+    ]);
+    expect(res.body?.amounts).toMatchObject({
+      total_satang: 95000,
+      paid_satang: 95000,
+      net_paid_satang: 95000,
+    });
+    expect(res.body?.payment).toMatchObject({
+      provider: "beam",
+      method: "promptpay",
+    });
+
+    // The list endpoint carries the same fields.
+    const list = await call(listOrdersRoute, {
+      key,
+      path: "/api/v1/admin/orders",
+    });
+    expect(list.body?.data[0].payments).toHaveLength(1);
+    expect(list.body?.data[0].amounts.paid_satang).toBe(95000);
+  });
+
   it("404 for an unknown order", async () => {
     const key = seedKey(["orders:read"]);
     const res = await call(getOrderRoute, {
