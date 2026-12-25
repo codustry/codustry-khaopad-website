@@ -160,22 +160,16 @@ describe("tokens", () => {
     expect(await verifyPayLinkToken(SECRET, "KP-2026-P1", t)).toBe(true);
     expect(await verifyPayLinkToken(SECRET, "KP-2026-P2", t)).toBe(false);
     const flipped = (t[0] === "A" ? "B" : "A") + t.slice(1);
-    expect(await verifyPayLinkToken(SECRET, "KP-2026-P1", flipped)).toBe(
+    expect(await verifyPayLinkToken(SECRET, "KP-2026-P1", flipped)).toBe(false);
+    expect(await verifyPayLinkToken(SECRET, "KP-2026-P1", t + "x")).toBe(false);
+    expect(await verifyPayLinkToken(SECRET, "KP-2026-P1", "x".repeat(65))).toBe(
       false,
     );
-    expect(await verifyPayLinkToken(SECRET, "KP-2026-P1", t + "x")).toBe(
-      false,
-    );
-    expect(
-      await verifyPayLinkToken(SECRET, "KP-2026-P1", "x".repeat(65)),
-    ).toBe(false);
     expect(await verifyPayLinkToken(SECRET, "KP-2026-P1", "")).toBe(false);
-    expect(await verifyPayLinkToken(undefined, "KP-2026-P1", t)).toBe(
+    expect(await verifyPayLinkToken(undefined, "KP-2026-P1", t)).toBe(false);
+    expect(await verifyPayLinkToken("another-secret", "KP-2026-P1", t)).toBe(
       false,
     );
-    expect(
-      await verifyPayLinkToken("another-secret", "KP-2026-P1", t),
-    ).toBe(false);
   });
 
   it("the link's token is not the cookie's proof", async () => {
