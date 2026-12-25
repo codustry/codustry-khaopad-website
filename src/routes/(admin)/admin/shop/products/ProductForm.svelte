@@ -389,6 +389,8 @@
 				(variantId === undefined || sync.linkedVariantIds.includes(variantId))
 		);
 	const lockedClass = 'bg-muted text-muted-foreground cursor-not-allowed';
+	/** Options and variants come from Tonbab: add/remove happens there. */
+	const variantsLocked = $derived(locked('variants'));
 
 	// ── Images ──────────────────────────────────────────────────────
 	let pickerOpen = $state(false);
@@ -570,7 +572,7 @@
 				onSelect: () => structural('archiveVariant', { variant_id: v.id })
 			});
 		}
-		if (isAdmin && (extra?.deletable ?? true)) {
+		if (isAdmin && !variantsLocked && (extra?.deletable ?? true)) {
 			items.push({
 				label: m.shop_admin_delete(),
 				icon: Trash2,
@@ -1300,7 +1302,9 @@
 						<!-- Structure edits post at once (see structural()); while
 						     the form has unsaved edits they are disabled. -->
 						<div class="space-y-3">
-							{#if dirty.dirty}
+							{#if variantsLocked}
+								<p class="text-[13px] leading-[18px] text-muted-foreground">{m.shop_prod_variants_managed_tonbab()}</p>
+							{:else if dirty.dirty}
 								<p class="text-[13px] leading-[18px] text-[color:var(--admin-attention-text)]">{m.shop_prod_structure_save_first()}</p>
 							{/if}
 							{#each product.options as opt (opt.id)}
@@ -1308,9 +1312,9 @@
 									<legend class="px-1 text-sm font-medium">{opt.name}</legend>
 									<ul class="flex flex-wrap gap-1.5" aria-label={m.shop_prod_option_values_of({ option: opt.name })}>
 										{#each opt.values as value (value.id)}
-											<li class="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-muted py-0.5 pl-2.5 text-sm {usedValueIds.has(value.id) || opt.values.length <= 1 ? 'pr-2.5' : 'pr-1'}">
+											<li class="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-muted py-0.5 pl-2.5 text-sm {variantsLocked || usedValueIds.has(value.id) || opt.values.length <= 1 ? 'pr-2.5' : 'pr-1'}">
 												<span class="truncate">{value.value}</span>
-												{#if !usedValueIds.has(value.id) && opt.values.length > 1}
+												{#if !variantsLocked && !usedValueIds.has(value.id) && opt.values.length > 1}
 													<button
 														type="button"
 														disabled={structureLocked}
@@ -1324,6 +1328,7 @@
 											</li>
 										{/each}
 									</ul>
+									{#if !variantsLocked}
 									<div class="mt-2 flex gap-2">
 										<label class="block min-w-0 flex-1 sm:max-w-xs">
 											<span class="sr-only">{m.shop_prod_new_value_for({ option: opt.name })}</span>
@@ -1352,9 +1357,10 @@
 											{m.shop_prod_add_value()}
 										</Button>
 									</div>
+									{/if}
 								</fieldset>
 							{/each}
-							{#if product.options.length < MAX_OPTIONS}
+							{#if !variantsLocked && product.options.length < MAX_OPTIONS}
 								<details class="rounded-[var(--admin-radius-control)] border border-dashed border-input p-3">
 									<summary class="cursor-pointer text-sm font-medium">
 										{product.options.length === 0 ? m.shop_prod_add_options() : m.shop_prod_add_another_option()}
@@ -1381,7 +1387,7 @@
 									</div>
 								</details>
 							{/if}
-							{#if product.options.length > 0}
+							{#if !variantsLocked && product.options.length > 0}
 								<Popover.Root bind:open={addVariantOpen}>
 									<Popover.Trigger
 										disabled={structureLocked}

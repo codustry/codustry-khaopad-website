@@ -141,8 +141,11 @@ Tonbab and Khao Pad keep products in step with **field-level
 ownership**: each field has exactly one owner, and changes only flow from
 that owner to the other side. Tonbab owns SKU, barcode, variants, weight,
 cost, brand, stock, and (by default) the regular price. Khao Pad owns
-web content, SEO, images, collections, publish status and sale prices.
-Tonbab pushes signed full snapshots to `POST /api/connectors/tonbab/products`.
+web content, SEO, images, collections, publish status, compare-at
+prices and promotions. While Tonbab owns the price, a compare-at price
+alone does not lower what the customer pays: run sales on synced
+products with a promotion or automatic discount (or set the price owner
+to Khao Pad). Tonbab pushes signed full snapshots to `POST /api/connectors/tonbab/products`.
 Khao Pad applies only the fields Tonbab owns, and creates new products as
 drafts. The contract is in `contracts/connectors/product-sync.md`.
 
