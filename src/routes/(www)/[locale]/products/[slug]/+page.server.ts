@@ -84,8 +84,7 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
   // JSON-LD payload — one Offer per active variant OR AggregateOffer
   // when there are ≥2. Availability keys off computed available count.
   const jsonLd = buildProductJsonLd({
-    siteOrigin: origin,
-    slug: product.slug,
+    canonicalUrl: canonical,
     title: localization.title,
     description: localization.descriptionMarkdown,
     brand: product.vendor,

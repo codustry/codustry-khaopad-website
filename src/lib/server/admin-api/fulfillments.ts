@@ -14,6 +14,7 @@ import { OrderService } from "$plugins/shop/order-service";
 import { sendShippedEmail } from "$plugins/shop/email";
 import { AdminApiError } from "./errors";
 import { getOrderRow, serializeOrders } from "./orders";
+import { getConnectorByApiKey } from "$lib/server/connectors/service";
 
 export type FulfilInput = {
   carrier: string | null;
@@ -96,13 +97,19 @@ export async function fulfilOrder(
   if (!row)
     throw new AdminApiError(404, "not_found", `Order ${idOrNumber} not found.`);
 
+  const originConnector =
+    (await getConnectorByApiKey(env.DB, apiKey.id))?.id ?? null;
   const svc = new OrderService(env.DB, {
     emitEvent: (event, payload) =>
       background(
         platform,
         dispatchEvent(content, {
           event,
-          payload: { ...payload, origin: { api_key_id: apiKey.id } },
+          payload: {
+            ...payload,
+            origin: { api_key_id: apiKey.id },
+            origin_connector: originConnector,
+          },
         }),
       ),
   });

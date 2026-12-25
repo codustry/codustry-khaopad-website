@@ -11,6 +11,11 @@ import { dbErrorMessage } from "$lib/db-error";
  * modes are debuggable. Every write is a single db.batch() where
  * possible (single D1 round-trip + atomic).
  */
+import {
+  markProductChanged,
+  markProductSlugChanged,
+  markVariantChanged,
+} from "$lib/server/shop/cache-purge";
 import { drizzle } from "drizzle-orm/d1";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -770,6 +775,7 @@ export class ShopService {
       console.error("products_fts refresh failed", err),
     );
 
+    markProductChanged(productId);
     return productId;
   }
 
@@ -795,6 +801,7 @@ export class ShopService {
       isBundle?: boolean;
     },
   ): Promise<void> {
+    markProductChanged(id);
     const existing = await this.db
       .select({ id: shopProducts.id })
       .from(shopProducts)
@@ -838,6 +845,7 @@ export class ShopService {
     bundleVariantId: string,
     components: readonly BundleComponentInput[],
   ): Promise<void> {
+    markVariantChanged(bundleVariantId);
     await setBundleComponents(this.d1, bundleVariantId, components);
   }
 
@@ -994,6 +1002,7 @@ export class ShopService {
     locale: string,
     loc: LocalizedText,
   ): Promise<void> {
+    markProductChanged(productId);
     const title = loc.title.trim();
     if (locale === "en" && !title) {
       throw new ShopValidationError(
@@ -1053,6 +1062,7 @@ export class ShopService {
       sku?: string | null;
     },
   ): Promise<void> {
+    markVariantChanged(variantId);
     const variant = await this.db
       .select({
         id: shopProductVariants.id,
@@ -1117,6 +1127,7 @@ export class ShopService {
     id: string,
     status: "draft" | "active" | "archived",
   ): Promise<void> {
+    markProductChanged(id);
     const now = nowIso();
     const publishedAt = status === "active" ? now : null;
     await this.db
@@ -1126,6 +1137,13 @@ export class ShopService {
   }
 
   async deleteProduct(id: string): Promise<void> {
+    // Capture the slug first: the purge runs after the row is gone.
+    const gone = await this.db
+      .select({ slug: shopProducts.slug })
+      .from(shopProducts)
+      .where(eq(shopProducts.id, id))
+      .get();
+    if (gone) markProductSlugChanged(gone.slug);
     // FK cascades handle everything downstream (localizations, options,
     // variants, variant_options, inventory items+levels).
     await this.db.delete(shopProducts).where(eq(shopProducts.id, id));
@@ -1149,6 +1167,7 @@ export class ShopService {
     variantId: string,
     delta: number,
   ): Promise<{ onHand: number; reserved: number }> {
+    markVariantChanged(variantId);
     const item = await this.db
       .select()
       .from(shopInventoryItems)
