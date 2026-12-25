@@ -2298,7 +2298,7 @@ export class D1ContentProvider implements ContentProvider {
     const id = nanoid();
     // 32 bytes = 256 bits of entropy. Shown to the operator at create
     // time; HMAC key for every delivery from this webhook.
-    const secret = nanoid(48);
+    const secret = data.secret ?? nanoid(48);
     await this.db.insert(schema.webhooks).values({
       id,
       label: data.label,
@@ -2306,6 +2306,8 @@ export class D1ContentProvider implements ContentProvider {
       secret,
       events: JSON.stringify(data.events),
       enabled: data.enabled ?? true,
+      format: data.format ?? "legacy",
+      connectorId: data.connectorId ?? null,
       createdBy: data.createdBy ?? null,
     });
     return (await this.getWebhook(id))!;
@@ -2557,6 +2559,8 @@ export class D1ContentProvider implements ContentProvider {
       secret: row.secret,
       events,
       enabled: Boolean(row.enabled),
+      format: row.format ?? "legacy",
+      connectorId: row.connectorId ?? null,
       createdBy: row.createdBy,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,

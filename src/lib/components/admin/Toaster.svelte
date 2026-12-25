@@ -58,7 +58,7 @@
 {/snippet}
 
 <div
-	class="pointer-events-none fixed inset-x-0 bottom-4 z-[80] flex flex-col items-center gap-2 px-4 pb-[env(safe-area-inset-bottom)] sm:bottom-auto sm:top-16"
+	class="pointer-events-none fixed inset-x-0 bottom-[calc(1rem+var(--admin-tabbar-h,0px))] z-[80] flex flex-col items-center gap-2 px-4 pb-[env(safe-area-inset-bottom)] sm:bottom-auto sm:top-16"
 >
 	<div role="status" aria-live="polite" class="flex w-full flex-col items-center gap-2">
 		{#each polite as t (t.id)}{@render item(t)}{/each}

@@ -712,6 +712,21 @@ export const webhooks = sqliteTable("webhooks", {
   /** JSON array of event names this webhook subscribes to. */
   events: text("events").notNull(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  /**
+   * Body format (connectors phase 1). `legacy`: `{ eventId, event,
+   * deliveredAt, data }` with the full payload. `event_v1`: the thin,
+   * versioned event of the connector contract, `{ id, type, created_at,
+   * api_version, data }`; receivers fetch the full record.
+   */
+  format: text("format", { enum: ["legacy", "event_v1"] })
+    .notNull()
+    .default("legacy"),
+  /**
+   * Set when a connector owns this subscription. Events that connector
+   * caused (`origin_connector`) are never sent back to it, and
+   * disconnecting it deletes the subscription.
+   */
+  connectorId: text("connector_id"),
   createdBy: text("created_by").references(() => users.id, {
     onDelete: "set null",
   }),

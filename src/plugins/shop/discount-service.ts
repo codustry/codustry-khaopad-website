@@ -24,14 +24,24 @@
  * All validation errors return typed DiscountError so the UI can
  * surface a specific message ("code expired", "you've already used
  * this code", "minimum ฿500 order").
+ *
+ * 0052 (Promotions v2, step 1): typed codes live in
+ * shop_discount_redeem_codes. A promotion row (shop_discount_codes) can
+ * have one shared code or many personal codes, each with its own usage
+ * limit, expiry and optional binding to a customer id, email or E.164
+ * phone. Checkout looks codes up only there, so the AUTO-/SET- sentinel
+ * codes on promotion rows can never be typed in.
  */
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, count } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { normalizePhone } from "$lib/shop/phone";
 import {
   shopDiscountCodes,
+  shopDiscountRedeemCodes,
   shopDiscountRedemptions,
   type ShopDiscountCode,
+  type ShopDiscountRedeemCode,
 } from "./schema-discount";
 
 export type DiscountApplyOutcome =
@@ -41,6 +51,14 @@ export type DiscountApplyOutcome =
       amountSatang: number;
       /** True when the code zeroed the shipping line (`kind='free_shipping'`). */
       freeShipping: boolean;
+      /**
+       * 0052: the code to show and snapshot: the typed redeem code, or
+       * the promotion's own `code` for an automatic discount (the
+       * pre-0052 snapshot, unchanged).
+       */
+      code: string;
+      /** 0052: the redeem code row matched; null for automatic discounts. */
+      redeemCodeId: string | null;
     }
   | {
       ok: false;
@@ -51,7 +69,11 @@ export type DiscountApplyOutcome =
         | "EXPIRED"
         | "MAX_REDEMPTIONS_HIT"
         | "MAX_PER_CUSTOMER_HIT"
-        | "SUBTOTAL_TOO_LOW";
+        | "SUBTOTAL_TOO_LOW"
+        /** 0052: the personal code's own expiry has passed. */
+        | "CODE_EXPIRED"
+        /** 0052: the code is bound to someone else (identity known). */
+        | "NOT_YOUR_CODE";
       message: string;
     };
 
@@ -59,9 +81,14 @@ export type DiscountApplyOutcome =
 export type DiscountContext = {
   subtotalSatang: number;
   shippingSatang: number;
-  /** For per-customer cap: sign-in id if present, else email. */
+  /** For per-customer cap: sign-in id if present, else email, else phone. */
   userId?: string | null;
   userEmail?: string | null;
+  /**
+   * 0052: checkout phone, any common Thai format (normalised to E.164).
+   * Third identity for per-customer caps and for phone-bound codes.
+   */
+  userPhone?: string | null;
 };
 
 /**
@@ -70,10 +97,12 @@ export type DiscountContext = {
  * race-free cap check is `reserveRedemption()` at order creation; this
  * is the early, friendly answer for the cart page.
  *
- * D3: only `method='code'` rows match — automatic discounts carry an
- * auto-generated sentinel code that must never be redeemable by
+ * 0052: the code is looked up in shop_discount_redeem_codes ONLY.
+ * Automatic (AUTO-…) and unique-code (SET-…) promotions carry sentinel
+ * codes that never appear there, so a sentinel can never be redeemed by
  * typing it in (a leaked sentinel would bypass the automatic
- * evaluation's best-of arbitration).
+ * evaluation's best-of arbitration). This replaces the pre-0052
+ * `method='code'` filter; every pre-0052 typed code was backfilled.
  */
 export async function validateDiscount(
   d1: D1Database,
@@ -84,21 +113,65 @@ export async function validateDiscount(
     return { ok: false, reason: "NOT_FOUND", message: "Enter a code" };
   }
   const db = drizzle(d1);
-  const discount = await db
+  const rc = await db
     .select()
-    .from(shopDiscountCodes)
-    .where(
-      and(
-        eq(shopDiscountCodes.code, canonicalCode),
-        eq(shopDiscountCodes.method, "code"),
-      ),
-    )
+    .from(shopDiscountRedeemCodes)
+    .where(eq(shopDiscountRedeemCodes.code, canonicalCode))
     .limit(1)
     .get();
-  if (!discount) {
+  const discount = rc
+    ? await db
+        .select()
+        .from(shopDiscountCodes)
+        .where(eq(shopDiscountCodes.id, rc.discountId))
+        .limit(1)
+        .get()
+    : undefined;
+  if (!rc || !discount) {
     return { ok: false, reason: "NOT_FOUND", message: "Code not found" };
   }
-  return evaluateDiscountAgainstContext(db, discount, input);
+  return evaluateDiscountAgainstContext(db, discount, input, rc);
+}
+
+/** Lower-case email, or null. */
+function emailKey(email: string | null | undefined): string | null {
+  return email?.trim().toLowerCase() || null;
+}
+
+/** True when the code carries any customer binding. */
+export function isBoundCode(
+  rc: Pick<
+    ShopDiscountRedeemCode,
+    "customerId" | "customerEmail" | "customerPhone"
+  >,
+): boolean {
+  return Boolean(rc.customerId || rc.customerEmail || rc.customerPhone);
+}
+
+/**
+ * Whether a checkout identity matches a code's binding. Any one match
+ * passes (user id, lower-case email, E.164 phone). Returns null when
+ * there is no identity at all yet (a guest on the cart page): the code
+ * is accepted provisionally and re-checked at checkout start, where the
+ * email is always known, and again inside the atomic reservation.
+ */
+export function bindingMatches(
+  rc: Pick<
+    ShopDiscountRedeemCode,
+    "customerId" | "customerEmail" | "customerPhone"
+  >,
+  identity: Pick<DiscountContext, "userId" | "userEmail" | "userPhone">,
+): boolean | null {
+  if (!isBoundCode(rc)) return true;
+  const userId = identity.userId ?? null;
+  const email = emailKey(identity.userEmail);
+  const phone = normalizePhone(identity.userPhone);
+  if (!userId && !email && !phone) return null;
+  return Boolean(
+    (rc.customerId && userId && rc.customerId === userId) ||
+    (rc.customerEmail && email && rc.customerEmail === email) ||
+    (rc.customerPhone && phone && rc.customerPhone === phone),
+  );
 }
 
 /**
@@ -111,6 +184,7 @@ async function evaluateDiscountAgainstContext(
   db: ReturnType<typeof drizzle>,
   discount: ShopDiscountCode,
   input: DiscountContext,
+  redeemCode?: ShopDiscountRedeemCode,
 ): Promise<DiscountApplyOutcome> {
   if (!discount.active) {
     return {
@@ -118,6 +192,11 @@ async function evaluateDiscountAgainstContext(
       reason: "INACTIVE",
       message: "This code is no longer accepted",
     };
+  }
+  // 0052: a disabled code answers exactly like an unknown one, so the
+  // code space can't be probed for codes that once existed.
+  if (redeemCode && redeemCode.status !== "active") {
+    return { ok: false, reason: "NOT_FOUND", message: "Code not found" };
   }
 
   const nowIso = new Date().toISOString();
@@ -134,6 +213,25 @@ async function evaluateDiscountAgainstContext(
       reason: "EXPIRED",
       message: "This code has expired",
     };
+  }
+  if (redeemCode) {
+    // Per-code expiry: valid while now < expires_at. The effective end
+    // is min(promotion ends_at, code expires_at); the promotion's own
+    // window was checked just above.
+    if (redeemCode.expiresAt && redeemCode.expiresAt <= nowIso) {
+      return {
+        ok: false,
+        reason: "CODE_EXPIRED",
+        message: "This code has expired",
+      };
+    }
+    if (bindingMatches(redeemCode, input) === false) {
+      return {
+        ok: false,
+        reason: "NOT_YOUR_CODE",
+        message: "This code belongs to another customer",
+      };
+    }
   }
   if (
     discount.minOrderSatang != null &&
@@ -161,15 +259,33 @@ async function evaluateDiscountAgainstContext(
     }
   }
 
+  if (redeemCode?.maxUses != null) {
+    // 0052: per-code limit (a personal single-use code). Counted on
+    // every reserved or redeemed use of THIS code.
+    const [row] = await db
+      .select({ total: count() })
+      .from(shopDiscountRedemptions)
+      .where(eq(shopDiscountRedemptions.redeemCodeId, redeemCode.id))
+      .all();
+    if ((row?.total ?? 0) >= redeemCode.maxUses) {
+      return {
+        ok: false,
+        reason: "MAX_REDEMPTIONS_HIT",
+        message: "This code has reached its redemption limit",
+      };
+    }
+  }
+
   if (discount.maxPerCustomer != null) {
     // Match by user id when available (signed-in), else by email
-    // (guest). This lets a guest and a signed-in visitor share the
-    // same code without one blocking the other, which is what
-    // Shopify Basic does too.
+    // (guest), else (0052) by E.164 phone. This lets a guest and a
+    // signed-in visitor share the same code without one blocking the
+    // other, which is what Shopify Basic does too.
     // Email is lowercased on both sides — the redemption table stores
     // lowercase (see recordRedemption); comparing raw user input would
     // let `Foo@X.com` bypass a cap set against `foo@x.com`.
     const emailLower = input.userEmail?.toLowerCase() ?? null;
+    const phone = normalizePhone(input.userPhone);
     const whereClause = input.userId
       ? and(
           eq(shopDiscountRedemptions.discountId, discount.id),
@@ -180,7 +296,12 @@ async function evaluateDiscountAgainstContext(
             eq(shopDiscountRedemptions.discountId, discount.id),
             eq(shopDiscountRedemptions.userEmail, emailLower),
           )
-        : null;
+        : phone
+          ? and(
+              eq(shopDiscountRedemptions.discountId, discount.id),
+              eq(shopDiscountRedemptions.customerPhone, phone),
+            )
+          : null;
     if (whereClause) {
       const [row] = await db
         .select({ total: count() })
@@ -219,7 +340,14 @@ async function evaluateDiscountAgainstContext(
   }
   if (amountSatang < 0) amountSatang = 0;
 
-  return { ok: true, discount, amountSatang, freeShipping };
+  return {
+    ok: true,
+    discount,
+    amountSatang,
+    freeShipping,
+    code: redeemCode?.code ?? discount.code,
+    redeemCodeId: redeemCode?.id ?? null,
+  };
 }
 
 /**
@@ -305,7 +433,14 @@ export function chooseBestDiscount(
  *
  * Counting mirrors `evaluateDiscountAgainstContext`: every row (reserved
  * or redeemed) counts toward `max_redemptions`; `max_per_customer` is
- * keyed by user id when signed in, else by lowercased email.
+ * keyed by user id when signed in, else by lowercased email, else
+ * (0052) by E.164 phone.
+ *
+ * 0052: with `redeemCodeId` (a typed code) the same statement also
+ * requires the code to be active, unexpired, bound to this identity (or
+ * unbound), and under its own `max_uses`. So two checkouts racing for a
+ * single-use personal code cannot both win, and a code bound to someone
+ * else can't be claimed even if the cart-page check was skipped.
  *
  * Returns true when the use was claimed (or this order already holds
  * it — idempotent on the (discount_id, order_id) primary key).
@@ -317,27 +452,48 @@ export async function reserveRedemption(
     orderId: string;
     userId?: string | null;
     userEmail?: string | null;
+    /** 0052: any common format; stored as E.164. */
+    userPhone?: string | null;
+    /** 0052: the typed code's redeem-code row; null for automatics. */
+    redeemCodeId?: string | null;
     amountSatang: number;
   },
 ): Promise<boolean> {
   const userId = input.userId ?? null;
-  const email = input.userEmail?.trim().toLowerCase() || null;
+  const email = emailKey(input.userEmail);
+  const phone = normalizePhone(input.userPhone);
   const result = await d1
     .prepare(
       `INSERT OR IGNORE INTO shop_discount_redemptions
-         (discount_id, order_id, user_id, user_email, amount_satang, redeemed_at, status)
-       SELECT d.id, ?2, ?3, ?4, ?5, ?6, 'reserved'
+         (discount_id, order_id, user_id, user_email, amount_satang, redeemed_at, status,
+          redeem_code_id, customer_phone)
+       SELECT d.id, ?2, ?3, ?4, ?5, ?6, 'reserved', ?7, ?8
        FROM shop_discount_codes d
        WHERE d.id = ?1
          AND (d.max_redemptions IS NULL
               OR (SELECT COUNT(*) FROM shop_discount_redemptions r
                   WHERE r.discount_id = ?1) < d.max_redemptions)
          AND (d.max_per_customer IS NULL
-              OR (?3 IS NULL AND ?4 IS NULL)
+              OR (?3 IS NULL AND ?4 IS NULL AND ?8 IS NULL)
               OR (SELECT COUNT(*) FROM shop_discount_redemptions r
                   WHERE r.discount_id = ?1
                     AND CASE WHEN ?3 IS NOT NULL THEN r.user_id = ?3
-                             ELSE r.user_email = ?4 END) < d.max_per_customer)`,
+                             WHEN ?4 IS NOT NULL THEN r.user_email = ?4
+                             ELSE r.customer_phone = ?8 END) < d.max_per_customer)
+         AND (?7 IS NULL OR EXISTS (
+              SELECT 1 FROM shop_discount_redeem_codes rc
+              WHERE rc.id = ?7
+                AND rc.discount_id = d.id
+                AND rc.status = 'active'
+                AND (rc.expires_at IS NULL OR rc.expires_at > ?6)
+                AND ((rc.customer_id IS NULL AND rc.customer_email IS NULL
+                      AND rc.customer_phone IS NULL)
+                     OR (?3 IS NOT NULL AND rc.customer_id = ?3)
+                     OR (?4 IS NOT NULL AND rc.customer_email = ?4)
+                     OR (?8 IS NOT NULL AND rc.customer_phone = ?8))
+                AND (rc.max_uses IS NULL
+                     OR (SELECT COUNT(*) FROM shop_discount_redemptions r2
+                         WHERE r2.redeem_code_id = ?7) < rc.max_uses)))`,
     )
     .bind(
       input.discountId,
@@ -346,6 +502,8 @@ export async function reserveRedemption(
       email,
       input.amountSatang,
       new Date().toISOString(),
+      input.redeemCodeId ?? null,
+      phone,
     )
     .run();
   if (((result.meta as { changes?: number })?.changes ?? 0) > 0) return true;
@@ -385,6 +543,9 @@ export async function releaseRedemption(
  * because the order expired, then the money arrived anyway) one is
  * inserted — the customer paid the discounted total, so the use counts
  * even if that takes the code past its cap. Idempotent.
+ *
+ * 0052: pass `code` (the order's code snapshot) so a re-inserted row
+ * still records which redeem code was used.
  */
 export async function finalizeRedemption(
   d1: D1Database,
@@ -393,6 +554,8 @@ export async function finalizeRedemption(
     orderId: string;
     userId?: string | null;
     userEmail?: string | null;
+    userPhone?: string | null;
+    code?: string | null;
     amountSatang: number;
   },
 ): Promise<void> {
@@ -406,7 +569,19 @@ export async function finalizeRedemption(
     .bind(input.discountId, input.orderId, now)
     .run();
   if (((flipped.meta as { changes?: number })?.changes ?? 0) > 0) return;
-  await recordRedemption(d1, input);
+  let redeemCodeId: string | null = null;
+  const code = input.code?.trim().toUpperCase();
+  if (code) {
+    const rc = await d1
+      .prepare(
+        `SELECT id FROM shop_discount_redeem_codes
+         WHERE code = ?1 AND discount_id = ?2`,
+      )
+      .bind(code, input.discountId)
+      .first<{ id: string }>();
+    redeemCodeId = rc?.id ?? null;
+  }
+  await recordRedemption(d1, { ...input, redeemCodeId });
 }
 
 /**
@@ -422,6 +597,8 @@ export async function recordRedemption(
     orderId: string;
     userId?: string | null;
     userEmail?: string | null;
+    userPhone?: string | null;
+    redeemCodeId?: string | null;
     amountSatang: number;
   },
 ): Promise<void> {
@@ -431,8 +608,9 @@ export async function recordRedemption(
   await d1
     .prepare(
       `INSERT OR IGNORE INTO shop_discount_redemptions
-         (discount_id, order_id, user_id, user_email, amount_satang, redeemed_at, status)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'redeemed')`,
+         (discount_id, order_id, user_id, user_email, amount_satang, redeemed_at, status,
+          redeem_code_id, customer_phone)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'redeemed', ?7, ?8)`,
     )
     .bind(
       input.discountId,
@@ -441,6 +619,8 @@ export async function recordRedemption(
       input.userEmail?.toLowerCase() ?? null,
       input.amountSatang,
       new Date().toISOString(),
+      input.redeemCodeId ?? null,
+      normalizePhone(input.userPhone),
     )
     .run();
 }
@@ -459,13 +639,20 @@ export async function listDiscounts(
 
 export type CreateDiscountInput = {
   /**
-   * Required for method='code'. Ignored for method='automatic' —
-   * automatic rows get an auto-generated `AUTO-<nanoid>` sentinel
-   * (the column is NOT NULL + UNIQUE; see 0028's rationale).
+   * Required for method='code' (unless `codeSet: 'unique'`). Ignored for
+   * method='automatic' — automatic rows get an auto-generated
+   * `AUTO-<nanoid>` sentinel (the column is NOT NULL + UNIQUE; see
+   * 0028's rationale).
    */
   code?: string;
   /** D3: defaults to 'code' (the pre-0028 behavior). */
   method?: "code" | "automatic";
+  /**
+   * 0052: 'unique' creates a code promotion with no code of its own (a
+   * `SET-<nanoid>` sentinel); personal codes are added afterwards with
+   * `addRedeemCodes`. Omitted: the single `code` above.
+   */
+  codeSet?: "unique";
   kind: "fixed_satang" | "percent" | "free_shipping";
   valueSatang?: number;
   valuePercent?: number;
@@ -478,11 +665,17 @@ export type CreateDiscountInput = {
   createdBy?: string;
 };
 
+/** Typed-code charset for codes created in the admin (pre-0052 rule). */
+const LOCAL_CODE_RE = /^[A-Z0-9_-]{2,32}$/;
+/** Prefixes reserved for sentinel codes on promotion rows. */
+const SENTINEL_RE = /^(AUTO|SET)-/;
+
 export async function createDiscount(
   d1: D1Database,
   input: CreateDiscountInput,
 ): Promise<string> {
   const method = input.method ?? "code";
+  const unique = method === "code" && input.codeSet === "unique";
   let canonicalCode: string;
   if (method === "automatic") {
     // Sentinel — satisfies NOT NULL + UNIQUE, never typed by anyone.
@@ -490,17 +683,30 @@ export async function createDiscount(
     // stays inside the code charset. Collision odds at 10 chars are
     // negligible for admin-created rows; the UNIQUE index backstops.
     canonicalCode = `AUTO-${nanoid(10).toUpperCase()}`;
+  } else if (unique) {
+    // 0052: same idea for a promotion whose codes are all personal.
+    canonicalCode = `SET-${nanoid(10).toUpperCase()}`;
   } else {
     canonicalCode = (input.code ?? "").trim().toUpperCase();
-    if (!/^[A-Z0-9_-]{2,32}$/.test(canonicalCode)) {
+    if (!LOCAL_CODE_RE.test(canonicalCode)) {
       throw new Error(
         `Discount code must be 2-32 chars, A-Z / 0-9 / _ / - only (got: ${input.code})`,
+      );
+    }
+    if (SENTINEL_RE.test(canonicalCode)) {
+      throw new Error(
+        `Discount codes can't start with AUTO- or SET- (got: ${input.code})`,
       );
     }
   }
   const db = drizzle(d1);
   const id = nanoid();
   const now = new Date().toISOString();
+  // 0052: for a typed code, the AFTER INSERT trigger
+  // (shop_discount_codes_redeem_code_ai) writes the matching row in
+  // shop_discount_redeem_codes in the same statement, so the code is
+  // findable at checkout and a code that already exists as another
+  // promotion's personal code fails the whole insert.
   await db.insert(shopDiscountCodes).values({
     id,
     code: canonicalCode,
@@ -518,6 +724,172 @@ export async function createDiscount(
     createdBy: input.createdBy ?? null,
     createdAt: now,
     updatedAt: now,
+    codeSetKind: unique ? "unique" : null,
   });
   return id;
+}
+
+export type RedeemCodeInput = {
+  code: string;
+  /** null/undefined = unlimited; 1 = single use. */
+  maxUses?: number | null;
+  /** ISO timestamp; the code is valid while now < expiresAt. */
+  expiresAt?: string | null;
+  customerId?: string | null;
+  /** Stored lower-case. */
+  customerEmail?: string | null;
+  /** Any common format; stored as E.164. */
+  customerPhone?: string | null;
+  batchId?: string | null;
+  externalRef?: string | null;
+};
+
+export type RedeemCodeResult = {
+  code: string;
+  result: "created" | "exists" | "code_taken" | "invalid";
+  id?: string;
+  error?: string;
+};
+
+/** Upper bound per call: one D1 batch, well inside bound-parameter limits. */
+export const MAX_REDEEM_CODES_PER_CALL = 500;
+
+/**
+ * 0052: add codes to a promotion — personal codes with their own usage
+ * limit, expiry and binding, or extra shared codes. One result per item,
+ * in order; one bad item never fails the rest:
+ *   - created: new row;
+ *   - exists: this promotion already has the code (same external_ref
+ *     when one is given), so a retry is safe;
+ *   - code_taken: the text belongs to another promotion or another
+ *     external_ref (also a duplicate inside the same call);
+ *   - invalid: bad code text, binding format, limit or expiry.
+ */
+export async function addRedeemCodes(
+  d1: D1Database,
+  discountId: string,
+  items: RedeemCodeInput[],
+): Promise<RedeemCodeResult[]> {
+  if (items.length > MAX_REDEEM_CODES_PER_CALL) {
+    throw new Error(
+      `At most ${MAX_REDEEM_CODES_PER_CALL} codes per call (got ${items.length})`,
+    );
+  }
+  const discount = await d1
+    .prepare(`SELECT id, method FROM shop_discount_codes WHERE id = ?1`)
+    .bind(discountId)
+    .first<{ id: string; method: string }>();
+  if (!discount) throw new Error(`Discount ${discountId} not found`);
+  if (discount.method !== "code") {
+    throw new Error("Automatic discounts have no codes");
+  }
+
+  const now = new Date().toISOString();
+  const results: RedeemCodeResult[] = [];
+  const pending: Array<{ index: number; id: string; row: unknown[] }> = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const code = (item.code ?? "").trim().toUpperCase();
+    const invalid = (error: string) =>
+      results.push({ code, result: "invalid", error });
+    if (!LOCAL_CODE_RE.test(code) || SENTINEL_RE.test(code)) {
+      invalid("code must be 2-32 chars of A-Z / 0-9 / _ / -");
+      continue;
+    }
+    if (
+      item.maxUses != null &&
+      (!Number.isSafeInteger(item.maxUses) || item.maxUses < 1)
+    ) {
+      invalid("maxUses must be a positive integer");
+      continue;
+    }
+    if (item.expiresAt != null && Number.isNaN(Date.parse(item.expiresAt))) {
+      invalid("expiresAt must be an ISO timestamp");
+      continue;
+    }
+    const email = emailKey(item.customerEmail);
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      invalid("customerEmail is not an email address");
+      continue;
+    }
+    let phone: string | null = null;
+    if (item.customerPhone) {
+      phone = normalizePhone(item.customerPhone);
+      if (!phone) {
+        invalid("customerPhone is not a phone number");
+        continue;
+      }
+    }
+    if (seen.has(code)) {
+      results.push({ code, result: "code_taken", error: "duplicate in batch" });
+      continue;
+    }
+    seen.add(code);
+    const id = `rc_${nanoid()}`;
+    results.push({ code, result: "created", id });
+    pending.push({
+      index: results.length - 1,
+      id,
+      row: [
+        id,
+        discountId,
+        code,
+        item.maxUses ?? null,
+        item.customerId ?? null,
+        email,
+        phone,
+        item.expiresAt ? new Date(item.expiresAt).toISOString() : null,
+        item.batchId ?? null,
+        item.externalRef ?? null,
+        now,
+      ],
+    });
+  }
+  if (pending.length === 0) return results;
+
+  // INSERT OR IGNORE: a code that already exists anywhere is skipped
+  // without failing the batch; the follow-up read says which ones.
+  await d1.batch(
+    pending.map((p) =>
+      d1
+        .prepare(
+          `INSERT OR IGNORE INTO shop_discount_redeem_codes
+             (id, discount_id, code, max_uses, customer_id, customer_email,
+              customer_phone, expires_at, status, batch_id, external_ref,
+              issued_at, created_at, updated_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'active', ?9, ?10, ?11, ?11, ?11)`,
+        )
+        .bind(...p.row),
+    ),
+  );
+  for (const p of pending) {
+    const code = results[p.index].code;
+    const externalRef = p.row[9] as string | null;
+    const row = await d1
+      .prepare(
+        `SELECT id, discount_id, external_ref FROM shop_discount_redeem_codes
+         WHERE code = ?1`,
+      )
+      .bind(code)
+      .first<{
+        id: string;
+        discount_id: string;
+        external_ref: string | null;
+      }>();
+    if (row?.id === p.id) continue;
+    if (
+      row &&
+      row.discount_id === discountId &&
+      (externalRef === null || row.external_ref === externalRef)
+    ) {
+      results[p.index] = { code, result: "exists", id: row.id };
+    } else {
+      results[p.index] = {
+        code,
+        result: "code_taken",
+        error: "the code is already in use",
+      };
+    }
+  }
+  return results;
 }

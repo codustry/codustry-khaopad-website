@@ -6,7 +6,49 @@ transitions into Khao Pad. Outbound (Khao Pad → Tonbab catalog/stock
 calls, authenticated with `TONBAB_API_KEY`) is a later phase; the key is
 stored now so pairing is a one-time ceremony.
 
-## Pairing (Beam model)
+## Pairing with a code (recommended)
+
+Settings → Apps & channels → Tonbab → **Connect** (super admin) creates
+everything in one step and shows a single pairing code,
+`KPPAIR1.<base64url JSON>`, once:
+
+- a pending connector;
+- an API key with `orders:read`, `products:read`, `inventory:read`,
+  `inventory:write`, `customers:read` and `fulfillments:write`. It
+  expires in **30 minutes** unless activated, and a call with an
+  expired, unactivated key gets 401 `pairing_expired`;
+- a webhook subscription in the thin `event_v1` format, signed with the
+  code's `webhook_secret` (`Khaopad-Signature`, v2). It stays disabled
+  until activation;
+- the `inbound_secret` (stored as `TONBAB_INBOUND_SECRET`), which Tonbab
+  uses to sign POS pushes with `Tonbab-Signature`.
+
+Tonbab pastes the code and calls
+`POST /api/v1/admin/connectors/{connector_id}/activate` with the key and
+`{ "webhook_url": "https://…", "tonbab": { … } }`. Khao Pad checks the
+URL (https, public host, at most 2 KB), clears the key's expiry, enables
+the subscription, marks the connector active and sends a signed `ping`.
+`/deactivate` (Tonbab turned it off; shown as paused) and `/health` take
+the same key.
+
+**Generate a new code** revokes the previous key, subscription and
+inbound secret at once. **Disconnect** does the same for an active
+connection and cancels queued work. Every step is in the audit log.
+
+While Tonbab is connected with "Keeps stock counts in step" on, **Tonbab
+owns stock** for every variant with a SKU. The product screen shows
+"Managed in Tonbab" instead of the adjust form, and stock writes from any
+other API key get 409 `conflict` (`details.stock_owner: "tonbab"`).
+Switching that capability off hands stock back to Khao Pad.
+
+**No echo:** events Tonbab caused (its stock writes, fulfilments, POS
+pushes) carry `origin_connector` and are never delivered to Tonbab's own
+subscription. POS orders never emit `order.created`.
+
+The manual pairing below still works for installs that paste the secrets
+by hand.
+
+## Pairing by hand (Beam model)
 
 Tonbab mints **all** credentials; Khao Pad only stores them. Inbound
 traffic is HMAC-signed like Beam's payment webhooks — **not**

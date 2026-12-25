@@ -11,6 +11,7 @@
 		guardUnsavedChanges
 	} from '$lib/components/admin';
 	import { Settings } from '@lucide/svelte';
+	import SettingsHub from '$lib/components/admin/SettingsHub.svelte';
 	import type { PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: { ok?: boolean; error?: string } | null } =
@@ -158,6 +159,11 @@
 		description={m.cms_settings_help()}
 		icon={Settings}
 	/>
+
+	<!-- Users, content model, integrations, audit: the old Administration group. -->
+	<SettingsHub role={data.user?.role ?? ''} enabledPlugins={data.enabledPlugins ?? []} />
+
+	<h2 class="mb-3 text-base font-semibold">{m.admin_settings_hub_store()}</h2>
 
 	<form
 		method="POST"
