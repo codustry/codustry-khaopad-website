@@ -11,6 +11,8 @@
 	const values = $derived(form && 'values' in form && form.values ? form.values : data.settings);
 	let saving = $state(false);
 	let savingSlips = $state(false);
+	let savingCod = $state(false);
+	const baht = (satang: number) => (satang > 0 ? (satang / 100).toFixed(2) : '');
 	const PROVIDER_NAMES: Record<string, string> = {
 		easyslip: 'EasySlip',
 		thunder: 'Thunder',
@@ -227,6 +229,100 @@
 				<p role="status" class="text-sm text-muted-foreground">{m.shop_ppd_saved()}</p>
 			{/if}
 			<Button type="submit" size="sm" disabled={savingSlips}>{m.shop_ppd_save()}</Button>
+		</form>
+	</section>
+
+	<section
+		class="max-w-3xl space-y-4 rounded-lg border border-border p-4"
+		aria-labelledby="cod-heading"
+	>
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<h2 id="cod-heading" class="text-base font-semibold">{m.shop_cod_settings_title()}</h2>
+			<StatusBadge
+				status={data.cod.enabled ? 'active' : 'draft'}
+				label={data.cod.enabled ? m.shop_cod_on() : m.shop_cod_off()}
+				tone={data.cod.enabled ? 'success' : 'neutral'}
+			/>
+		</div>
+		<p class="text-sm text-muted-foreground">{m.shop_cod_settings_intro()}</p>
+		<form
+			method="POST"
+			action="?/saveCod"
+			use:enhance={() => {
+				savingCod = true;
+				return async ({ update }) => {
+					await update({ reset: false });
+					savingCod = false;
+				};
+			}}
+			class="space-y-4"
+		>
+			<label class="flex items-start gap-2 text-sm">
+				<input
+					type="checkbox"
+					name="enabled"
+					checked={data.cod.enabled}
+					class="mt-0.5 h-4 w-4 accent-primary"
+				/>
+				{m.shop_cod_enabled()}
+			</label>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<div class="space-y-1">
+					<Label for="codFee" class="text-xs">{m.shop_cod_fee()}</Label>
+					<Input
+						id="codFee"
+						name="fee"
+						inputmode="decimal"
+						value={baht(data.cod.feeSatang)}
+						placeholder="0.00"
+						aria-describedby="codFee-help"
+						class="w-32 tabular-nums"
+					/>
+					<p id="codFee-help" class="text-xs text-muted-foreground">{m.shop_cod_fee_help()}</p>
+				</div>
+				<div class="space-y-1">
+					<Label for="codMax" class="text-xs">{m.shop_cod_max()}</Label>
+					<Input
+						id="codMax"
+						name="maxOrder"
+						inputmode="decimal"
+						value={baht(data.cod.maxOrderSatang)}
+						placeholder="0.00"
+						aria-describedby="codMax-help"
+						class="w-32 tabular-nums"
+					/>
+					<p id="codMax-help" class="text-xs text-muted-foreground">{m.shop_cod_max_help()}</p>
+				</div>
+			</div>
+			<fieldset class="space-y-2">
+				<legend class="text-xs font-medium">{m.shop_cod_zones()}</legend>
+				{#if data.shippingZones.length === 0}
+					<p class="text-xs text-muted-foreground">{m.shop_cod_zones_none()}</p>
+				{:else}
+					<p class="text-xs text-muted-foreground">{m.shop_cod_zones_help()}</p>
+					<div class="flex flex-wrap gap-x-4 gap-y-2">
+						{#each data.shippingZones as zone (zone.id)}
+							<label class="flex items-center gap-2 text-sm">
+								<input
+									type="checkbox"
+									name="zones"
+									value={zone.id}
+									checked={data.cod.allowedZones.includes(zone.id)}
+									class="h-4 w-4 accent-primary"
+								/>
+								{zone.name}
+							</label>
+						{/each}
+					</div>
+				{/if}
+			</fieldset>
+			<p class="text-xs text-muted-foreground">{m.shop_cod_how()}</p>
+			{#if form && 'codError' in form && form.codError}
+				<p role="alert" class="text-sm text-[color:var(--admin-critical-text)]">{form.codError}</p>
+			{:else if form && 'codSaved' in form && form.codSaved}
+				<p role="status" class="text-sm text-muted-foreground">{m.shop_ppd_saved()}</p>
+			{/if}
+			<Button type="submit" size="sm" disabled={savingCod}>{m.shop_ppd_save()}</Button>
 		</form>
 	</section>
 </PageShell>

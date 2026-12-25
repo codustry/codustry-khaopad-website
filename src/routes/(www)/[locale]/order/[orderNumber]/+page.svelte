@@ -12,6 +12,7 @@
 		Undo2,
 		ArrowRight,
 		Landmark,
+		Banknote,
 	} from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
@@ -233,6 +234,23 @@
 						</div>
 					{/if}
 				</div>
+			{:else if order.status === 'pending' && data.isCod}
+				<!-- PR 7: cash on delivery. Nothing to pay online and no retry:
+				     the courier collects; staff or the back office record it. -->
+				<div class="mt-3 border-t border-border pt-3">
+					<div class="flex gap-3 rounded-md bg-background px-4 py-3" role="status">
+						<Banknote class="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+						<div>
+							<p class="text-sm font-medium">{m.shop_cod_customer_title()}</p>
+							<p class="text-sm">
+								{m.shop_cod_customer_amount({
+									amount: formatSatang(order.totalSatang as Satang, locale),
+								})}
+							</p>
+							<p class="text-xs text-muted-foreground">{m.shop_cod_customer_note()}</p>
+						</div>
+					</div>
+				</div>
 			{:else if order.status === 'pending'}
 				<!-- Pending without an active confirmation poll: offer recovery. -->
 				<div class="mt-3 space-y-2 border-t border-border pt-3">
@@ -344,6 +362,13 @@
 				<span>{m.shop_shipping()}</span>
 				<span class="tabular-nums">{formatSatang(order.shippingSatang as Satang)}</span>
 			</div>
+			{#if (order.codFeeSatang ?? 0) > 0}
+				<!-- 0061: shipping above includes the COD fee. -->
+				<div class="flex justify-between pl-3 text-xs text-muted-foreground">
+					<span>{m.shop_cod_fee_included()}</span>
+					<span class="tabular-nums">{formatSatang(order.codFeeSatang as Satang)}</span>
+				</div>
+			{/if}
 		{/if}
 		{#if order.taxSatang > 0}
 			<div class="flex justify-between text-muted-foreground">

@@ -142,7 +142,7 @@ export function promptpayDirectRef(orderNumber: string): string {
   return `ppd_${orderNumber}`;
 }
 
-const offlineRefund = (input: RefundInput): RefundResult => {
+export const offlineRefund = (input: RefundInput): RefundResult => {
   // The admin refund form always sends a key; without one there is
   // nothing stable to dedupe a replay on, so refuse.
   if (!input.idempotencyKey) {
@@ -155,7 +155,7 @@ const offlineRefund = (input: RefundInput): RefundResult => {
   return { ok: true, providerRefundId: `offline:${input.idempotencyKey}` };
 };
 
-const noWebhooks = (): WebhookVerifyResult => ({
+export const noWebhooks = (): WebhookVerifyResult => ({
   ok: false,
   code: "NO_WEBHOOKS",
   message: "This payment method has no webhooks",
@@ -254,5 +254,8 @@ export class ManualPaymentProvider implements PaymentProvider {
 
 /** True for providers whose money moves outside Khao Pad. */
 export function isOfflineProvider(name: string | null | undefined): boolean {
-  return name === PROMPTPAY_DIRECT || name === MANUAL_PROVIDER;
+  // "cod" = cash on delivery (cod.ts); spelled out here to avoid a cycle.
+  return (
+    name === PROMPTPAY_DIRECT || name === MANUAL_PROVIDER || name === "cod"
+  );
 }

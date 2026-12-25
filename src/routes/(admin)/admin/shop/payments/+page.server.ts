@@ -1,5 +1,6 @@
 /**
- * /admin/shop/payments — direct PromptPay settings (PR 4).
+ * /admin/shop/payments — direct PromptPay (PR 4), transfer slips (PR 5)
+ * and cash on delivery (PR 7) settings.
  *
  * The merchant PromptPay ID and account name live in site_settings
  * (`shop.payments.promptpayDirect`). Admin+ (same gate as site
@@ -37,6 +38,12 @@ import {
   parseSlipSettings,
 } from "$plugins/shop/slip-settings";
 import { OPEN_SLIP_STATUSES } from "$plugins/shop/slip-check";
+import { COD_LIMITS, parseCodSettings } from "$plugins/shop/cod";
+import { readCodSettings, saveCodSettings } from "$plugins/shop/cod.server";
+import { parseBahtToSatang } from "$plugins/shop/money";
+import { shopShippingZones } from "$plugins/shop/schema-shipping-tax";
+import { drizzle } from "drizzle-orm/d1";
+import { asc } from "drizzle-orm";
 import * as m from "$lib/paraglide/messages";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -56,7 +63,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
   requireManager(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
-  const [settings, slips, verifier, openRow] = await Promise.all([
+  const [settings, slips, verifier, openRow, cod, zones] = await Promise.all([
     readPromptpayDirectSettings(env.DB),
     readSlipSettings(env.DB),
     resolveSlipVerifier(env),
@@ -66,6 +73,13 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
     )
       .first<{ n: number }>()
       .catch(() => null),
+    readCodSettings(env.DB),
+    drizzle(env.DB)
+      .select({ id: shopShippingZones.id, name: shopShippingZones.name })
+      .from(shopShippingZones)
+      .orderBy(asc(shopShippingZones.priority))
+      .all()
+      .catch(() => []),
   ]);
   return {
     settings,
@@ -82,8 +96,19 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
       maxRetention: MAX_SLIP_RETENTION_DAYS,
       maxAgeHours: MAX_SLIP_AGE_HOURS,
     },
+    cod,
+    shippingZones: zones,
+    codLimits: COD_LIMITS,
   };
 };
+
+/** "" → 0; otherwise baht with up to 2 decimals → satang, or null. */
+function bahtField(v: FormDataEntryValue | null): number | null {
+  const s = String(v ?? "").trim();
+  if (s === "") return 0;
+  const n = parseBahtToSatang(s);
+  return n === null || n < 0 ? null : n;
+}
 
 export const actions: Actions = {
   save: async ({ request, locals, platform }) => {
@@ -166,5 +191,51 @@ export const actions: Actions = {
       values,
     );
     return { slipSaved: true };
+  },
+
+  /** PR 7: cash on delivery. Admin+, audit-logged. */
+  saveCod: async ({ request, locals, platform }) => {
+    requireManager(locals);
+    const env = platform?.env;
+    if (!env) throw error(503, "Platform not ready");
+    const form = await request.formData();
+    const fee = bahtField(form.get("fee"));
+    const max = bahtField(form.get("maxOrder"));
+    if (fee === null || fee > COD_LIMITS.maxFeeSatang) {
+      return fail(400, {
+        codError: m.shop_cod_err_fee({ max: COD_LIMITS.maxFeeSatang / 100 }),
+      });
+    }
+    if (max === null || max > COD_LIMITS.maxOrderSatang) {
+      return fail(400, { codError: m.shop_cod_err_max() });
+    }
+    // Only zones that exist; an unknown id is dropped, never stored.
+    const known = new Set(
+      (
+        await drizzle(env.DB)
+          .select({ id: shopShippingZones.id })
+          .from(shopShippingZones)
+          .all()
+      ).map((z) => z.id),
+    );
+    const zones = form
+      .getAll("zones")
+      .map(String)
+      .filter((z) => known.has(z));
+    const values = parseCodSettings({
+      enabled: form.get("enabled") === "on",
+      feeSatang: fee,
+      maxOrderSatang: max,
+      allowedZones: zones,
+    });
+    await saveCodSettings(env.DB, values);
+    await logAudit(
+      env.DB,
+      locals.user!.id,
+      "settings.update",
+      "shop.payments.cod",
+      values,
+    );
+    return { codSaved: true };
   },
 };

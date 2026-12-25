@@ -18,21 +18,25 @@
 		totalSatang,
 		nonce,
 		defaultMethod = 'bank_transfer',
+		allowCod = false,
 		error = null,
 	}: {
 		orderNumber: string;
 		totalSatang: number;
 		nonce: string;
 		defaultMethod?: string;
+		/** PR 7: a COD order also offers "cash on delivery collected". */
+		allowCod?: boolean;
 		error?: string | null;
 	} = $props();
 
-	const METHODS: Array<[string, () => string]> = [
+	const METHODS = $derived<Array<[string, () => string]>>([
+		...(allowCod ? [['cod', m.shop_pay_method_cod] as [string, () => string]] : []),
 		['bank_transfer', m.shop_pay_method_bank_transfer],
 		['promptpay', m.shop_pay_method_promptpay],
 		['cash', m.shop_pay_method_cash],
 		['other', m.shop_pay_method_other],
-	];
+	]);
 	const totalLabel = $derived(formatSatang(totalSatang as Satang));
 
 	let formEl = $state<HTMLFormElement | null>(null);

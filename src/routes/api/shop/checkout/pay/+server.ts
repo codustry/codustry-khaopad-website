@@ -3,7 +3,7 @@ import { dbErrorMessage } from "$lib/db-error";
  * POST /api/shop/checkout/pay — create a payment charge for a pending order.
  *
  * Body: { orderId?: string, orderNumber?: string, email?: string,
- *         method?: "promptpay" | "card" | "promptpay_direct",
+ *         method?: "promptpay" | "card" | "promptpay_direct" | "cod",
  *         attempt?: string }
  *
  * `attempt` asks for a NEW charge on the same order — a fresh QR after
@@ -16,6 +16,10 @@ import { dbErrorMessage } from "$lib/db-error";
  *                          qr: { image }, direct: { accountName,
  *                          amountSatang } } — the order stays pending
  *                          until staff record the transfer.
+ * Returns (cash on delivery): { ok, orderNumber, cod: { amountSatang } }
+ *                          — only for an order placed as COD at
+ *                          checkout/start; it stays pending until the
+ *                          cash is collected.
  *
  * Two-step separation from /checkout/start lets the storefront show
  * a summary + address review before locking in the payment.
@@ -61,6 +65,13 @@ import {
   PROMPTPAY_DIRECT,
   PromptpayDirectProvider,
 } from "$plugins/shop/promptpay-direct";
+import {
+  COD_HOLD_MS,
+  COD_METHOD,
+  COD_PROVIDER,
+  CodPaymentProvider,
+  codRef,
+} from "$plugins/shop/cod";
 import type { RequestHandler } from "./$types";
 
 /** How long a created charge stays payable (Beam: QR 30 min, link 60). */
@@ -137,6 +148,33 @@ export const POST: RequestHandler = async ({
         message: `Order is ${order.status}, cannot charge`,
       },
       { status: 400 },
+    );
+  }
+
+  // PR 7: cash on delivery is decided at checkout/start, because its fee
+  // is part of the total. A COD order cannot switch to another method
+  // here (the total would carry a fee for nothing), and another order
+  // cannot switch to COD (it would skip the fee and the COD checks).
+  const isCod = order.providerName === COD_PROVIDER;
+  if (body.method === COD_METHOD && !isCod) {
+    return json(
+      {
+        ok: false,
+        code: "COD_NOT_SELECTED",
+        message: "Cash on delivery is chosen when the order is placed.",
+      },
+      { status: 409 },
+    );
+  }
+  if (isCod && body.method && body.method !== COD_METHOD) {
+    return json(
+      {
+        ok: false,
+        code: "COD_ORDER",
+        message:
+          "This order was placed as cash on delivery: pay the courier when it arrives.",
+      },
+      { status: 409 },
     );
   }
 
@@ -323,6 +361,21 @@ export const POST: RequestHandler = async ({
       ? { attempt: body.attempt }
       : {}),
   };
+
+  // Cash on delivery: no charge to create. (Re)open the COD attempt and
+  // keep the stock held until the cash is collected. Idempotent: the
+  // attempt reference is stable per order.
+  if (provider instanceof CodPaymentProvider) {
+    if (!(await attachCharge(codRef(order.orderNumber), COD_METHOD))) {
+      return settledMeanwhile();
+    }
+    await holdUntil(COD_HOLD_MS);
+    return json({
+      ok: true,
+      orderNumber: order.orderNumber,
+      cod: { amountSatang: order.totalSatang },
+    });
+  }
 
   // Direct PromptPay: the shop's own QR, no gateway. Nothing settles
   // this automatically; the order stays pending until staff record the

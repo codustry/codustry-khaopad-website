@@ -113,7 +113,13 @@ export async function settleBeamPayment(
     method: opts.method ?? null,
     manual: opts.manual ?? null,
   });
-  if (!paid.justPaid && paid.status !== "paid") {
+  // On the financial axis: a paid order that has since shipped (legacy
+  // status "fulfilled"/"delivered") is still paid, not "no longer payable".
+  if (
+    !paid.justPaid &&
+    paid.financialStatus !== "paid" &&
+    paid.financialStatus !== "partially_refunded"
+  ) {
     // Money arrived for an order that is no longer payable (cancelled
     // by the reservation sweep, or refunded). markPaid ignores it, so
     // say so loudly: the operator must refund or reinstate by hand.

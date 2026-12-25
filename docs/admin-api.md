@@ -1,8 +1,8 @@
 # Admin API v1
 
 A JSON API for back-office integrations (POS, accounting, warehouse, AI
-assistants): read orders, products and stock; mark orders fulfilled; set
-stock counts. Base path: `/api/v1/admin`. Version: `2026-12-25`.
+assistants): read orders, products and stock; mark orders fulfilled; record
+cash-on-delivery collections; set stock counts. Base path: `/api/v1/admin`. Version: `2026-12-25`.
 
 The public content API (`/api/v1/articles`, …) is separate and unchanged.
 
@@ -20,6 +20,7 @@ Authorization: Bearer kp_live_…
 | `orders:read`        | `GET /orders`, `GET /orders/{id}`                                                                                       |
 | `customers:read`     | Adds customer data to order responses. Without it, `email`, `customer`, addresses and `tax_invoice_request` are `null`. |
 | `fulfillments:write` | `POST /orders/{id}/fulfillments`                                                                                        |
+| `payments:write`     | `POST /orders/{id}/payments` (marks an order paid). Never part of a default or connector grant: create a key for it.    |
 | `products:read`      | `GET /products`, `GET /products/{id}`                                                                                   |
 | `inventory:read`     | `GET /inventory`                                                                                                        |
 | `inventory:write`    | `PUT /inventory/{sku}`, `PUT /inventory`                                                                                |
@@ -45,6 +46,7 @@ existing ones are never renamed.
 | 403    | `insufficient_scope` (`details.required`)                                                                  |
 | 404    | `not_found`, `sku_not_found`                                                                               |
 | 409    | `not_tracked`, `conflict` (e.g. fulfilling an unpaid order, or the same Idempotency-Key still in progress) |
+|        | For `POST /orders/{id}/payments`, `details.reason` says which (see that endpoint).                         |
 | 413    | `too_large` (body over 256 KB or more than 100 bulk items)                                                 |
 | 422    | `idempotency_key_reused`                                                                                   |
 | 429    | `rate_limited`                                                                                             |
@@ -97,9 +99,11 @@ Payment fields (additive, `api_version` unchanged):
   provider was ever attached. `provider` is `beam`, `stripe`,
   `promptpay_direct` (the shop's own PromptPay QR, still awaiting staff
   confirmation), `manual` (staff recorded the payment; `charge_id` is
-  `manual:<payments[].id>`) or `external`. `method` is how the order was paid
+  `manual:<payments[].id>`), `cod` (cash on delivery: pending until the
+  collection is recorded, then `charge_id` is `manual:<payments[].id>`) or
+  `external`. `method` is how the order was paid
   (`promptpay`, `card`, `truemoney`, `linepay`, `shopeepay`,
-  `mobile_banking`, `bank_transfer`, `cash`, `other`), or `null` when the
+  `mobile_banking`, `bank_transfer`, `cash`, `cod`, `other`), or `null` when the
   gateway did not say (a hosted page where the buyer picked the method).
 - `payments[]` — the money that arrived, one entry per captured payment
   (succeeded and unapplied rows of the payment ledger; pending, failed and
@@ -143,6 +147,9 @@ Payment fields (additive, `api_version` unchanged):
 - `amounts.paid_satang` — the sum of succeeded `payments[].amount_satang`. It equals
   `total_satang` for an order paid once. `net_paid_satang` keeps its
   meaning (`total_satang − refunded_satang` once paid).
+- `amounts.cod_fee_satang` — the part of `shipping_satang` that is the
+  cash-on-delivery fee; `0` for every other order. Informational: the total
+  is still `subtotal − discount + shipping + tax`.
 
 ### `POST /orders/{id}/fulfillments`
 
@@ -160,7 +167,48 @@ Marks a paid order fulfilled (all lines: `line_ids` must be `null`),
 records the carrier and tracking number, emits `order.fulfilled` and, if
 `notify_customer` is not `false`, sends the shipped email. Returns 201
 with the order. If the order is already fulfilled, returns 200 with the
-order and changes nothing. An unpaid order is 409.
+order and changes nothing. An unpaid order is 409, except a cash-on-delivery
+order (`payment.provider` `cod`), which ships before it is paid.
+
+### `POST /orders/{id}/payments`
+
+Records money collected outside Khao Pad. Today only cash on delivery:
+the courier collected, your back office reconciled the remittance, and
+tells Khao Pad which order it pays. Scope `payments:write`.
+
+```json
+{
+  "source_ref": "tonbab:REM-2026-0042:KHP-2026-00052",
+  "method": "cod",
+  "amount_satang": 208100,
+  "currency": "THB",
+  "collected_at": "2026-12-26T09:30:00Z",
+  "note": "Kerry COD remittance 2026-12-26"
+}
+```
+
+- `source_ref` (required): your id for this collection, 1–128 printable
+  ASCII characters, not starting with `slip:`. **The same order and
+  `source_ref` is one payment forever**: a retry with another
+  Idempotency-Key, even days later, returns 200 with the order and records
+  nothing. The ledger row's `reference` is this value.
+- `amount_satang` must equal `amounts.total_satang`. `collected_at` and
+  `note` are optional and kept in the ledger note.
+- 201 with the order (now `financial_status: paid`, `payment.provider:
+cod`, `payment.method: cod`, one `payments[]` entry with `kind: manual`,
+  `provider: cod`, `method: cod`). Goes through the same path as the staff
+  **Record payment** button: receipt email, stock committed, `order.paid`
+  webhook. The legacy status follows fulfilment (an already delivered
+  order stays `delivered`).
+- 409 `conflict`, `details.reason`:
+  `not_cod` (the order was not placed as cash on delivery),
+  `not_pending` (no longer awaiting payment: paid, cancelled, refunded),
+  `amount_mismatch` (with `details.total_satang`),
+  `source_ref_reused` (that `source_ref` was recorded with another amount).
+- 400 `invalid_request` lists every problem in `details.errors`.
+
+Fixtures: `payments.post.request.json`, `payments.post.response.json`.
+Validators: `src/lib/server/connectors/payments-contract.ts`.
 
 ### `GET /products`, `GET /products/{id}`
 

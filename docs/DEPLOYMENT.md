@@ -178,6 +178,17 @@ bucket_name = "khaopad-slips"   # no public access, no custom domain
 
 Images are served only to admins, with `Cache-Control: private, no-store`. They are deleted after the retention period (default 365 days, 30–1825) by the shop cron sweep, so schedule `/api/shop/cron/sweep` (see `CRON_SECRET` below). Staff can also delete one image at once from the review queue (for a deletion request). The check row stays after deletion, so the transaction reference keeps blocking reuse. The provider's raw answer is never stored.
 
+## Cash on delivery (optional)
+
+**Shop → Payments → Cash on delivery**: switch it on, set an optional fee (added to the delivery charge, taxed like shipping, shown to the customer), an optional highest order total (fee included), and the shipping zones where it is offered (none ticked = every zone). Only carts with goods that ship can use it.
+
+A COD order is placed `pending`. It can be fulfilled and delivered while unpaid (no other unpaid order can). Its stock stays held for 45 days and the pending-order expiry sweep never cancels it. When the courier pays you:
+
+- staff open the order and use **Record payment → Cash on delivery collected** (exact total), or
+- your back office calls `POST /api/v1/admin/orders/{id}/payments` with a key holding `payments:write` (see `docs/admin-api.md`). That scope is never granted by default; create a dedicated key.
+
+A refused parcel: **Parcel refused or not collected** on the order cancels it and puts the held stock back. Refunds of COD orders are recorded offline (money goes back outside Khao Pad).
+
 ## Monitoring
 
 - **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails.

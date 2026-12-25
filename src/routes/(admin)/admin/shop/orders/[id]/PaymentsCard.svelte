@@ -83,6 +83,7 @@
 		mobile_banking: m.shop_pay_method_mobile_banking,
 		bank_transfer: m.shop_pay_method_bank_transfer,
 		cash: m.shop_pay_method_cash,
+		cod: m.shop_pay_method_cash,
 		other: m.shop_pay_method_other,
 	};
 	const PROVIDER_LABEL: Record<string, string> = {
@@ -91,6 +92,7 @@
 		manual: m.shop_pay_kind_manual(),
 		promptpay_direct: m.shop_method_promptpay_direct(),
 		external: m.shop_pay_kind_external(),
+		cod: m.shop_method_cod(),
 	};
 
 	const methodLabel = (method: string | null) =>

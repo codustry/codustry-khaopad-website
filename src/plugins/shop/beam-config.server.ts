@@ -42,6 +42,7 @@ import {
   promptpayDirectProblem,
 } from "./promptpay-direct";
 import { readPromptpayDirectSettings } from "./promptpay-direct.server";
+import { COD_METHOD, COD_PROVIDER, CodPaymentProvider } from "./cod";
 
 type BeamEnv = Record<string, unknown> & {
   DB: D1Database;
@@ -131,6 +132,7 @@ export async function resolveProviderForRequest(
     );
   }
   if (name === MANUAL_PROVIDER) return new ManualPaymentProvider();
+  if (name === COD_PROVIDER) return new CodPaymentProvider();
   return null;
 }
 
@@ -153,6 +155,9 @@ export async function resolveProviderForMethod(
   // Direct PromptPay only when the owner switched it on with a valid ID
   // and account name; never a silent fallback to a gateway (the buyer
   // chose a bank transfer, not a card page).
+  // Cash on delivery is chosen at checkout/start (the fee is part of the
+  // total); /pay only re-confirms a COD order. Never a gateway.
+  if (method === COD_METHOD) return new CodPaymentProvider();
   if (method === PROMPTPAY_DIRECT) {
     const settings = await readPromptpayDirectSettings(env.DB);
     return promptpayDirectProblem(settings)
