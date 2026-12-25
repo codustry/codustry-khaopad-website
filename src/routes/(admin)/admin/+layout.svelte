@@ -6,6 +6,7 @@
 	import { focusTrap } from '$lib/components/admin/focus-trap';
 	import { ExternalLink, Menu, Search, X } from '@lucide/svelte';
 	import Sidebar from '$lib/components/admin/Sidebar.svelte';
+	import MobileTabBar from '$lib/components/admin/MobileTabBar.svelte';
 	import AdminLocaleToggle from '$lib/components/admin/AdminLocaleToggle.svelte';
 	import ThemeToggle from '$lib/components/admin/ThemeToggle.svelte';
 	import CommandPalette from '$lib/components/admin/CommandPalette.svelte';
@@ -87,6 +88,13 @@
 <svelte:window onkeydown={onGlobalKeydown} />
 
 <svelte:head>
+	<!--
+		Admin only: viewport-fit=cover lets env(safe-area-inset-*) report the
+		notch and home indicator, so the tab bar and SaveBar can clear them.
+		Rendered after app.html's viewport tag, so it wins on admin pages
+		without changing the storefront's viewport.
+	-->
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 	<link rel="preconnect" href="https://fonts.googleapis.com" />
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
 	<link
@@ -107,6 +115,7 @@
 		{@render children()}
 	</div>
 {:else}
+	<!-- --admin-tabbar-h (phone tab bar height) is defined in app.css. -->
 	<div data-surface="admin" class="min-h-screen">
 		<!-- Skip link: first tab stop, jumps past the sidebar. -->
 		<a
@@ -115,7 +124,7 @@
 		>
 			{m.skip_to_content()}
 		</a>
-		<div class="flex min-h-screen bg-background">
+		<div class="admin-safe-x flex min-h-screen bg-background">
 			<!--
 				Desktop sidebar (lg+).
 
@@ -231,6 +240,20 @@
 				<main id="main-content" tabindex="-1" class="flex-1 focus:outline-none" inert={mobileOpen}>
 					{@render children()}
 				</main>
+
+				<!-- Keeps the end of the page clear of the phone tab bar. -->
+				<div class="h-[var(--admin-tabbar-h)] shrink-0 lg:hidden" aria-hidden="true"></div>
+
+				<!-- Phones: four destinations + More (opens the drawer). -->
+				<div inert={mobileOpen}>
+					<MobileTabBar
+						role={data.user.role}
+						enabledPlugins={data.enabledPlugins}
+						counts={data.navCounts}
+						moreOpen={mobileOpen}
+						onMore={() => (mobileOpen = !mobileOpen)}
+					/>
+				</div>
 
 				<!-- ⌘K. Reads the same nav registry the sidebar does. -->
 				<CommandPalette role={data.user.role} enabledPlugins={data.enabledPlugins} />

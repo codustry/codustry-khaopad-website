@@ -1,0 +1,14 @@
+{
+  "Content-Type": "application/json",
+  "Khaopad-Signature": "t=1798171929,v1=22b09e161d374ba1031d0627121a07a529c5a3f9eeb65aa4dee03d803ff865db",
+  "X-Khaopad-Signature": "sha256=<hex HMAC of raw body — legacy v1, still sent>",
+  "X-Khaopad-Event": "order.paid",
+  "X-Khaopad-Event-Id": "evt_7Hq2",
+  "X-Khaopad-Delivery": "6f1c…uuid",
+  "X-Khaopad-Attempt": "1",
+  "_test": {
+    "secret": "whsec_test_9c1d7e2a4b6f8011aa22bb33cc44dd55",
+    "t": 1798171929,
+    "signed_string_prefix": "1798171929."
+  }
+}
