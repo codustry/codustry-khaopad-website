@@ -1,0 +1,157 @@
+{
+  "data": [
+    {
+      "id": "dsc_4k1",
+      "external_id": null,
+      "version": null,
+      "source": "local",
+      "title": "20% off new arrivals",
+      "title_localizations": {
+        "th": "ลด 20% สินค้าใหม่ สูงสุด ฿500",
+        "en": "20% off new arrivals, up to ฿500"
+      },
+      "status": "active",
+      "type": "amount_off_products",
+      "class": "product",
+      "method": "code",
+      "value": {
+        "kind": "percent",
+        "percent": 20,
+        "fixed_satang": null,
+        "applies_on_each_item": false,
+        "max_discount_satang": 50000
+      },
+      "targets": {
+        "scope": "collections",
+        "product_skus": [],
+        "variant_skus": [],
+        "collection_refs": [
+          "new-arrivals"
+        ],
+        "exclude_variant_skus": [
+          "TEE-L-BLK"
+        ],
+        "exclude_on_sale": true
+      },
+      "conditions": {
+        "min_subtotal_satang": 100000,
+        "min_quantity": null,
+        "buys": null,
+        "tiers": null
+      },
+      "rewards": null,
+      "eligibility": {
+        "customers": "all",
+        "customer_refs": [],
+        "emails": [],
+        "phones": [],
+        "segment": null,
+        "signed_in_only": false
+      },
+      "combines_with": {
+        "product": false,
+        "order": false,
+        "shipping": true
+      },
+      "uses_per_order_limit": null,
+      "starts_at": "2026-12-11T17:00:00Z",
+      "ends_at": "2026-12-12T16:59:59Z",
+      "caps": {
+        "total_uses": 5000,
+        "per_customer": 1,
+        "budget_satang": null
+      },
+      "redemption_scope": "per_channel",
+      "offline_policy": "accept",
+      "campaign_id": "cmp_1212",
+      "priority": 0,
+      "code_set": {
+        "kind": "shared",
+        "shared_code": "NEW20"
+      },
+      "paused_locally": false,
+      "counts": {
+        "reserved": 2,
+        "redeemed": 41,
+        "codes": 1
+      },
+      "created_at": "2026-12-01T03:00:00Z",
+      "updated_at": "2026-12-10T03:00:00Z"
+    },
+    {
+      "id": "dsc_9f2",
+      "external_id": "prm_01JGWP",
+      "version": 3,
+      "source": "connector:con_tonbab_8f3k2",
+      "title": "Free mini with ฿1,500",
+      "title_localizations": {
+        "th": "ซื้อครบ ฿1,500 รับมินิฟรี",
+        "en": "Free mini with ฿1,500"
+      },
+      "status": "active",
+      "type": "gift_with_purchase",
+      "class": "product",
+      "method": "code",
+      "value": null,
+      "targets": null,
+      "conditions": {
+        "min_subtotal_satang": 150000,
+        "min_quantity": null,
+        "buys": null,
+        "tiers": null
+      },
+      "rewards": {
+        "gift_variant_sku": "MINI-5ML",
+        "quantity": 1,
+        "auto_add": true,
+        "when_out_of_stock": "skip"
+      },
+      "eligibility": {
+        "customers": "all",
+        "customer_refs": [],
+        "emails": [],
+        "phones": [],
+        "segment": null,
+        "signed_in_only": false
+      },
+      "combines_with": {
+        "product": false,
+        "order": true,
+        "shipping": true
+      },
+      "uses_per_order_limit": null,
+      "starts_at": "2026-12-25T17:00:00Z",
+      "ends_at": "2027-01-31T16:59:59Z",
+      "caps": {
+        "total_uses": null,
+        "per_customer": 1,
+        "budget_satang": null
+      },
+      "redemption_scope": "global",
+      "offline_policy": "accept",
+      "campaign_id": "cmp_newyear",
+      "priority": 0,
+      "code_set": {
+        "kind": "unique",
+        "unique": {
+          "max_uses_per_code": 1,
+          "expiry": {
+            "mode": "relative",
+            "days_from_issue": 7
+          },
+          "bind": "email_or_phone"
+        }
+      },
+      "paused_locally": false,
+      "counts": {
+        "reserved": 1,
+        "redeemed": 1,
+        "codes": 2
+      },
+      "created_at": "2026-12-25T05:00:00Z",
+      "updated_at": "2026-12-25T05:00:00Z"
+    }
+  ],
+  "has_more": false,
+  "next_cursor": null
+}
