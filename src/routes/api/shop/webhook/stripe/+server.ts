@@ -40,6 +40,7 @@ import { track, buildEventContext } from "$lib/server/analytics/track";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { findOrderForWebhook } from "../beam/lookup";
 import { applyCapture } from "$plugins/shop/payment-capture.server";
+import { settledProvider } from "$plugins/shop/payment-ledger";
 import {
   logPaymentEvent,
   sanitizeStripePayload,
@@ -331,6 +332,15 @@ export const POST: RequestHandler = async ({
       ) {
         return false;
       }
+      // Settled by someone else (Beam, staff-recorded, slip, COD): a
+      // Stripe capture is a different payment by definition. "Unknown"
+      // here would 503 every redelivery and the double payment would
+      // never be booked as refund due.
+      const owner = await settledProvider(env.DB, {
+        orderId: order.id,
+        ref: storedRef,
+      });
+      if (owner !== null && owner !== "stripe") return false;
       return null;
     },
   });

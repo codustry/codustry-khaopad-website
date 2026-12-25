@@ -22,8 +22,10 @@
  * Both are called with the provider's own duplicate memory switched OFF
  * (`checkDuplicate:false`, `log:false`): if a payment fails and the
  * customer sends the same slip again, a provider-side "repeat" would lock
- * out money they really paid. Reuse is blocked by OUR unique index on the
- * transaction ref instead.
+ * out money they really paid. Reuse is blocked by OUR duplicate check on
+ * the transaction ref instead (case- and bank-code-independent, see
+ * slip-service.server.ts), and a confirmation only counts when the
+ * provider's ref is the one the slip's QR names (`assessSlip`).
  *
  * ## Never throws
  *

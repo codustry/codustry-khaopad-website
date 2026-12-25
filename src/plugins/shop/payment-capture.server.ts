@@ -60,13 +60,29 @@ export async function applyCapture(opts: {
   /** Runs markPaid (through the provider's settle path). */
   settle: () => Promise<SettledOrder>;
   /**
-   * Is `captureId` the same payment as the one the order was settled
-   * with (`storedRef`)? true / false, or null when that cannot be
-   * determined right now (gateway unreachable).
+   * Is the capture (`captureId`, already resolved to its charge id when
+   * `resolveChargeId` is given) the same payment as the one the order
+   * was settled with (`storedRef`)? true / false, or null when that
+   * cannot be determined right now (gateway unreachable).
    */
-  sameAsSettled?: (storedRef: string) => Promise<boolean | null>;
+  sameAsSettled?: (
+    storedRef: string,
+    captureId: string,
+  ) => Promise<boolean | null>;
+  /**
+   * Set when the capture was reported only by a payment-link id: looks
+   * up the charge behind that link. Used before a capture on an
+   * already-paid order is compared with the settled payment, so the
+   * same money reported once by the link and once by its charge is
+   * never booked twice. Null when it cannot be learned right now (the
+   * caller then retries rather than guessing).
+   */
+  resolveChargeId?: () => Promise<string | null>;
 }): Promise<CaptureOutcome> {
-  const { d1, order, provider, captureId, reported } = opts;
+  const { d1, order, provider, reported } = opts;
+  let captureId = opts.captureId;
+  /** The ref the capture was reported on, when it was resolved away. */
+  let attemptRef: string | null = null;
 
   // 1. Unit or target wrong: refuse, never book.
   const unitOrTarget = checkSettlement(order, {
@@ -96,6 +112,7 @@ export async function applyCapture(opts: {
       orderId: order.id,
       provider,
       captureId,
+      attemptRef,
       amountSatang: amount,
       method: opts.method ?? null,
       reason: note,
@@ -153,7 +170,42 @@ export async function applyCapture(opts: {
       orderStatus: paid.status,
     };
   }
-  const same = opts.sameAsSettled ? await opts.sameAsSettled(stored) : false;
+  // A capture reported by its payment-link id: compare by the charge
+  // behind the link. The order may have been settled by that same
+  // charge's own event, on whichever attempt was current then.
+  if (opts.resolveChargeId) {
+    const chargeId = await opts.resolveChargeId();
+    if (!chargeId) {
+      return {
+        outcome: "error",
+        detail:
+          "capture on a paid order reported by its payment link, whose charge could not be looked up; retry",
+        orderStatus: paid.status,
+        retry: true,
+      };
+    }
+    if (chargeId !== captureId) {
+      attemptRef = captureId;
+      captureId = chargeId;
+    }
+    if (captureId === stored) {
+      return {
+        outcome: "duplicate",
+        detail: "already paid with this payment (charge behind the link)",
+        orderStatus: paid.status,
+      };
+    }
+    if (await hasCapture(d1, { orderId: order.id, provider, captureId })) {
+      return {
+        outcome: "duplicate",
+        detail: "capture already in the ledger (charge behind the link)",
+        orderStatus: paid.status,
+      };
+    }
+  }
+  const same = opts.sameAsSettled
+    ? await opts.sameAsSettled(stored, captureId)
+    : false;
   if (same === true) {
     return {
       outcome: "duplicate",
