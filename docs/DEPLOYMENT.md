@@ -147,6 +147,11 @@ IMAGE_TRANSFORMS = "true"
 
 Without it, the original image is served, still with width/height, `sizes`, lazy loading, and a high fetch priority on the product-page hero.
 
+## Monitoring
+
+- **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails.
+- **Logs:** `wrangler.toml` enables Workers Logs (`[observability]`), so request logs and `console` output are searchable in the Cloudflare dashboard under Workers → Logs. Lower `head_sampling_rate` to keep a fraction of requests on busy sites.
+
 ## Environments (prod/staging/dev)
 
 Cloudflare Workers supports `[env.staging]` / `[env.production]` blocks in `wrangler.toml`, and Khao Pad now ships with both. Each env gets its own D1 database, R2 bucket, and KV namespace — **never share state across envs** or a destructive migration run against staging will wipe prod.
@@ -209,9 +214,9 @@ Retries are run by `/api/webhooks/cron/retry`. Call it every minute or every few
 curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" https://example.com/api/webhooks/cron/retry
 ```
 
-Each call attempts up to 25 due deliveries and deletes up to 500 finished (`succeeded`, `failed`, `dead`) rows older than 30 days. Without a scheduler, every new event also retries up to three due deliveries, so retries still happen while the site is busy, just later.
+Each call attempts up to 25 due deliveries and deletes up to 500 finished (`succeeded`, `failed`, `dead`) rows older than 30 days. The same call also runs up to 10 due connector sync jobs (Settings → Apps & channels; see `docs/connectors.md`), so installed connectors need no separate scheduler. Without a scheduler, every new event also retries up to three due deliveries, so retries still happen while the site is busy, just later.
 
-Receivers get these headers on every attempt: `X-Khaopad-Event` (event name), `X-Khaopad-Event-Id` (the same on every retry and redelivery of an event: dedupe on it), `X-Khaopad-Delivery` (new for each attempt), `X-Khaopad-Attempt` and `X-Khaopad-Signature` (`sha256=` HMAC of the raw body with the webhook's current secret). The body, `{ eventId, event, deliveredAt, data }`, is the same on every attempt; `deliveredAt` is when the event fired. Delivery is at least once: answer 2xx only after the event is stored, and ignore an `eventId` you have already handled.
+Receivers get these headers on every attempt: `X-Khaopad-Event` (event name), `X-Khaopad-Event-Id` (the same on every retry and redelivery of an event: dedupe on it), `X-Khaopad-Delivery` (new for each attempt), `X-Khaopad-Attempt`, `Khaopad-Signature` and `X-Khaopad-Signature`. Verify `Khaopad-Signature`: `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` keyed with the webhook's current secret (UTF-8), signed fresh on every attempt; reject a `t` more than 5 minutes from your clock so captured requests cannot be replayed. `X-Khaopad-Signature` (`sha256=` HMAC of the raw body alone, no timestamp) is kept for older receivers and will be removed in a future major version. The body, `{ eventId, event, deliveredAt, data }`, is the same on every attempt; `deliveredAt` is when the event fired. Delivery is at least once: answer 2xx only after the event is stored, and ignore an `eventId` you have already handled.
 
 ### Security headers on static assets
 

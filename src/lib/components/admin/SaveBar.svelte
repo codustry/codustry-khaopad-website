@@ -112,7 +112,7 @@
 		role="status"
 		aria-live="polite"
 		class={cn(
-			'sticky bottom-0 z-30 -mx-4 mt-6 border-t border-border bg-card/95 px-4 py-3 shadow-[0_-1px_3px_rgba(0,0,0,0.06)] backdrop-blur supports-[backdrop-filter]:bg-card/80 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8',
+			'sticky bottom-[var(--admin-tabbar-h,0px)] z-30 -mx-4 mt-6 border-t border-border bg-card/95 px-4 py-3 shadow-[0_-1px_3px_rgba(0,0,0,0.06)] backdrop-blur supports-[backdrop-filter]:bg-card/80 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8',
 			'pb-[max(0.75rem,env(safe-area-inset-bottom))]',
 			className
 		)}

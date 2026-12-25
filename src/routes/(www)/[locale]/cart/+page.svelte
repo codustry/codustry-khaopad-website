@@ -7,6 +7,7 @@
 	import { localePath, toLocale } from '$lib/i18n';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import ShopImage from '$lib/components/shop/ShopImage.svelte';
+	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -136,8 +137,8 @@
 						<li class="text-xs">
 							{m.shop_price_was_now({
 								title: pc.productTitle,
-								was: formatSatang(pc.priceSatangAtAdd as Satang),
-								now: formatSatang(pc.currentPriceSatang as Satang),
+								was: formatSatang(pc.priceSatangAtAdd as Satang, locale),
+								now: formatSatang(pc.currentPriceSatang as Satang, locale),
 							})}
 						</li>
 					{/each}
@@ -189,7 +190,7 @@
 						<!-- Unit price × quantity, so the line total is legible
 						     without mental division (#152). -->
 						<div class="text-xs text-muted-foreground tabular-nums">
-							{formatSatang(item.priceSatangAtAdd as Satang)} × {item.quantity}
+							{formatSatang(item.priceSatangAtAdd as Satang, locale)} × {item.quantity}
 						</div>
 						{#if item.availableStock < item.quantity}
 							<div class="mt-1 text-xs text-destructive">
@@ -202,7 +203,7 @@
 							type="button"
 							onclick={() => updateQty(item.id, item.quantity - 1)}
 							disabled={busy || item.quantity <= 1}
-							class="h-8 w-8 rounded-md border border-input hover:bg-muted disabled:opacity-50"
+							class="h-11 w-11 rounded-md border border-input hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:h-8 sm:w-8"
 							aria-label={m.shop_decrease_qty()}
 						>
 							−
@@ -212,14 +213,14 @@
 							type="button"
 							onclick={() => updateQty(item.id, item.quantity + 1)}
 							disabled={busy || item.quantity >= item.availableStock}
-							class="h-8 w-8 rounded-md border border-input hover:bg-muted disabled:opacity-50"
+							class="h-11 w-11 rounded-md border border-input hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:h-8 sm:w-8"
 							aria-label={m.shop_increase_qty()}
 						>
 							+
 						</button>
 					</div>
 					<div class="w-24 text-right tabular-nums">
-						{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang)}
+						{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
 					</div>
 					<button
 						type="button"
@@ -241,7 +242,13 @@
 					: m.shop_subtotal_n_items({ count: data.itemCount })}
 			</div>
 			<div class="text-xl font-semibold tabular-nums">
-				{formatSatang(data.subtotalSatang as Satang)}
+				{formatSatang(data.subtotalSatang as Satang, locale)}
+			</div>
+		</div>
+
+		<div class="mt-4 flex justify-end">
+			<div class="w-full sm:max-w-sm">
+				<DiscountCodeField discount={data.discount} {locale} />
 			</div>
 		</div>
 

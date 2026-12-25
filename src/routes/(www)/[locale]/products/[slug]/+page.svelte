@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { track } from '$lib/analytics/track';
 	import { localePath } from '$lib/i18n';
 	import * as m from '$lib/paraglide/messages';
@@ -89,6 +89,26 @@
 	let bisDone = $state(false);
 	let bisNeedsConfirm = $state(false);
 	let bisError = $state<string | null>(null);
+
+	// SvelteKit reuses this component when navigating from one product to
+	// another (e.g. "You may also like"), so per-product state must reset
+	// when the product changes, and selection must follow the new URL's
+	// ?variant (the server resolves it into selectedVariantId).
+	$effect(() => {
+		const next = product.selectedVariantId;
+		void product.id;
+		untrack(() => {
+			selectedId = next;
+			adding = false;
+			added = false;
+			addError = null;
+			bisEmail = '';
+			bisBusy = false;
+			bisDone = false;
+			bisNeedsConfirm = false;
+			bisError = null;
+		});
+	});
 
 	async function subscribeBackInStock(event: Event) {
 		event.preventDefault();
@@ -251,7 +271,7 @@
 							<button
 								type="submit"
 								disabled={bisBusy}
-								class="h-9 shrink-0 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-50"
+								class="h-9 shrink-0 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50"
 							>
 								{m.shop_bis_submit()}
 							</button>
@@ -321,7 +341,7 @@
 					<button
 						type="button"
 						onclick={() => onSelectVariant(variant.id)}
-						class="rounded-md border px-3 py-2 text-sm transition-colors {selectedId ===
+						class="min-h-11 rounded-md border px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:min-h-0 {selectedId ===
 						variant.id
 							? 'border-primary bg-primary text-primary-foreground'
 							: 'border-input hover:bg-muted'} {variant.available === 0
@@ -330,6 +350,9 @@
 						aria-pressed={selectedId === variant.id}
 					>
 						{variant.titleCached || 'Default'}
+						{#if variant.available === 0}
+							<span class="sr-only">{m.shop_variant_sold_out_sr()}</span>
+						{/if}
 					</button>
 				{/each}
 			</div>
@@ -359,9 +382,10 @@
 				</a>
 			{/if}
 		</div>
-		{#if addError}
-			<p class="mt-3 text-sm text-destructive">{addError}</p>
-		{/if}
+		<!-- Announced to screen readers: the add result has no other cue. -->
+		<p role="status" aria-live="polite" class="mt-3 text-sm {addError ? 'text-destructive' : 'sr-only'}">
+			{addError ?? (added ? m.shop_added_to_cart_sr() : '')}
+		</p>
 	</footer>
 
 	<!-- ─── You may also like (#160 A5) ─────────────────────────

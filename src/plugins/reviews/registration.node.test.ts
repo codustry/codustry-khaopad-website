@@ -81,8 +81,7 @@ describe("submission endpoint spam floor", () => {
 
 describe("aggregateRating JSON-LD", () => {
   const base = {
-    siteOrigin: "https://example.com",
-    slug: "pad-thai-kit",
+    canonicalUrl: "https://example.com/en/products/pad-thai-kit",
     title: "Pad Thai Kit",
     variants: [{ sku: "PT-1", priceSatang: 10000, available: 3 }],
   };
