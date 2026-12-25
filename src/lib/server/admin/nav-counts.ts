@@ -1,6 +1,7 @@
 /**
  * Count badges for the admin sidebar: pending comments, pending reviews
- * and paid orders waiting to be fulfilled.
+ * and orders that need staff: paid and waiting to be fulfilled, or
+ * owing the customer a refund.
  *
  * Read on every admin navigation (the layout load), so it is built to
  * cost close to nothing and never to block the page:
@@ -43,8 +44,11 @@ async function queryCounts(db: D1Database, shop: boolean): Promise<Raw> {
       ),
       // Shopify's "to fulfil": money collected, nothing shipped yet.
       // Pending (unpaid) orders are not work for the warehouse.
+      // Plus orders that owe the customer money back (an unresolved
+      // `unapplied` payment, 0059): usually cancelled orders nobody
+      // would otherwise open. Each order counts once.
       db.prepare(
-        "SELECT COUNT(*) AS n FROM shop_orders WHERE financial_status = 'paid' AND fulfillment_status = 'unfulfilled'",
+        "SELECT COUNT(*) AS n FROM shop_orders o WHERE (o.financial_status = 'paid' AND o.fulfillment_status = 'unfulfilled') OR EXISTS (SELECT 1 FROM shop_payment_transactions pt WHERE pt.order_id = o.id AND pt.status = 'unapplied' AND pt.resolved_at IS NULL)",
       ),
     );
   }

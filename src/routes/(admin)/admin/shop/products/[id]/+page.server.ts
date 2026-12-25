@@ -52,6 +52,7 @@ import { parseBahtToSatang } from "$plugins/shop/money";
 import { isDeletable } from "$plugins/shop/variant-editing";
 import { shopProducts } from "$plugins/shop/schema";
 import type { Actions, PageServerLoad } from "./$types";
+import * as m from "$lib/paraglide/messages";
 
 const STATUSES = ["draft", "active", "archived"] as const;
 type Status = (typeof STATUSES)[number];
@@ -218,8 +219,7 @@ async function structureChange(
     const sync = await productSyncInfo(ctx.env.DB, event.params.id);
     if (sync.lockedFields.includes("variants")) {
       return fail(409, {
-        error:
-          "Variants of this product are managed in Tonbab. Change them there.",
+        error: m.shop_admin_err_variants_synced(),
         field: "variants",
       });
     }
@@ -271,7 +271,10 @@ async function applyAdjustment(
     if (variant?.sku) {
       return {
         status: 409,
-        error: `Stock for ${variant.sku} is managed in ${owner.name}. Change it there.`,
+        error: m.shop_admin_err_stock_owned({
+          sku: variant.sku,
+          app: owner.name,
+        }),
       };
     }
   }
@@ -457,7 +460,10 @@ export const actions: Actions = {
           .find((v) => v?.sku);
         if (managed) {
           return fail(409, {
-            error: `Stock for ${managed.sku} is managed in ${owner.name}. Change it there.`,
+            error: m.shop_admin_err_stock_owned({
+              sku: String(managed.sku),
+              app: owner.name,
+            }),
             field: `variant_${managed.id}_adjust`,
           });
         }
@@ -756,8 +762,7 @@ export const actions: Actions = {
     const sku = String(fd.get("sku") ?? "").trim();
     if (stock > 0 && sku && (await stockOwner(ctx.env.DB))) {
       return fail(409, {
-        error:
-          "Stock for this SKU is managed by a connected app. Add the variant with 0 and set stock there.",
+        error: m.shop_admin_err_stock_owned_new(),
         field: "stock",
       });
     }
@@ -823,7 +828,7 @@ export const actions: Actions = {
       () => null,
     );
     if (!connector || !productSyncEnabled(connector)) {
-      return fail(409, { error: "Product sync with Tonbab is off." });
+      return fail(409, { error: m.shop_admin_err_sync_off() });
     }
     const fd = await request.formData();
     const result = await updateFromSource(

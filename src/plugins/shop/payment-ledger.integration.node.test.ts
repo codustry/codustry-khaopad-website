@@ -26,6 +26,9 @@ import {
   methodFromBeamPayload,
   methodFromBeamType,
   paidSatang,
+  listMoneyRows,
+  listOrderPayments,
+  repairUnledgeredPaidOrders,
 } from "./payment-ledger";
 
 const NOW = "2026-12-25T10:00:00.000Z";
@@ -216,6 +219,71 @@ describe("0058 backfill", () => {
       provider: "external",
       reference: "tonbab:ext-pos1",
     });
+  });
+
+  // D1 stops any single statement after 30 s. The duplicate-charge check
+  // used to be a correlated subquery per paid order with no index to use,
+  // so the backfill grew with the square of the order count (~20 s at 15k
+  // orders) and blocked the upgrade on a large shop.
+  it("backfills a large shop in linear time (no per-row correlated scan)", () => {
+    const db = new Database(":memory:");
+    db.pragma("foreign_keys = ON");
+    for (const f of files.filter((f) => f < "0058")) apply(db, f);
+    const N = 20_000;
+    const ins = db.prepare(
+      `INSERT INTO shop_orders
+         (id, order_number, email, status, financial_status, provider_name,
+          provider_charge_id, subtotal_satang, total_satang, created_at,
+          updated_at, paid_at)
+       VALUES (?, ?, 'buyer@example.com', 'paid', 'paid', 'beam', ?, 100, 100,
+               ?, ?, ?)`,
+    );
+    db.transaction(() => {
+      for (let i = 0; i < N; i++) {
+        // Every 10th order reuses an earlier charge id (test data).
+        const charge = i % 10 === 9 ? `ch_${i - 9}` : `ch_${i}`;
+        ins.run(
+          `o${String(i).padStart(6, "0")}`,
+          `N${i}`,
+          charge,
+          NOW,
+          NOW,
+          NOW,
+        );
+      }
+    })();
+
+    const sql = readFileSync(
+      `${MIGRATIONS}/0058_shop_payment_transactions.sql`,
+      "utf8",
+    ).split("--> statement-breakpoint");
+    const backfill = sql.find((s) =>
+      s.includes("INSERT INTO `shop_payment_transactions`"),
+    )!;
+    for (const s of sql.slice(0, sql.indexOf(backfill))) {
+      if (s.trim()) db.exec(s);
+    }
+    const plan = db
+      .prepare(`EXPLAIN QUERY PLAN ${backfill.replace(/^\s*--.*$/gm, "")}`)
+      .all() as Array<{ detail: string }>;
+    expect(plan.map((p) => p.detail).join("\n")).not.toMatch(/CORRELATED/);
+
+    const started = Date.now();
+    for (const s of sql.slice(sql.indexOf(backfill))) {
+      if (s.trim()) db.exec(s);
+    }
+    expect(Date.now() - started).toBeLessThan(5_000);
+
+    const counts = db
+      .prepare(
+        `SELECT COUNT(*) AS n, COUNT(provider_charge_id) AS withCharge
+           FROM shop_payment_transactions`,
+      )
+      .get() as { n: number; withCharge: number };
+    expect(counts).toEqual({ n: N, withCharge: N - N / 10 });
+    // The duplicate keeps no charge id; the oldest order keeps it.
+    expect(txRows("o000009", db)[0].provider_charge_id).toBeNull();
+    expect(txRows("o000000", db)[0].provider_charge_id).toBe("ch_0");
   });
 });
 
@@ -662,5 +730,99 @@ describe("unapplied rows (0059)", () => {
         reason: "x",
       }),
     ).rejects.toThrow(/integer/);
+  });
+});
+
+describe("orders paid by pre-ledger code after 0058 ran", () => {
+  // Publish applies migrations before the new Worker is live, and a
+  // rollback restores the old code but not the schema. The old markPaid
+  // then sets paid_at and the charge id and writes no ledger row; the
+  // one-time 0058 backfill has already run.
+  const oldMarkPaid = (id: string, charge: string) =>
+    sqlite
+      .prepare(
+        `UPDATE shop_orders SET status = 'paid', financial_status = 'paid',
+           provider_charge_id = ?, paid_at = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(charge, NOW, NOW, id);
+
+  it("readers report the payment (one succeeded row, from the order)", async () => {
+    seedOrder(sqlite, "o_rb", { total: 300000 });
+    oldMarkPaid("o_rb", "ch_rb");
+
+    expect(await paidSatang(d1, "o_rb")).toBe(300000);
+    const rows = await listMoneyRows(d1, ["o_rb"]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      orderId: "o_rb",
+      kind: "charge",
+      provider: "beam",
+      providerChargeId: "ch_rb",
+      reference: "KHP-o_rb",
+      status: "succeeded",
+      amountSatang: 300000,
+      processedAt: NOW,
+    });
+    expect(await listOrderPayments(d1, "o_rb")).toHaveLength(1);
+    // Idempotent: nothing left to repair, nothing added.
+    expect(await repairUnledgeredPaidOrders(d1, ["o_rb"])).toBe(0);
+    expect(txRows("o_rb")).toHaveLength(1);
+  });
+
+  it("an attempt the new code opened is closed; a charge id already booked elsewhere is left off", async () => {
+    seedOrder(sqlite, "o_new", { providerChargeId: "plink_1" });
+    sqlite
+      .prepare(
+        `INSERT INTO shop_payment_transactions
+           (id, order_id, kind, provider, provider_ref, status, amount_satang,
+            created_at, updated_at)
+         VALUES ('ptx_att', 'o_new', 'charge', 'beam', 'plink_1', 'pending',
+                 25000, ?, ?)`,
+      )
+      .run(NOW, NOW);
+    oldMarkPaid("o_new", "ch_shared");
+    // Another order already holds a succeeded row for the same charge.
+    seedOrder(sqlite, "o_other", {
+      financial: "paid",
+      providerChargeId: "ch_shared",
+      paidAt: NOW,
+    });
+    sqlite
+      .prepare(
+        `INSERT INTO shop_payment_transactions
+           (id, order_id, kind, provider, provider_charge_id, status,
+            amount_satang, created_at, updated_at)
+         VALUES ('ptx_o', 'o_other', 'charge', 'beam', 'ch_shared',
+                 'succeeded', 25000, ?, ?)`,
+      )
+      .run(NOW, NOW);
+
+    expect(
+      await repairUnledgeredPaidOrders(d1, ["o_new", "o_other", "o_new"]),
+    ).toBe(1);
+    const rows = txRows("o_new");
+    expect(rows.map((r) => [r.id, r.status])).toEqual([
+      ["ptx_att", "cancelled"],
+      [expect.stringMatching(/^ptx_rp_/), "succeeded"],
+    ]);
+    expect(rows[1]).toMatchObject({
+      provider_ref: "ch_shared",
+      provider_charge_id: null,
+      amount_satang: 25000,
+    });
+    expect(txRows("o_other")).toHaveLength(1);
+  });
+
+  it("unpaid, cancelled and already-ledgered orders are left alone", async () => {
+    seedOrder(sqlite, "o_pending");
+    seedOrder(sqlite, "o_cancel", { financial: "cancelled" });
+    seedOrder(sqlite, "o_ok", { providerChargeId: "ch_ok" });
+    await svc().markPaid({ orderId: "o_ok", providerChargeId: "ch_ok" });
+    expect(
+      await repairUnledgeredPaidOrders(d1, ["o_pending", "o_cancel", "o_ok"]),
+    ).toBe(0);
+    expect(txRows("o_pending")).toEqual([]);
+    expect(txRows("o_cancel")).toEqual([]);
+    expect(txRows("o_ok")).toHaveLength(1);
   });
 });

@@ -389,7 +389,7 @@
 
 		{#if mode !== 'write'}
 			<div
-				class="prose prose-sm max-w-none px-3 py-2 overflow-auto bg-muted/10"
+				class="prose prose-sm max-w-none dark:prose-invert px-3 py-2 overflow-auto bg-muted/10"
 				style="min-height: {rows * 1.5}rem;"
 			>
 				{#if (value ?? '').trim().length === 0}

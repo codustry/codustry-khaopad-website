@@ -228,6 +228,22 @@ export function orderEmailThrottle(
   return { store: rateLimitStore(env), ip: clientIp(request) };
 }
 
+/**
+ * What callers pass into applyPendingDiscount so a code arriving in the
+ * discount cookie counts toward the same per-IP failure budget as the
+ * POST /api/shop/cart/discount form.
+ */
+export type DiscountThrottle = { store: RateLimitStore; ip: string };
+
+/** The discount-failure throttle for this request, or undefined when disabled. */
+export function discountThrottle(
+  env: { DB: unknown; BETTER_AUTH_SECRET?: string; SHOP_RATE_LIMITS?: string },
+  request: Request,
+): DiscountThrottle | undefined {
+  if (!shopRateLimitsEnabled(env)) return undefined;
+  return { store: rateLimitStore(env), ip: clientIp(request) };
+}
+
 /** JSON body for a 429 from a shop endpoint. */
 export const RATE_LIMITED_BODY = {
   ok: false,

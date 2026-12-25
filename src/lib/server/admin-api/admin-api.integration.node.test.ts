@@ -583,6 +583,44 @@ describe("orders", () => {
     expect(list.body?.data[0].amounts.paid_satang).toBe(95000);
   });
 
+  it("an order paid by pre-ledger code (paid_at set, no ledger row) still reports its payment", async () => {
+    // Exactly what the old markPaid writes once 0058 has already run
+    // (Publish migrates before the new Worker is live; a rollback keeps
+    // the schema): the order flips to paid, the ledger gets nothing.
+    seedVariant("var_a1", "SKU-A", 5);
+    seedOrder("o1", { updatedAt: "2026-12-25T04:12:09.000Z" });
+    const key = seedKey(["orders:read"]);
+    const res = await call(getOrderRoute, {
+      key,
+      path: "/api/v1/admin/orders/o1",
+      params: { id: "o1" },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body?.financial_status).toBe("paid");
+    expect(res.body?.amounts).toMatchObject({
+      total_satang: 95000,
+      net_paid_satang: 95000,
+      paid_satang: 95000,
+    });
+    expect(res.body?.payments).toEqual([
+      expect.objectContaining({
+        kind: "charge",
+        provider: "beam",
+        status: "succeeded",
+        amount_satang: 95000,
+        provider_charge_id: "chg_1",
+        reference: "KHP-o1",
+      }),
+    ]);
+    // The list endpoint agrees, and reading again adds nothing.
+    const list = await call(listOrdersRoute, {
+      key,
+      path: "/api/v1/admin/orders",
+    });
+    expect(list.body?.data[0].amounts.paid_satang).toBe(95000);
+    expect(list.body?.data[0].payments).toHaveLength(1);
+  });
+
   it("an unapplied capture is listed and counted in unapplied_satang until resolved (0059)", async () => {
     seedVariant("var_a1", "SKU-A", 5);
     seedOrder("o1", {

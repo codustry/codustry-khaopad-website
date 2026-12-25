@@ -404,6 +404,61 @@ describe("shop", () => {
     expect(badCompare.result.isError).toBe(true);
   });
 
+  async function pairTonbab(capabilities: string[]) {
+    const { createConnector } = await import("$lib/server/connectors");
+    return createConnector(d1, {
+      kind: "tonbab",
+      actorId: null,
+      status: "active",
+      capabilities,
+    });
+  }
+
+  it("adjust_inventory refuses stock a paired Tonbab owns", async () => {
+    await pairTonbab(["inventory.sync"]);
+    const r = await call(ctxFor("u-editor"), "adjust_inventory", {
+      sku: "CT-001",
+      delta: 5,
+    });
+    expect(r.result.isError).toBe(true);
+    expect(r.result.content[0].text).toMatch(/managed in Tonbab/);
+  });
+
+  it("update_variant_price refuses a price Tonbab owns, still allows compare-at", async () => {
+    const c = await pairTonbab(["products.sync"]);
+    const productId = (
+      sqlite
+        .prepare("SELECT product_id FROM shop_product_variants WHERE id = ?")
+        .get(variantId) as { product_id: string }
+    ).product_id;
+    sqlite
+      .prepare(
+        `INSERT INTO connector_products (connector_id, external_id, product_id, revision, snapshot,
+           sell_online, received_at, synced_at, created_at, updated_at)
+         VALUES (?, 'tp1', ?, 1, '{}', 1, ?, ?, ?, ?)`,
+      )
+      .run(c.id, productId, NOW, NOW, NOW, NOW);
+    sqlite
+      .prepare(
+        `INSERT INTO connector_variant_links (connector_id, external_variant_id, external_product_id, variant_id, created_at)
+         VALUES (?, 'tv1', 'tp1', ?, ?)`,
+      )
+      .run(c.id, variantId, NOW);
+    const ctx = ctxFor("u-editor");
+    const r = await call(ctx, "update_variant_price", {
+      variant_id: variantId,
+      price_satang: 15000,
+    });
+    expect(r.result.isError).toBe(true);
+    expect(r.result.content[0].text).toMatch(/managed in Tonbab/);
+    const ok = await call(ctx, "update_variant_price", {
+      variant_id: variantId,
+      price_satang: 19900,
+      compare_at_satang: 25000,
+    });
+    expect(ok.result.isError).toBe(false);
+  });
+
   function seedPaidOrder(id: string) {
     sqlite
       .prepare(

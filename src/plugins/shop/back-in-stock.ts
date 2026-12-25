@@ -133,7 +133,8 @@ export async function subscribeBackInStock(
   }
 
   // Existing pending row. A confirming caller confirms it; a row from
-  // before tokens existed gets one.
+  // before tokens existed gets one, and counts as confirmed (see
+  // adoptLegacyBackInStock).
   if (input.confirmed) {
     await d1
       .prepare(
@@ -145,7 +146,8 @@ export async function subscribeBackInStock(
   }
   await d1
     .prepare(
-      `UPDATE back_in_stock_subscriptions SET token = ?1
+      `UPDATE back_in_stock_subscriptions
+          SET token = ?1, confirmed_at = COALESCE(confirmed_at, created_at)
        WHERE variant_id = ?2 AND email = ?3 AND token IS NULL`,
     )
     .bind(token, input.variantId, email)
@@ -228,7 +230,38 @@ async function subscriptionTarget(
     : null;
 }
 
-/** Drop signups nobody confirmed within BIS_UNCONFIRMED_TTL_MS. */
+/**
+ * A row with no token was written by code from before 0039 (current code
+ * always sets one), so it was taken without double opt-in. 0039 gave the
+ * rows that existed then a token and confirmed them; this does the same
+ * for rows the old code wrote after 0039 ran. Publish applies
+ * migrations before the new Worker is live, and a rollback restores the
+ * old code but not the schema. Without this they would never be mailed
+ * and the unconfirmed-signup prune would delete them.
+ *
+ * Scoped to one variant's pending rows (indexed). Idempotent.
+ */
+export async function adoptLegacyBackInStock(
+  d1: D1Database,
+  variantId: string,
+): Promise<number> {
+  const res = await d1
+    .prepare(
+      `UPDATE back_in_stock_subscriptions
+          SET confirmed_at = COALESCE(confirmed_at, created_at),
+              token = lower(hex(randomblob(16)))
+        WHERE variant_id = ?1 AND notified_at IS NULL AND token IS NULL`,
+    )
+    .bind(variantId)
+    .run();
+  return (res.meta as { changes?: number })?.changes ?? 0;
+}
+
+/**
+ * Drop signups nobody confirmed within BIS_UNCONFIRMED_TTL_MS. Rows with
+ * no token come from pre-0039 code and never had a confirmation step:
+ * they are kept (adoptLegacyBackInStock confirms them).
+ */
 export async function pruneUnconfirmedBackInStock(
   d1: D1Database,
   now: Date = new Date(),
@@ -237,7 +270,8 @@ export async function pruneUnconfirmedBackInStock(
   const res = await d1
     .prepare(
       `DELETE FROM back_in_stock_subscriptions
-       WHERE confirmed_at IS NULL AND notified_at IS NULL AND created_at < ?1`,
+       WHERE confirmed_at IS NULL AND notified_at IS NULL AND created_at < ?1
+         AND token IS NOT NULL`,
     )
     .bind(cutoff)
     .run();
@@ -440,6 +474,7 @@ export async function notifyBackInStock(
 ): Promise<number> {
   try {
     const db = drizzle(d1);
+    await adoptLegacyBackInStock(d1, variantId);
     const pending = await db
       .select()
       .from(backInStockSubscriptions)

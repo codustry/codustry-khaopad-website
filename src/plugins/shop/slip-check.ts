@@ -56,9 +56,20 @@ const REASON_TO_CHECK: Record<SlipRejectReason, (c: SlipChecks) => void> = {
   not_found: (c) => (c.found = false),
 };
 
+/** Same transaction ref, ignoring case and surrounding space. */
+export function sameTransRef(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  const x = (a ?? "").trim().toUpperCase();
+  return !!x && x === (b ?? "").trim().toUpperCase();
+}
+
 /**
  * Pure: the outcome of one slip against one order.
  *   our duplicate (ref used before)            → duplicate (hard block)
+ *   provider verified a DIFFERENT ref than the
+ *   slip's QR names (or none)                   → needs_review
  *   provider verified, receiver seen, date ok   → approved
  *   provider verified, receiver hidden          → needs_review
  *   provider rejected / slip before the order   → mismatch (staff may still
@@ -69,6 +80,12 @@ const REASON_TO_CHECK: Record<SlipRejectReason, (c: SlipChecks) => void> = {
  */
 export function assessSlip(input: {
   qrRead: boolean;
+  /**
+   * The transaction ref read from the slip's QR (the browser decodes it,
+   * so it is client input). Our duplicate check keys on it, so a provider
+   * confirmation only counts when the provider looked up this same ref.
+   */
+  qrTransRef: string | null;
   duplicate: boolean;
   provider: ProviderAnswer;
   orderPlacedAt: Date | null;
@@ -120,13 +137,24 @@ export function assessSlip(input: {
     ) {
       checks.date = "before_order";
     }
+    // The provider's transfer must be the one our duplicate check keyed
+    // on; otherwise an edited QR could pass as a new slip and pay twice.
+    const refBound = sameTransRef(verdict.facts.transRef, input.qrTransRef);
     const status =
       checks.date !== "ok"
         ? "mismatch"
-        : verdict.receiverChecked
-          ? "approved"
-          : "needs_review";
-    return { status, checks, providerStatus, providerNote: null, ...base };
+        : !refBound
+          ? "needs_review"
+          : verdict.receiverChecked
+            ? "approved"
+            : "needs_review";
+    return {
+      status,
+      checks,
+      providerStatus,
+      providerNote: refBound ? null : "ref_mismatch",
+      ...base,
+    };
   }
 
   if (verdict?.status === "rejected") {

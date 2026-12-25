@@ -30,7 +30,13 @@
 		{ label: m.shop_admin_view_unfulfilled(), value: 'unfulfilled', count: data.counts.unfulfilled },
 		{ label: m.shop_admin_view_unpaid(), value: 'unpaid', count: data.counts.unpaid },
 		{ label: m.shop_admin_view_open(), value: 'open', count: data.counts.open },
-		{ label: m.shop_admin_view_closed(), value: 'closed', count: data.counts.closed }
+		{ label: m.shop_admin_view_closed(), value: 'closed', count: data.counts.closed },
+		// Money owed back to a customer (an unresolved unapplied payment).
+		// Only shown when there is some, or when the tab is open, so a
+		// shop with nothing to refund keeps five tabs.
+		...(data.counts.refund_due > 0 || page.url.searchParams.get('view') === 'refund_due'
+			? [{ label: m.shop_admin_view_refund_due(), value: 'refund_due', count: data.counts.refund_due }]
+			: [])
 	]);
 
 	const filters: Filter[] = [
@@ -158,7 +164,18 @@
 		{#if order.returnStatus}
 			<StatusBadge domain="return" status={order.returnStatus} />
 		{/if}
+		{@render refundDueBadge(order)}
 	</div>
+{/snippet}
+
+{#snippet refundDueBadge(order: Order)}
+	{#if order.refundDueSatang > 0}
+		<StatusBadge
+			status="refund_due"
+			tone="critical"
+			label={m.shop_admin_refund_due_badge({ amount: formatMoney(order.refundDueSatang, locale) })}
+		/>
+	{/if}
 {/snippet}
 
 {#snippet totalCell(order: Order)}
@@ -187,6 +204,7 @@
 		{:else}
 			<StatusBadge domain="fulfillment" status={order.fulfillmentStatus} />
 		{/if}
+		{@render refundDueBadge(order)}
 	</div>
 {/snippet}
 

@@ -273,6 +273,22 @@ async function ownConnector(
   return connector;
 }
 
+/** Paused by an admin in Khao Pad (not by the remote side). */
+export function isAdminPaused(c: {
+  status: string;
+  config: Record<string, unknown>;
+}): boolean {
+  return c.status === "paused" && c.config.paused_by === "admin";
+}
+
+function safeOrigin(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
 function productUrlTemplate(v: unknown): string | null {
   const raw = cleanString(v, 500);
   if (!raw || !raw.includes("{id}")) return null;
@@ -299,6 +315,13 @@ export async function activateConnector(
 ) {
   const d1 = deps.env.DB;
   const connector = await ownConnector(d1, connectorId, key.id);
+  if (isAdminPaused(connector)) {
+    throw new AdminApiError(
+      409,
+      "conflict",
+      "An admin paused this connection in Khao Pad. It can only be resumed there.",
+    );
+  }
   const b = (body && typeof body === "object" ? body : {}) as Record<
     string,
     unknown
@@ -344,11 +367,28 @@ export async function activateConnector(
       enabled: true,
     });
   }
+  const { paused_by: _pausedBy, ...prevConfig } = connector.config;
+  void _pausedBy;
   await patchConnector(d1, connector.id, {
     status: "active",
-    config: { ...connector.config, webhook_url: rawUrl.trim(), tonbab },
+    config: { ...prevConfig, webhook_url: rawUrl.trim(), tonbab },
     lastError: null,
   });
+  const prevUrl =
+    typeof connector.config.webhook_url === "string"
+      ? connector.config.webhook_url
+      : null;
+  if (prevUrl && prevUrl !== rawUrl.trim()) {
+    // Where order and customer events go is security-relevant: record
+    // every move as its own entry (origins only; paths may hold tokens).
+    await logAudit(d1, null, "connector.update", connector.id, {
+      kind: connector.kind,
+      via: "remote",
+      change: "webhook_url",
+      from: safeOrigin(prevUrl),
+      to: safeOrigin(rawUrl.trim()),
+    });
+  }
   await logAudit(d1, null, "connector.activate", connector.id, {
     kind: connector.kind,
     via: "remote",
@@ -388,7 +428,10 @@ export async function deactivateConnector(
 ) {
   const connector = await ownConnector(d1, connectorId, key.id);
   if (connector.status !== "paused") {
-    await patchConnector(d1, connector.id, { status: "paused" });
+    await patchConnector(d1, connector.id, {
+      status: "paused",
+      config: { ...connector.config, paused_by: "remote" },
+    });
     await logAudit(d1, null, "connector.pause", connector.id, {
       kind: connector.kind,
       via: "remote",
