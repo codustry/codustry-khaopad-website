@@ -36,6 +36,12 @@ import {
   promptpayDirectQr,
 } from "$plugins/shop/promptpay-direct";
 import { readPromptpayDirectSettings } from "$plugins/shop/promptpay-direct.server";
+import {
+  customerSlipView,
+  handleCustomerSlipUpload,
+  precheckSlipUpload,
+} from "$plugins/shop/slip-upload.server";
+import type { BackgroundPlatform } from "$lib/server/background";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -87,6 +93,12 @@ export const load: PageServerLoad = async ({
   const directQr =
     directSettings && !promptpayDirectProblem(directSettings)
       ? promptpayDirectQr(directSettings, order.totalSatang)
+      : null;
+  // PR 6: the customer's transfer slip (upload + status), direct
+  // PromptPay orders only. The provider's findings never reach the page.
+  const slip =
+    order.providerName === PROMPTPAY_DIRECT
+      ? await customerSlipView(env, order)
       : null;
 
   const shippingAddress = order.shippingAddressJson
@@ -228,10 +240,55 @@ export const load: PageServerLoad = async ({
         }
       : null,
     isDirectTransfer: direct,
+    slip,
+    // Echoed into the upload form: the action URL drops the page's query.
+    accessEmail: url.searchParams.get("email"),
   };
 };
 
 export const actions: Actions = {
+  /**
+   * PR 6: the customer sends their transfer slip (multipart: `slip` image,
+   * `qr` = the slip QR text decoded in the browser, `email` = the access
+   * proof from the page URL). Same access rules as the page; a refusal
+   * is the same 404. Limits, rate limits and the check itself are in
+   * slip-upload.server.ts.
+   */
+  uploadSlip: async ({ request, params, platform, locals, cookies, url }) => {
+    const env = platform?.env;
+    if (!env) return fail(503, { slipError: "error" as const });
+    const pre = await precheckSlipUpload(env, request);
+    if (pre) return fail(pre.status, { slipError: pre.code });
+    const fd = await request.formData();
+    const orderSvc = new OrderService(env.DB);
+    const order = await orderSvc.getOrderByNumber(params.orderNumber);
+    if (
+      !order ||
+      !(await canViewOrder({
+        order,
+        user: locals.user,
+        email: String(fd.get("email") ?? "").trim() || null,
+        cookies,
+        secret: env.BETTER_AUTH_SECRET,
+        throttle: orderEmailThrottle(env, request),
+      }))
+    ) {
+      return fail(404, { slipError: "not_found" as const });
+    }
+    const res = await handleCustomerSlipUpload(
+      {
+        env,
+        content: locals.content,
+        url,
+        request,
+        platform: platform as BackgroundPlatform | undefined,
+      },
+      { order, form: fd },
+    );
+    if (!res.ok) return fail(res.status, { slipError: res.code });
+    return { slipSent: res.state, slipPaid: res.paid };
+  },
+
   /**
    * C10: customer return request. Auth model = /lookup: the requester
    * must present the order number (URL) AND the order's email (form

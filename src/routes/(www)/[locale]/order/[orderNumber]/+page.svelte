@@ -20,6 +20,7 @@
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import { purchaseEventId, satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import type { PageData, ActionData } from './$types';
+	import SlipUpload from './SlipUpload.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const order = $derived(data.order);
@@ -245,10 +246,22 @@
 							</p>
 						</div>
 					{/if}
-					<div class="rounded-md bg-background px-4 py-3" role="status">
-						<p class="text-sm font-medium">{m.shop_ppd_pending()}</p>
-						<p class="text-xs text-muted-foreground">{m.shop_ppd_pending_note()}</p>
-					</div>
+					{#if data.slip && (data.slip.canUpload || data.slip.latest)}
+						<!-- PR 6: the customer sends their transfer slip here. -->
+						<SlipUpload
+							canUpload={data.slip.canUpload}
+							latest={data.slip.latest}
+							payBy={data.slip.payBy}
+							accessEmail={data.accessEmail}
+							sent={form && 'slipSent' in form ? form.slipSent : null}
+							error={form && 'slipError' in form ? form.slipError : null}
+						/>
+					{:else}
+						<div class="rounded-md bg-background px-4 py-3" role="status">
+							<p class="text-sm font-medium">{m.shop_ppd_pending()}</p>
+							<p class="text-xs text-muted-foreground">{m.shop_ppd_pending_note()}</p>
+						</div>
+					{/if}
 				</div>
 			{:else if order.status === 'pending'}
 				<!-- Pending without an active confirmation poll: offer recovery. -->
