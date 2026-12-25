@@ -8,6 +8,8 @@
 	import { CARRIERS, carrierLabel, trackingUrl } from '$plugins/shop/carriers';
 	import type { PageData, ActionData } from './$types';
 	import PaymentsCard from './PaymentsCard.svelte';
+	import RecordPaymentForm from './RecordPaymentForm.svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const order = $derived(data.order);
@@ -270,7 +272,17 @@
 		events={data.paymentEvents}
 		unappliedSatang={data.unappliedSatang}
 		error={form && 'paymentError' in form ? (form.paymentError as string) : null}
-	/>
+	>
+		{#if order.financialStatus === 'pending' && order.status === 'pending'}
+			<RecordPaymentForm
+				orderNumber={order.orderNumber}
+				totalSatang={order.totalSatang}
+				nonce={data.recordPaymentNonce}
+				defaultMethod={order.providerName === 'promptpay_direct' ? 'promptpay' : 'bank_transfer'}
+				error={form && 'recordError' in form ? (form.recordError as string) : null}
+			/>
+		{/if}
+	</PaymentsCard>
 
 	{#if shippingAddress}
 		<section class="rounded-lg border border-border p-4 text-sm">
@@ -414,6 +426,9 @@
 						<!-- #110: dedupe key minted per render — a double-submit
 						     replays the same refund instead of issuing two. -->
 						<input type="hidden" name="idempotencyKey" value={data.refundIdempotencyKey} />
+						{#if data.offlineRefund}
+							<p class="text-xs text-muted-foreground">{m.shop_refund_offline_note()}</p>
+						{/if}
 						<div class="grid grid-cols-2 gap-3">
 							<div class="space-y-1">
 								<Label for="amount" class="text-xs">Amount (฿)</Label>

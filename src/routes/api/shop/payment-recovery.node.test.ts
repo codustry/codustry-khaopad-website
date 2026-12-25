@@ -216,13 +216,17 @@ describe("pay route persists providerName only AFTER a successful charge (audit 
     const calls = [...paySrc.matchAll(/await attachCharge\(/g)].map(
       (m) => m.index ?? -1,
     );
-    expect(calls).toHaveLength(2);
+    // Direct PromptPay (PR 4), gateway QR, hosted charge.
+    expect(calls).toHaveLength(3);
+    const directFailAt = paySrc.indexOf("if (!qr.ok)");
+    expect(directFailAt).toBeGreaterThan(-1);
+    expect(calls[0]).toBeGreaterThan(directFailAt);
     const qrOkAt = paySrc.indexOf("if (qr.ok)");
-    expect(calls[0]).toBeGreaterThan(qrOkAt);
+    expect(calls[1]).toBeGreaterThan(qrOkAt);
     const chargeAt = paySrc.indexOf("await provider.createCharge(chargeInput)");
     const failReturnAt = paySrc.indexOf("if (!charge.ok)");
-    expect(calls[1]).toBeGreaterThan(chargeAt);
-    expect(calls[1]).toBeGreaterThan(failReturnAt);
+    expect(calls[2]).toBeGreaterThan(chargeAt);
+    expect(calls[2]).toBeGreaterThan(failReturnAt);
   });
 
   it("writes providerName through attachProviderCharge", () => {

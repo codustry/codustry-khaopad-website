@@ -36,9 +36,14 @@ import type { ContentProvider } from "$lib/server/content/types";
 import {
   isRefundDue,
   listOrderPayments,
+  manualChargeId,
   resolveUnapplied,
   unappliedSatang,
 } from "$plugins/shop/payment-ledger";
+import { shopOrders, shopPaymentTransactions } from "$plugins/shop/schema-cart";
+import { settleBeamPayment } from "$plugins/shop/beam-settle.server";
+import { isOfflineProvider } from "$plugins/shop/promptpay-direct";
+import { eq } from "drizzle-orm";
 import {
   listOrderPaymentEvents,
   logPaymentEvent,
@@ -113,6 +118,11 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
     refundedSatang: order.totalSatang - refundableSatang,
     productByItemId,
     refundIdempotencyKey: nanoid(),
+    // PR 4: "Record payment" dedupe nonce, minted per render — a double
+    // submit records one payment, never two.
+    recordPaymentNonce: nanoid(),
+    // Refunds of offline payments send no money (see promptpay-direct).
+    offlineRefund: isOfflineProvider(order.providerName),
     payments: payments.map((p) => ({
       id: p.id,
       kind: p.kind,
@@ -195,7 +205,145 @@ async function resolveProductsForItems(
   return out;
 }
 
+/** Methods staff can record by hand. */
+const RECORDABLE_METHODS = new Set([
+  "bank_transfer",
+  "promptpay",
+  "cash",
+  "other",
+]);
+
+/** Stable ledger id for one form render: hex SHA-256 of order + nonce. */
+async function manualTxId(orderId: string, nonce: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${orderId}:${nonce}`),
+  );
+  const hex = Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  return `ptx_man_${hex.slice(0, 24)}`;
+}
+
 export const actions: Actions = {
+  /**
+   * PR 4: staff confirm money that arrived outside a gateway (a direct
+   * PromptPay transfer, bank transfer, cash). Admin+, audit-logged.
+   *
+   * Writes a `manual` ledger row and marks the order paid through the
+   * same settle path a webhook uses (one D1 batch, CAS on pending), so
+   * receipts, stock and events behave the same. Only the exact order
+   * total on a pending order; anything else is refused, not guessed.
+   * Idempotent per form nonce: a replay finds its own row and succeeds
+   * without a second payment.
+   */
+  recordPayment: async ({ request, locals, platform, params, url }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "admin")) {
+      return fail(403, { recordError: "Forbidden" });
+    }
+    const env = platform?.env;
+    if (!env) throw error(503, "Platform not ready");
+    const form = await request.formData();
+    const method = String(form.get("method") ?? "");
+    const amountStr = String(form.get("amount") ?? "").trim();
+    const reference =
+      String(form.get("reference") ?? "")
+        .trim()
+        .slice(0, 100) || null;
+    const note =
+      String(form.get("note") ?? "")
+        .trim()
+        .slice(0, 500) || null;
+    const nonce = String(form.get("nonce") ?? "");
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(nonce)) {
+      return fail(400, { recordError: m.shop_record_reload() });
+    }
+    if (!RECORDABLE_METHODS.has(method)) {
+      return fail(400, { recordError: m.shop_record_pick_method() });
+    }
+    const amount = parseBahtToSatang(amountStr);
+    if (amount === null || amount <= 0) {
+      return fail(400, { recordError: m.shop_record_bad_amount() });
+    }
+
+    const db = drizzle(env.DB);
+    const order = await db
+      .select()
+      .from(shopOrders)
+      .where(eq(shopOrders.id, params.id))
+      .get();
+    if (!order) throw error(404, "Order not found");
+
+    const txId = await manualTxId(order.id, nonce);
+    const alreadyRecorded = async () =>
+      !!(await db
+        .select({ id: shopPaymentTransactions.id })
+        .from(shopPaymentTransactions)
+        .where(eq(shopPaymentTransactions.id, txId))
+        .get());
+    if (await alreadyRecorded()) return { paymentRecorded: true };
+
+    if (order.financialStatus !== "pending") {
+      return fail(409, { recordError: m.shop_record_not_pending() });
+    }
+    if (amount !== order.totalSatang) {
+      return fail(400, {
+        recordError: m.shop_record_amount_mismatch({
+          total: (order.totalSatang / 100).toFixed(2),
+        }),
+      });
+    }
+
+    const paid = await settleBeamPayment(
+      {
+        env,
+        content: locals.content,
+        url,
+        request,
+        platform: platform as BackgroundPlatform | undefined,
+      },
+      order,
+      manualChargeId(txId),
+      {
+        provider: "manual",
+        method,
+        manual: {
+          txId,
+          amountSatang: amount,
+          reference,
+          note,
+          createdBy: locals.user.id,
+        },
+      },
+    );
+    if (!paid.justPaid) {
+      // A webhook (or another tab) settled it first: nothing recorded.
+      if (await alreadyRecorded()) return { paymentRecorded: true };
+      return fail(409, { recordError: m.shop_record_not_pending() });
+    }
+    await logAudit(env.DB, locals.user.id, "order.payment_recorded", order.id, {
+      transactionId: txId,
+      method,
+      amountSatang: amount,
+      reference,
+    });
+    await logPaymentEvent(env.DB, {
+      provider: "manual",
+      source: "admin",
+      eventType: "payment.recorded",
+      providerChargeId: manualChargeId(txId),
+      reference,
+      amountSatang: amount,
+      currency: "THB",
+      orderId: order.id,
+      transactionId: txId,
+      outcome: "recorded",
+      detail: `recorded by staff (${method})`,
+    });
+    return { paymentRecorded: true };
+  },
+
   /**
    * 0059: mark an UNAPPLIED payment resolved (staff refunded it in the
    * gateway dashboard, or settled it with the customer). Admin+ (the

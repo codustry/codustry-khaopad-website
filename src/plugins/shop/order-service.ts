@@ -90,7 +90,11 @@ import {
   releaseVariantWithComponents,
 } from "./bundles";
 import { ShopValidationError } from "./service";
-import { openAttemptStatements, settleStatements } from "./payment-ledger";
+import {
+  openAttemptStatements,
+  settleStatements,
+  type ManualPaymentInput,
+} from "./payment-ledger";
 import { allocateDiscount } from "./totals";
 
 /**
@@ -1273,6 +1277,8 @@ export class OrderService {
     provider?: string;
     /** Payment method the gateway reported (promptpay, card, …). */
     method?: string | null;
+    /** Staff "Record payment": writes a `manual` ledger row instead. */
+    manual?: ManualPaymentInput | null;
   }): Promise<OrderWithItems & { justPaid: boolean }> {
     const nowIso = this.nowIso();
 
@@ -1317,6 +1323,7 @@ export class OrderService {
         provider: input.provider ?? null,
         method: input.method ?? null,
         now: nowIso,
+        manual: input.manual ?? null,
       }),
     ]);
 

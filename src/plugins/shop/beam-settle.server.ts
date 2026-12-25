@@ -15,6 +15,7 @@ import { background, type BackgroundPlatform } from "$lib/server/background";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, desc } from "drizzle-orm";
 import { OrderService } from "./order-service";
+import type { ManualPaymentInput } from "./payment-ledger";
 import { sendOrderReceipt } from "./email";
 import { notifyNewOrder } from "./notify";
 import { shopCarts, shopOrders } from "./schema-cart";
@@ -85,8 +86,18 @@ export async function settleBeamPayment(
   order: ShopOrderRow,
   providerChargeId: string,
   /** Payment method Beam reported, when it did (ledger + order column). */
-  opts: { method?: string | null } = {},
+  opts: {
+    method?: string | null;
+    /**
+     * Who took the money. Default "beam". Staff "Record payment" passes
+     * "manual" with `manual` set; every winner-only side effect below
+     * (receipt, notification, redemption, purchase event) is the same.
+     */
+    provider?: string;
+    manual?: ManualPaymentInput | null;
+  } = {},
 ) {
+  const provider = opts.provider ?? "beam";
   const db = drizzle(env.DB);
   const orderSvc = new OrderService(env.DB, {
     emitEvent: (event, payload) =>
@@ -98,15 +109,16 @@ export async function settleBeamPayment(
     // checkout stored (#151) — refunds need the charge id. On the
     // rare event without one, keep whatever is already stored.
     providerChargeId: providerChargeId || (order.providerChargeId ?? ""),
-    provider: "beam",
+    provider,
     method: opts.method ?? null,
+    manual: opts.manual ?? null,
   });
   if (!paid.justPaid && paid.status !== "paid") {
     // Money arrived for an order that is no longer payable (cancelled
     // by the reservation sweep, or refunded). markPaid ignores it, so
     // say so loudly: the operator must refund or reinstate by hand.
     console.error(
-      `[shop.settle] PAYMENT ON ${paid.status.toUpperCase()} ORDER ${paid.orderNumber}: Beam reports it paid (charge ${providerChargeId || order.providerChargeId || "?"}) — refund or reinstate it`,
+      `[shop.settle] PAYMENT ON ${paid.status.toUpperCase()} ORDER ${paid.orderNumber}: ${provider} reports it paid (charge ${providerChargeId || order.providerChargeId || "?"}) — refund or reinstate it`,
     );
     return paid;
   }
@@ -117,13 +129,13 @@ export async function settleBeamPayment(
   // Only for the capture that actually paid the order (0059): a second
   // payment on an order another provider settled must not relabel it.
   if (
-    (order.providerName ?? "beam") !== "beam" &&
+    (order.providerName ?? "beam") !== provider &&
     (paid.justPaid ||
       (providerChargeId !== "" && paid.providerChargeId === providerChargeId))
   ) {
     await db
       .update(shopOrders)
-      .set({ providerName: "beam", updatedAt: new Date().toISOString() })
+      .set({ providerName: provider, updatedAt: new Date().toISOString() })
       .where(eq(shopOrders.id, order.id));
   }
   // Fire the receipt email. Never awaited-blocking — Beam should
