@@ -71,32 +71,66 @@ type Row = {
   price_from_satang: number | null;
 };
 
+/** Phrase-quote a term for FTS5 MATCH (doubles embedded quotes). */
+function ftsPhrase(term: string): string {
+  return `"${term.replace(/"/g, '""')}"`;
+}
+
+/** LIKE pattern for a literal substring (backslash is the escape char). */
+function likePattern(term: string): string {
+  return `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
 /**
  * Search active products. Matches against ANY locale's title/
  * description (a Thai query typed on the EN storefront still finds the
  * product), de-duplicates by product, and labels each hit with the
  * requested locale's title when one exists.
+ *
+ * `expansions` are extra phrasings to match as well — synonym variants
+ * from `$lib/server/search/synonyms`. Each phrasing follows the same
+ * length rules as the query itself: 3+ characters join the FTS MATCH
+ * as an `OR` branch, 2 characters join the title LIKE scan, shorter
+ * ones are ignored. FTS hits rank first, LIKE-only hits follow.
  */
 export async function searchProducts(
   db: SearchDb,
-  opts: { query: string; locale: string; limit?: number },
+  opts: {
+    query: string;
+    locale: string;
+    limit?: number;
+    expansions?: readonly string[];
+  },
 ): Promise<ProductSearchHit[]> {
   const trimmed = opts.query.trim();
   if (trimmed.length < MIN_QUERY_LENGTH) return [];
   const limit = Math.max(1, Math.min(opts.limit ?? 8, 50));
 
-  let rows: Row[];
-  if (trimmed.length >= MIN_FTS_QUERY_LENGTH) {
+  const phrases: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of [trimmed, ...(opts.expansions ?? [])]) {
+    const p = raw.trim();
+    const key = p.toLowerCase();
+    if (p.length < MIN_QUERY_LENGTH || seen.has(key)) continue;
+    seen.add(key);
+    phrases.push(p);
+  }
+  const ftsTerms = phrases.filter((p) => p.length >= MIN_FTS_QUERY_LENGTH);
+  const likeTerms = phrases.filter((p) => p.length < MIN_FTS_QUERY_LENGTH);
+
+  const rows: Row[] = [];
+  if (ftsTerms.length > 0) {
     // Always phrase-quote: trigram has no useful operator syntax for
     // end users, and quoting defangs unbalanced punctuation that would
-    // otherwise crash the FTS5 query parser.
-    const ftsQuery = `"${trimmed.replace(/"/g, '""')}"`;
+    // otherwise crash the FTS5 query parser. Synonym variants are OR'd.
+    const ftsQuery = ftsTerms.map(ftsPhrase).join(" OR ");
     // bm25() is an FTS5 auxiliary function and may only appear in the
     // FTS query itself (not inside an outer aggregate), so score in an
     // inner query and aggregate the best-per-product outside. The CTE
     // must be MATERIALIZED: without it SQLite flattens the subquery
     // into the outer join and bm25() lands back in an illegal context.
-    rows = (await db.all(sql`
+    rows.push(
+      ...((await db.all(sql`
       WITH hit AS MATERIALIZED (
         SELECT product_id, title, bm25(products_fts) AS score
         FROM products_fts
@@ -117,14 +151,18 @@ export async function searchProducts(
       GROUP BY p.id
       ORDER BY score
       LIMIT ${limit}
-    `)) as Row[];
-  } else {
-    // 2-character query — below the trigram window. LIKE substring
+    `)) as Row[]),
+    );
+  }
+  if (likeTerms.length > 0 && rows.length < limit) {
+    // 2-character phrasing — below the trigram window. LIKE substring
     // scan over titles only (descriptions would drown 2-char queries
     // in noise). `\` escape so a literal % or _ can't wildcard.
-    const escaped = trimmed.replace(/[\\%_]/g, (c) => `\\${c}`);
-    const pattern = `%${escaped}%`;
-    rows = (await db.all(sql`
+    const titleMatch = sql.join(
+      likeTerms.map((t) => sql`l.title LIKE ${likePattern(t)} ESCAPE '\\'`),
+      sql` OR `,
+    );
+    const likeRows = (await db.all(sql`
       SELECT
         p.id,
         p.slug,
@@ -135,12 +173,17 @@ export async function searchProducts(
       JOIN shop_products AS p ON p.id = l.product_id
       LEFT JOIN shop_product_localizations AS pref
         ON pref.product_id = p.id AND pref.locale = ${opts.locale}
-      WHERE l.title LIKE ${pattern} ESCAPE '\\'
+      WHERE (${titleMatch})
         AND p.status = 'active'
       GROUP BY p.id
       ORDER BY title
       LIMIT ${limit}
     `)) as Row[];
+    const have = new Set(rows.map((r) => r.id));
+    for (const r of likeRows) {
+      if (rows.length >= limit) break;
+      if (!have.has(r.id)) rows.push(r);
+    }
   }
 
   return rows.map((r) => ({

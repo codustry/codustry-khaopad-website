@@ -282,6 +282,12 @@ export interface SearchOptions {
   /** Hide draft/archived articles. */
   onlyPublishedStatus?: boolean;
   limit?: number;
+  /**
+   * Extra phrasings to match alongside the query, e.g. synonym variants
+   * from `$lib/server/search/synonyms`. Ignored when the query uses raw
+   * FTS5 syntax (quotes, parentheses, `*`, AND/OR/NOT/NEAR).
+   */
+  expansions?: readonly string[];
 }
 
 export interface ContentProvider {
