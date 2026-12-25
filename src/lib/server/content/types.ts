@@ -266,6 +266,15 @@ export interface SiteSettings {
   consentPolicyVersion?: string;
   /** Days to keep superseded consent records (default 1095). */
   consentRetentionDays?: number;
+  /**
+   * Marketing pixel ids (/admin/settings/pixels). Loaded in the browser
+   * only after consent; see $lib/marketing/pixels. Server-side API
+   * tokens are Worker secrets (docs/DEPLOYMENT.md).
+   */
+  pixelGa4Id?: string;
+  pixelMetaId?: string;
+  pixelTiktokId?: string;
+  pixelLineTagId?: string;
   [key: string]: unknown;
 }
 

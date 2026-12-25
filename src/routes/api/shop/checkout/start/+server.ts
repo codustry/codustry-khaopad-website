@@ -68,7 +68,22 @@ import {
   buildOrderConsent,
   recordCheckoutConsent,
 } from "$lib/server/consent/order";
+import {
+  captureConversionContext,
+  enqueuePurchaseConversion,
+} from "$lib/server/marketing/conversions";
 import type { RequestHandler } from "./$types";
+
+/** The checkout page (same-origin Referer, no query) for conversion APIs. */
+function checkoutPageUrl(request: Request, url: URL): string {
+  try {
+    const ref = new URL(request.headers.get("referer") ?? "");
+    if (ref.origin === url.origin) return `${ref.origin}${ref.pathname}`;
+  } catch {
+    /* no or bad referer */
+  }
+  return `${url.origin}/`;
+}
 
 /** KV key recording when the reservation sweep last ran. */
 const LAST_SWEEP_KEY = "shop:lastSweepAt";
@@ -549,17 +564,35 @@ export const POST: RequestHandler = async ({
     // PDPA consent v2: freeze the buyer's cookie-banner purposes and the
     // marketing opt-in onto the order; a ticked box also records email
     // marketing consent on the customer. Never fails the checkout.
+    const consentSnapshot = buildOrderConsent(
+      parseConsent(cookies.get(CONSENT_COOKIE)),
+      body?.marketingOptIn === true,
+      consentSettings(await locals.content.getSettings().catch(() => null))
+        .policyVersion,
+    );
     await recordCheckoutConsent(env.DB, {
       orderId,
       email,
       userId: locals.user?.id ?? null,
-      snapshot: buildOrderConsent(
-        parseConsent(cookies.get(CONSENT_COOKIE)),
-        body?.marketingOptIn === true,
-        consentSettings(await locals.content.getSettings().catch(() => null))
-          .policyVersion,
-      ),
+      snapshot: consentSnapshot,
       ipHash: await hashIp(clientIp(request), env.BETTER_AUTH_SECRET),
+    });
+    // Server-side conversions: queued only with analytics or marketing
+    // consent, sent after payment (flushConversions). Best-effort.
+    await enqueuePurchaseConversion(env.DB, {
+      orderId,
+      orderNumber,
+      context: captureConversionContext(
+        consentSnapshot,
+        cookies,
+        request,
+        checkoutPageUrl(request, url),
+      ),
+    }).catch((err: unknown) => {
+      console.warn(
+        "[shop.checkout] conversion not queued:",
+        err instanceof Error ? err.message : err,
+      );
     });
 
     // Lets this browser open its own order page after paying — the

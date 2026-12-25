@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
 	import { track } from '$lib/analytics/track';
+	import { satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import { localePath } from '$lib/i18n';
 	import * as m from '$lib/paraglide/messages';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
@@ -53,6 +54,8 @@
 			variantId: selectedVariant.id,
 			priceSatang: selectedVariant.priceSatang,
 		});
+		// Consent-gated pixels (no-op without consent).
+		trackPixel('view_item', pixelPayload(selectedVariant));
 		try {
 			const referrer = document.referrer;
 			if (!referrer) return;
@@ -143,6 +146,15 @@
 		}
 	}
 
+	function pixelPayload(v: { id: string; priceSatang: number }) {
+		const price = satangToMajor(v.priceSatang);
+		return {
+			currency: 'THB',
+			value: price,
+			items: [{ id: v.id, name: localization.title, price, quantity: 1 }],
+		};
+	}
+
 	async function addToCart() {
 		if (!selectedVariant || adding) return;
 		adding = true;
@@ -178,6 +190,7 @@
 				return;
 			}
 			added = true;
+			trackPixel('add_to_cart', pixelPayload(selectedVariant));
 			// Refresh the layout's cart badge — the layout load `depends`
 			// on this key, so the header count updates without a reload.
 			await invalidate('/api/shop/cart');

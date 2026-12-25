@@ -30,6 +30,12 @@ export const PUBLIC_SETTING_KEYS = [
   // PDPA consent v2: the banner re-asks when this changes. Public by
   // nature (it is the version of the published policy).
   "consentPolicyVersion",
+  // Marketing pixel ids (public by nature: they are in every page that
+  // loads the tag). Server-side API tokens are Worker secrets, never here.
+  "pixelGa4Id",
+  "pixelMetaId",
+  "pixelTiktokId",
+  "pixelLineTagId",
 ] as const;
 
 export type PublicSettingKey = (typeof PUBLIC_SETTING_KEYS)[number];
