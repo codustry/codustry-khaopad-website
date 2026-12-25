@@ -16,6 +16,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
 	import {
 		getCheckoutSlots,
@@ -28,6 +29,8 @@
 	const locale = $derived(toLocale(page.params.locale ?? 'en'));
 
 	let email = $state(data.cart.email ?? data.userEmail ?? '');
+	// PDPA: marketing opt-in, unticked by default and never required.
+	let marketingOptIn = $state(false);
 	let submitting = $state(false);
 	let errorMessage = $state<string | null>(null);
 
@@ -112,6 +115,17 @@
 
 	onMount(() => {
 		if (shipToAddress) void refreshQuotes();
+		// Consent-gated pixels (no-op without consent).
+		trackPixel('begin_checkout', {
+			currency: 'THB',
+			value: satangToMajor(data.subtotalSatang),
+			items: data.items.map((i) => ({
+				id: i.variantId,
+				name: i.productTitle,
+				price: satangToMajor(i.priceSatangAtAdd),
+				quantity: i.quantity,
+			})),
+		});
 	});
 
 	/** Server refusal codes with a localized message (checkout/start). */
@@ -358,6 +372,7 @@
 					body: JSON.stringify({
 						email: email.trim(),
 						attributedArticleSlug,
+						marketingOptIn,
 						...(shipToAddress
 							? {
 									shippingAddress: {
@@ -500,6 +515,19 @@
 						disabled={submitting}
 					/>
 				</div>
+				<label class="flex items-start gap-2 text-sm">
+					<input
+						type="checkbox"
+						name="marketingOptIn"
+						bind:checked={marketingOptIn}
+						disabled={submitting}
+						class="mt-0.5 h-4 w-4 shrink-0 rounded border-input accent-primary"
+					/>
+					<span>
+						{m.shop_marketing_opt_in()}
+						<span class="block text-xs text-muted-foreground">{m.shop_marketing_opt_in_help()}</span>
+					</span>
+				</label>
 			</section>
 
 			<section class="space-y-4 rounded-lg border border-border p-4">

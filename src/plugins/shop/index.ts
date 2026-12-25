@@ -35,6 +35,7 @@ import {
   Wallet,
   ReceiptText,
   BarChart3,
+  Megaphone,
 } from "@lucide/svelte";
 import { defineKhaopadPlugin } from "$lib/plugins/types";
 import {
@@ -123,6 +124,14 @@ registerNavGroup({
       href: "/admin/reports",
       label: m.shop_report_title,
       icon: BarChart3,
+      roles: ["super_admin", "admin"],
+      plugin: "shop",
+    },
+    {
+      // Revenue by channel / campaign / discount code (0053 attribution).
+      href: "/admin/reports/marketing",
+      label: m.shop_mkt_title,
+      icon: Megaphone,
       roles: ["super_admin", "admin"],
       plugin: "shop",
     },

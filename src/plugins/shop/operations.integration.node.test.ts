@@ -483,6 +483,7 @@ function fakeOrder(): OrderWithItems {
     shippingAddressJson: null,
     billingAddressJson: null,
     discountCodeSnapshot: null,
+    marketingConsentJson: null,
     createdAt: NOW,
     updatedAt: NOW,
     paidAt: NOW,
@@ -496,6 +497,7 @@ function fakeOrder(): OrderWithItems {
     discountId: null,
     paymentMethod: null,
     codFeeSatang: 0,
+    attributionJson: null,
     items: [
       {
         id: "li-1",

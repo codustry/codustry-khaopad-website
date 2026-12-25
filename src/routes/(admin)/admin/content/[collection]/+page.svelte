@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { Plus, Star } from '@lucide/svelte';
@@ -135,6 +136,10 @@
 		</form>
 	</div>
 {/snippet}
+
+<svelte:head>
+	<title>{c.apiId} — {m.cms_app_name()}</title>
+</svelte:head>
 
 <PageShell width="wide">
 	<PageHeader

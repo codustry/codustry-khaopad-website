@@ -76,9 +76,14 @@ describe("products bulk action (source pins)", () => {
     expect(server).toMatch(/needsAdmin \? "admin" : "editor"/);
   });
 
-  it("asks the admin to type the selection count before bulk delete", () => {
-    expect(page).toContain("admin_bulk_delete_prompt");
-    expect(page).toMatch(/typed\?\.trim\(\) !== String\(count\)/);
+  it("confirms bulk delete in the admin dialog and posts the count the server re-checks", () => {
+    // The typed window.prompt() gave way to the critical ConfirmDialog
+    // (no window.confirm/prompt in routes); the dialog names the count
+    // and the server still refuses a mismatched confirmCount.
+    expect(page).toMatch(/confirmAction\(\{/);
+    expect(page).toMatch(/tone: 'critical'/);
+    expect(page).toMatch(/confirmCount: String\(count\)/);
+    expect(server).toMatch(/confirmCount !== ids\.length/);
   });
 
   it("prunes the selection when rows leave the visible set", () => {

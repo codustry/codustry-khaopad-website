@@ -2,6 +2,7 @@ import { dbErrorMessage } from "$lib/db-error";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { canManageSettings } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
+import { titleTemplateError } from "$lib/seo/title-template";
 import { listEnabledPlugins } from "$lib/plugins/runtime";
 import {
   OPTIONAL_PLUGIN_SLUGS,
@@ -66,6 +67,12 @@ export const actions: Actions = {
 
     const form = await request.formData();
     const siteName = String(form.get("site_name") ?? "").trim();
+    // SEO title template for resource pages, e.g. "{title} | {site}".
+    // Rendered as text in <title>, never as markup; only length and the
+    // {title} placeholder are checked.
+    const seoTitleTemplate = String(form.get("seo_title_template") ?? "")
+      .replace(/\s+/g, " ")
+      .trim();
     const defaultLocale = String(form.get("default_locale") ?? "").trim();
     const supportedLocalesRaw = String(
       form.get("supported_locales") ?? "",
@@ -147,6 +154,15 @@ export const actions: Actions = {
     );
 
     if (!siteName) return fail(400, { error: "Site name is required." });
+    const templateError = titleTemplateError(seoTitleTemplate);
+    if (templateError) {
+      return fail(400, {
+        error:
+          templateError === "too_long"
+            ? "Title template must be 120 characters or fewer."
+            : "Title template must contain {title}, e.g. {title} | {site}.",
+      });
+    }
     // Strict hex gate: this value lands inside an inline style
     // attribute on the public layout's root element, so nothing but
     // #rgb/#rrggbb may ever pass (no CSS injection surface).
@@ -210,6 +226,7 @@ export const actions: Actions = {
     try {
       await locals.content.updateSettings({
         siteName,
+        seoTitleTemplate: seoTitleTemplate || undefined,
         // The Locale union is narrow ("en" | "th") in our project today.
         // We trust the supported-locales validation above and cast.
         defaultLocale: defaultLocale as "en" | "th",

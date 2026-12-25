@@ -37,6 +37,8 @@ The props types' field lists are part of the contract (guard-pinned). Partial re
 
 Not overridable, deliberately: SEO tags, the cookie banner, the analytics beacon, the theme-token style. A theme cannot accidentally drop consent handling or canonical URLs.
 
+A replacement footer should keep a way to reopen the consent choices (withdrawing must be as easy as consenting). Any element with `data-consent-manage` opens the engine's consent sheet, and so does a link to `#privacy-settings`; the default footer renders `<a href="#privacy-settings" data-consent-manage="footer">`. This is markup only, not a props change.
+
 #### Navigation menus — `primaryNav` / `footerNav` (since 1.3.0)
 
 The layout resolves the CMS `primary` and `footer` menus (`/admin/navigation`) into `ChromeNavItem[]` before a header or footer sees them, so a theme only renders `href` and `label`.

@@ -18,6 +18,8 @@
  *     /lookup model; the action re-verifies the email against the
  *     order rather than trusting the page.
  */
+import { background } from "$lib/server/background";
+import { flushConversions } from "$lib/server/marketing/conversions";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { inArray } from "drizzle-orm";
@@ -82,6 +84,11 @@ export const load: PageServerLoad = async ({
     }))
   ) {
     throw error(404, "Order not found");
+  }
+  // The buyer usually lands here right after paying: send any queued,
+  // consent-gated server-side conversion in the background.
+  if (order.paidAt) {
+    background(platform, flushConversions(env, { orderId: order.id }));
   }
 
   // If the customer just paid, clear the cart cookie so their next
@@ -226,6 +233,8 @@ export const load: PageServerLoad = async ({
       items: order.items.map((i) => ({
         id: i.id,
         titleSnapshot: i.titleSnapshot,
+        // Pixel purchase item id (same id the server conversion sends).
+        variantId: i.variantId,
         productSlug: slugByVariantId.get(i.variantId) ?? null,
         skuSnapshot: i.skuSnapshot,
         priceSnapshotSatang: i.priceSnapshotSatang,
