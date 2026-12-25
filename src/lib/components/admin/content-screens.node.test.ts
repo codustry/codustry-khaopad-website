@@ -87,9 +87,13 @@ describe("IndexTable", () => {
 describe("Modal", () => {
   const src = read("Modal.svelte");
 
-  it("traps focus and closes on Escape", () => {
-    expect(src).toContain("use:focusTrap={{ onEscape: close }}");
-    expect(src).toContain('aria-modal="true"');
+  it("delegates focus trap, Escape and ARIA to the bits-ui Dialog primitive", () => {
+    // The hand-rolled focusTrap version is gone; one tested primitive
+    // owns modal mechanics for every dialog in the admin.
+    expect(src).toContain("$lib/components/ui/dialog");
+    expect(src).toContain("<Dialog.Root");
+    expect(src).toContain("<Dialog.Title>");
+    expect(src).not.toContain("use:focusTrap");
   });
 });
 
