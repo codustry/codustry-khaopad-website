@@ -53,6 +53,7 @@ beforeEach(() => {
   seedOrder("P1", "pending");
   seedOrder("P2", "pending");
   seedOrder("PD", "paid");
+  seedOrder("PC", "pending", "cod");
   for (const role of ["admin", "editor"]) {
     sqlite
       .prepare(
@@ -63,12 +64,16 @@ beforeEach(() => {
   }
 });
 
-function seedOrder(id: string, status: "pending" | "paid") {
+function seedOrder(
+  id: string,
+  status: "pending" | "paid",
+  provider = "promptpay_direct",
+) {
   sqlite
     .prepare(
       `INSERT INTO shop_orders (id, order_number, email, status, financial_status,
          provider_name, subtotal_satang, total_satang, paid_at, created_at, updated_at)
-       VALUES (?, ?, 'buyer@example.com', ?, ?, 'promptpay_direct', 25000, 25000, ?,
+       VALUES (?, ?, 'buyer@example.com', ?, ?, ?, 25000, 25000, ?,
          '2026-12-25T00:00:00Z', '2026-12-25T00:00:00Z')`,
     )
     .run(
@@ -76,6 +81,7 @@ function seedOrder(id: string, status: "pending" | "paid") {
       `KP-2026-${id}`,
       status,
       status,
+      provider,
       status === "paid" ? "2026-12-25T01:00:00Z" : null,
     );
 }
@@ -246,6 +252,17 @@ describe("admin: Copy pay link", () => {
     ).toEqual({ n: 0 });
   });
 
+  it("refuses a cash-on-delivery order: the courier collects, nothing to pay online", async () => {
+    expect((await makeLink("PC")).status).toBe(409);
+    expect(
+      sqlite
+        .prepare(
+          `SELECT COUNT(*) AS n FROM audit_log WHERE action = 'order.pay_link_created'`,
+        )
+        .get(),
+    ).toEqual({ n: 0 });
+  });
+
   it("404 for an order that does not exist", async () => {
     await expect(makeLink("nope")).rejects.toMatchObject({ status: 404 });
   });
@@ -378,6 +395,7 @@ describe("MCP get_order", () => {
 
   it("not for a paid order, not without customer access, not without the secret", async () => {
     expect(await getOrder(ctx(), "KP-2026-PD")).not.toHaveProperty("pay_link");
+    expect(await getOrder(ctx(), "KP-2026-PC")).not.toHaveProperty("pay_link");
     expect(
       await getOrder(
         ctx({ keyScopes: ["mcp:read", "orders:read"] }),

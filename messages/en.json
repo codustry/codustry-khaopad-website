@@ -2003,6 +2003,7 @@
   "shop_order_share_line": "Send via LINE",
   "shop_order_pay_link_copied": "Payment link copied",
   "shop_order_pay_link_help": "The link opens the customer's order page, where they can pay. Payment is confirmed automatically by the payment provider.",
+  "shop_order_pay_link_help_slip": "The link opens the customer's order page, where they pay by PromptPay and upload the transfer slip. Confirm the payment in Slip review.",
   "shop_order_pay_link_message": "Here is the link to pay for order {number}: {url}",
   "shop_order_cancel": "Cancel order",
   "shop_order_cancel_confirm_title": "Cancel order {number}?",

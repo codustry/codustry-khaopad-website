@@ -12,6 +12,7 @@ import {
   browserPlacedOrder,
   canViewOrder,
   grantOrderAccess,
+  payLinkOffered,
 } from "./order-access";
 
 const SECRET = "test-secret-at-least-32-characters-long";
@@ -168,5 +169,31 @@ describe("routes that look an order up by number", () => {
   it("checkout/start grants the placing browser access", () => {
     const src = read("api/shop/checkout/start/+server.ts");
     expect(src).toMatch(/grantOrderAccess\(cookies, env\.BETTER_AUTH_SECRET/);
+  });
+});
+
+describe("payLinkOffered", () => {
+  it("offers a pay link for a pending online order", () => {
+    expect(
+      payLinkOffered({ financialStatus: "pending", providerName: "beam" }),
+    ).toBe(true);
+    expect(
+      payLinkOffered({
+        financialStatus: "pending",
+        providerName: "promptpay_direct",
+      }),
+    ).toBe(true);
+  });
+
+  it("never for cash on delivery: the courier collects, the page has nothing to pay", () => {
+    expect(
+      payLinkOffered({ financialStatus: "pending", providerName: "cod" }),
+    ).toBe(false);
+  });
+
+  it("never once paid", () => {
+    expect(
+      payLinkOffered({ financialStatus: "paid", providerName: "beam" }),
+    ).toBe(false);
   });
 });
