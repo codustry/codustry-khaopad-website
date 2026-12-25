@@ -17,10 +17,14 @@ import type { RequestHandler } from "./$types";
  * when the platform shim itself is missing (local dev without
  * `wrangler pages dev`), since at that point nothing else works.
  *
+ * `?strict=1` (or `?strict=true`) returns 503 when any binding check
+ * fails, for uptime monitors that only look at the status code. The
+ * body is the same either way.
+ *
  * No auth gate — the response intentionally exposes nothing
  * sensitive (timestamps + boolean reachability flags).
  */
-export const GET: RequestHandler = async ({ platform }) => {
+export const GET: RequestHandler = async ({ platform, url }) => {
   if (!platform?.env) {
     return json(
       {
@@ -51,8 +55,9 @@ export const GET: RequestHandler = async ({ platform }) => {
   };
   if (extra.WORKERS_ENV) body.environment = extra.WORKERS_ENV;
 
+  const strict = ["1", "true"].includes(url.searchParams.get("strict") ?? "");
   return json(body, {
-    status: 200,
+    status: strict && !okAll ? 503 : 200,
     headers: { "Cache-Control": "no-store" },
   });
 };

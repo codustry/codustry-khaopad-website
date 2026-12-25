@@ -25,6 +25,8 @@
 	 * actions as before.
 	 */
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import * as m from '$lib/paraglide/messages';
 	import { slugify } from '$lib/utils';
 	import { Button } from '$lib/components/ui';
@@ -59,6 +61,11 @@
 	} = $props();
 
 	const FORM_ID = 'taxonomy-form';
+
+	const taxonomyTabs = [
+		{ href: '/admin/categories', label: m.cms_categories },
+		{ href: '/admin/tags', label: m.cms_tags }
+	] as const;
 
 	const nameOf = (item: TaxonomyItem) =>
 		item.localizations.en?.name || item.localizations.th?.name || item.slug;
@@ -171,6 +178,23 @@
 	description={labels.help}
 	primaryAction={canManage ? { label: labels.newLabel, onSelect: () => openFor(null) } : undefined}
 >
+	<!--
+		Categories and tags are one nav entry ("Categories & tags"); these
+		tabs switch between the two routes, which both stay addressable.
+	-->
+	<nav class="mb-4 flex gap-1 border-b border-border" aria-label={m.admin_nav_categories_tags()}>
+		{#each taxonomyTabs as tab (tab.href)}
+			{@const current = page.url.pathname === tab.href}
+			<a
+				href={resolve(tab.href)}
+				class="-mb-px inline-flex min-h-11 items-center border-b-2 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {current
+					? 'border-primary font-medium text-foreground'
+					: 'border-transparent text-muted-foreground hover:text-foreground'}"
+				aria-current={current ? 'page' : undefined}>{tab.label()}</a
+			>
+		{/each}
+	</nav>
+
 	{#if form?.error && !open}
 		<Banner tone="critical" class="mb-4">{form.error}</Banner>
 	{/if}
