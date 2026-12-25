@@ -13,7 +13,15 @@ export const load: LayoutServerLoad = async ({
   platform,
   depends,
 }) => {
-  const siteSettings = await locals.content.getSettings().catch(() => null);
+  depends("/api/shop/cart");
+  // The independent reads run together: on an uncached render they were
+  // three-plus sequential D1 round trips before the page could start.
+  const [siteSettings, privacyPage, nav, cartItemCount] = await Promise.all([
+    locals.content.getSettings().catch(() => null),
+    locals.content.getPageBySlug("privacy-policy").catch(() => null),
+    loadNavigation(locals.content, ["primary", "footer"]),
+    loadCartItemCount(),
+  ]);
   // Never read the consent cookie (or any other per-visitor value that
   // ends up in the page) here for rendering. Cookieless responses are
   // edge-cached by URL and served to everyone, so the SSR output must
@@ -35,9 +43,6 @@ export const load: LayoutServerLoad = async ({
   // banner — the one link on that banner that legally ought to work.
   // Looked up rather than configured so it self-corrects when an operator
   // publishes (or unpublishes) the page.
-  const privacyPage = await locals.content
-    .getPageBySlug("privacy-policy")
-    .catch(() => null);
   const hasPrivacyPage =
     !!privacyPage &&
     (privacyPage as { status?: string }).status === "published";
@@ -46,7 +51,6 @@ export const load: LayoutServerLoad = async ({
   // arrays so the layout's header/footer can iterate without doing
   // any database work itself.
   const locale = (locals.locale ?? "en") as Locale;
-  const nav = await loadNavigation(locals.content, ["primary", "footer"]);
   const renderMenu = (key: string) => {
     const menu = nav.menus[key];
     if (!menu) return [];
@@ -66,8 +70,7 @@ export const load: LayoutServerLoad = async ({
   // minted on every page of the site. `depends` lets the cart page's
   // existing `invalidate('/api/shop/cart')` refresh the badge without a
   // full reload, so the count stays live after add/remove/qty changes.
-  depends("/api/shop/cart");
-  const cartItemCount = await (async () => {
+  async function loadCartItemCount(): Promise<number> {
     const env = platform?.env;
     if (!env) return 0;
     // No cart cookie means no cart yet — skip the query entirely rather
@@ -89,7 +92,7 @@ export const load: LayoutServerLoad = async ({
       // degrade to a badge-less cart icon.
       return 0;
     }
-  })();
+  }
 
   // Careers nav entry — shown only when a feed URL is configured. The
   // route itself 404s when unset, so rendering the link unconditionally
