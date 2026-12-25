@@ -24,6 +24,7 @@ import {
   UserCircle,
   TrendingUp,
   Package,
+  Bot,
 } from "@lucide/svelte";
 import * as m from "$lib/paraglide/messages";
 import { isPluginEnabled } from "$lib/plugins/optional";
@@ -611,6 +612,13 @@ registerNavGroup({
       href: "/admin/settings/connections",
       label: m.cms_connections,
       icon: Plug,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // robots.txt AI-crawler rules and the /agents.md + /llms.txt text.
+      href: "/admin/settings/seo",
+      label: m.seo_settings_title,
+      icon: Bot,
       roles: ["super_admin", "admin"],
     },
     {
