@@ -1769,6 +1769,8 @@
   "shop_admin_view_unpaid": "Unpaid",
   "shop_admin_view_open": "Open",
   "shop_admin_view_closed": "Closed",
+  "shop_admin_view_refund_due": "Refund due",
+  "shop_admin_refund_due_badge": "Refund due {amount}",
   "shop_admin_filter_payment": "Payment",
   "shop_admin_filter_fulfillment": "Fulfilment",
   "shop_admin_filter_date": "Date",

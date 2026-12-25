@@ -59,4 +59,11 @@ describe("orders list", () => {
       /snippet mobileCard[\s\S]*formatMoney\(order\.totalSatang/,
     );
   });
+
+  it("surfaces refund due: a tab and a badge on the row and phone card", () => {
+    expect(list).toContain("value: 'refund_due'");
+    expect(list).toMatch(/snippet fulfillmentCell[\s\S]*?@render refundDueBadge\(order\)/);
+    expect(list).toMatch(/snippet mobileCard[\s\S]*?@render refundDueBadge\(order\)/);
+    expect(list).toMatch(/order\.refundDueSatang > 0/);
+  });
 });

@@ -1769,6 +1769,8 @@
   "shop_admin_view_unpaid": "ยังไม่ชำระ",
   "shop_admin_view_open": "เปิดอยู่",
   "shop_admin_view_closed": "ปิดแล้ว",
+  "shop_admin_view_refund_due": "ต้องคืนเงิน",
+  "shop_admin_refund_due_badge": "ต้องคืนเงิน {amount}",
   "shop_admin_filter_payment": "การชำระเงิน",
   "shop_admin_filter_fulfillment": "การจัดส่ง",
   "shop_admin_filter_date": "วันที่",
