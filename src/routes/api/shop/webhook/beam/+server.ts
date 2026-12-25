@@ -40,20 +40,29 @@ import { background } from "$lib/server/background";
 import { json } from "@sveltejs/kit";
 import { resolveProviderForRequest } from "$plugins/shop/beam-config.server";
 import { OrderService } from "$plugins/shop/order-service";
-import {
-  checkSettlement,
-  settleBeamPayment,
-} from "$plugins/shop/beam-settle.server";
+import { settleBeamPayment } from "$plugins/shop/beam-settle.server";
 import { drizzle } from "drizzle-orm/d1";
-import { eq } from "drizzle-orm";
-import { shopOrderAdjustments, shopOrders } from "$plugins/shop/schema-cart";
+import { and, eq } from "drizzle-orm";
+import {
+  shopOrderAdjustments,
+  shopOrders,
+  shopPaymentTransactions,
+} from "$plugins/shop/schema-cart";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { ShopValidationError } from "$plugins/shop/service";
 import { recordWebhookReceived } from "$plugins/shop/payment-health.server";
 import {
+  adoptCaptureId,
   markAttemptFailed,
   methodFromBeamPayload,
+  resolveUnapplied,
 } from "$plugins/shop/payment-ledger";
+import { applyCapture } from "$plugins/shop/payment-capture.server";
+import {
+  logPaymentEvent,
+  sanitizeBeamPayload,
+} from "$plugins/shop/payment-events";
+import type { PaymentEventOutcome } from "$plugins/shop/schema-cart";
 import { findOrderForWebhook } from "./lookup";
 import type { RequestHandler } from "./$types";
 
@@ -91,6 +100,30 @@ export const POST: RequestHandler = async ({
   // Admin payment health: a VERIFIED webhook arrived (v4.6.0).
   await recordWebhookReceived(env, "beam");
 
+  // 0059: every decision on a VERIFIED event goes to the gateway event
+  // log (unsigned requests are not logged, so they can't flood it).
+  // Best-effort and PII-free (whitelisted payload fields only).
+  const rawLinkId = (verified.raw as { paymentLinkId?: unknown } | undefined)
+    ?.paymentLinkId;
+  const linkId = typeof rawLinkId === "string" ? rawLinkId : "";
+  const logEvent = (e: {
+    outcome: PaymentEventOutcome;
+    orderId?: string | null;
+    transactionId?: string | null;
+    detail?: string;
+  }) =>
+    logPaymentEvent(env.DB, {
+      provider: "beam",
+      source: "webhook",
+      eventType: verified.eventType || null,
+      providerChargeId: verified.providerChargeId || linkId || null,
+      reference: verified.referenceId ?? null,
+      amountSatang: verified.amount ?? null,
+      currency: verified.currency ?? null,
+      payload: sanitizeBeamPayload(verified.raw),
+      ...e,
+    });
+
   // Pending covers the initial state AND any unknown/novel status the
   // adapter normalized (#151). Nothing to do either way — 200 before
   // the order lookup so an unmatchable-but-signed event can't 503-loop.
@@ -99,6 +132,7 @@ export const POST: RequestHandler = async ({
     console.log(
       `[shop.webhook] beam event '${verified.eventType || "?"}' status pending — no-op`,
     );
+    await logEvent({ outcome: "ignored", detail: "status pending" });
     return json({ ok: true, orderStatus: "pending" });
   }
 
@@ -138,6 +172,10 @@ export const POST: RequestHandler = async ({
       console.log(
         `[shop.webhook] beam '${verified.eventType || "?"}' status failed for an unknown order — acknowledged without action`,
       );
+      await logEvent({
+        outcome: "unmatched",
+        detail: "dead attempt, no order",
+      });
       return json({ ok: true, orderStatus: "failed", matched: false });
     }
     if (!verified.providerChargeId && !verified.referenceId) {
@@ -147,6 +185,7 @@ export const POST: RequestHandler = async ({
       console.warn(
         `[shop.webhook] beam event '${verified.eventType || "?"}' has no chargeId or referenceId — acknowledged without action`,
       );
+      await logEvent({ outcome: "unmatched", detail: "no join key" });
       return json({ ok: true, orderStatus: verified.status, matched: false });
     }
     // Webhook can arrive before attachProviderCharge lands (Beam
@@ -155,6 +194,10 @@ export const POST: RequestHandler = async ({
     // event and leave the order pending forever with the customer
     // charged. Beam's retry cadence (a few minutes) gives
     // attachProviderCharge time to land.
+    await logEvent({
+      outcome: "unmatched",
+      detail: "order not found yet; 503 for redelivery",
+    });
     return json({ ok: false, code: "ORDER_NOT_FOUND_YET" }, { status: 503 });
   }
 
@@ -215,6 +258,11 @@ export const POST: RequestHandler = async ({
       console.warn(
         `[shop.webhook] beam '${verified.eventType}' for ${order.orderNumber} (refund ${verified.providerRefundId ?? "?"}) status ${verified.status} — no ledger change`,
       );
+      await logEvent({
+        outcome: "ignored",
+        orderId: order.id,
+        detail: `refund status ${verified.status}`,
+      });
       return json({ ok: true, orderStatus: verified.status, refund: true });
     }
     const refundId = verified.providerRefundId;
@@ -229,7 +277,62 @@ export const POST: RequestHandler = async ({
         .limit(1)
         .get();
       if (existing) {
+        await logEvent({
+          outcome: "duplicate",
+          orderId: order.id,
+          detail: "refund already recorded",
+        });
         return json({ ok: true, orderStatus: "refunded", replayed: true });
+      }
+    }
+    // 0059: a refund of an UNAPPLIED capture (money that never paid the
+    // order) is not an order refund: it resolves that unapplied row and
+    // must not touch the order's refund ledger or balance. Matched by
+    // the refunded charge id; resolved only when the refund covers it.
+    if (verified.providerChargeId) {
+      const unapplied = await db
+        .select({
+          id: shopPaymentTransactions.id,
+          amountSatang: shopPaymentTransactions.amountSatang,
+          resolvedAt: shopPaymentTransactions.resolvedAt,
+        })
+        .from(shopPaymentTransactions)
+        .where(
+          and(
+            eq(shopPaymentTransactions.orderId, order.id),
+            eq(shopPaymentTransactions.provider, "beam"),
+            eq(shopPaymentTransactions.status, "unapplied"),
+            eq(
+              shopPaymentTransactions.providerChargeId,
+              verified.providerChargeId,
+            ),
+          ),
+        )
+        .limit(1)
+        .get();
+      if (unapplied) {
+        const covers =
+          verified.amount === undefined ||
+          verified.amount >= unapplied.amountSatang;
+        const resolved =
+          covers &&
+          (await resolveUnapplied(env.DB, {
+            orderId: order.id,
+            txId: unapplied.id,
+            by: "beam-webhook",
+            note: `Refunded via Beam (refund ${refundId ?? "?"})`,
+          }));
+        await logEvent({
+          outcome: resolved ? "recorded" : "duplicate",
+          orderId: order.id,
+          transactionId: unapplied.id,
+          detail: resolved
+            ? "refund of an unapplied capture: resolved"
+            : covers
+              ? "unapplied capture already resolved"
+              : `partial refund ${verified.amount} of unapplied ${unapplied.amountSatang}: left open`,
+        });
+        return json({ ok: true, orderStatus: order.status, unapplied: true });
       }
     }
     // AUDIT F5 — the idempotency key must not collapse distinct
@@ -250,6 +353,11 @@ export const POST: RequestHandler = async ({
       console.warn(
         `[shop.webhook] beam refund event for ${order.orderNumber} carries no refundId — cannot key the ledger safely (a charge-id key would collapse distinct partial refunds); returning 503 for redelivery`,
       );
+      await logEvent({
+        outcome: "error",
+        orderId: order.id,
+        detail: "refund without refundId; 503 for redelivery",
+      });
       return json({ ok: false, code: "REFUND_ID_MISSING" }, { status: 503 });
     }
     const remaining = await orderSvc.refundableSatang(order.id);
@@ -258,6 +366,11 @@ export const POST: RequestHandler = async ({
     // push the ledger past the order total.
     const amountSatang = Math.min(verified.amount ?? remaining, remaining);
     if (amountSatang <= 0) {
+      await logEvent({
+        outcome: "duplicate",
+        orderId: order.id,
+        detail: "nothing left to refund",
+      });
       return json({ ok: true, orderStatus: "refunded", replayed: true });
     }
     try {
@@ -284,6 +397,11 @@ export const POST: RequestHandler = async ({
         throw err;
       }
     }
+    await logEvent({
+      outcome: "recorded",
+      orderId: order.id,
+      detail: `refund ${amountSatang} recorded`,
+    });
     return json({ ok: true, orderStatus: "refunded" });
   }
 
@@ -309,45 +427,100 @@ export const POST: RequestHandler = async ({
     console.warn(
       `[shop.webhook] beam webhook for ${order.orderNumber} arrived without X-Beam-Event and carries no refund fingerprint — refusing to guess payment vs refund; returning 503 for redelivery`,
     );
+    await logEvent({
+      outcome: "error",
+      orderId: order.id,
+      detail: "missing X-Beam-Event; 503 for redelivery",
+    });
     return json({ ok: false, code: "MISSING_EVENT_HEADER" }, { status: 503 });
   }
 
   switch (verified.status) {
     case "succeeded": {
       // Signed, but still checked: a webhook whose amount or reference
-      // doesn't match this order must not mark it paid (v4.6.0). 200 so
-      // Beam doesn't retry a payload that will never match.
-      const check = checkSettlement(order, {
-        amount: verified.amount,
-        referenceId: verified.referenceId,
-        currency: verified.currency,
-      });
-      if (!check.ok) {
-        console.error(
-          `[shop.webhook] beam '${verified.eventType}' for ${order.orderNumber} not settled: ${check.reason}`,
-        );
-        return json({ ok: true, orderStatus: order.status, settled: false });
-      }
-      await settleBeamPayment(
-        { env, content: locals.content, url, request, platform },
+      // doesn't match this order must not mark it paid (v4.6.0). 0059:
+      // money that arrived but does not fit (wrong amount, paid after
+      // cancel, a second payment) is RECORDED as unapplied — never
+      // applied — and Beam still gets its 200 (no retry storm). See
+      // payment-capture.server.ts.
+      const captureId = verified.providerChargeId || linkId;
+      const result = await applyCapture({
+        d1: env.DB,
         order,
-        verified.providerChargeId,
-        { method: methodFromBeamPayload(verified.raw) },
-      );
+        provider: "beam",
+        captureId,
+        reported: {
+          amount: verified.amount,
+          referenceId: verified.referenceId,
+          currency: verified.currency,
+        },
+        method: methodFromBeamPayload(verified.raw),
+        settle: () =>
+          settleBeamPayment(
+            { env, content: locals.content, url, request, platform },
+            order,
+            verified.providerChargeId,
+            { method: methodFromBeamPayload(verified.raw) },
+          ),
+        // A payment link settled before its charge id was known stores
+        // the LINK id; ask Beam which charge is behind it.
+        sameAsSettled: async (storedRef) => {
+          if (!storedRef || !provider.getChargeStatus) return null;
+          const status = await provider.getChargeStatus(storedRef);
+          if (!status.ok) return null;
+          if (status.kind === "charge") return false;
+          if (status.kind === "link" && status.chargeId) {
+            if (status.chargeId !== verified.providerChargeId) return false;
+            await adoptCaptureId(env.DB, {
+              orderId: order.id,
+              fromRef: storedRef,
+              chargeId: status.chargeId,
+            });
+            return true;
+          }
+          return null;
+        },
+      });
+      await logEvent({
+        outcome: result.outcome,
+        orderId: order.id,
+        transactionId: result.transactionId ?? null,
+        detail: result.detail,
+      });
+      if (result.outcome === "refused" || result.outcome === "recorded") {
+        console.error(
+          `[shop.webhook] beam '${verified.eventType}' for ${order.orderNumber} not applied: ${result.detail}`,
+        );
+      }
+      if (result.retry) {
+        return json(
+          { ok: false, code: "CAPTURE_UNCLASSIFIED" },
+          { status: 503 },
+        );
+      }
+      if (result.outcome !== "settled" && result.outcome !== "duplicate") {
+        return json({
+          ok: true,
+          orderStatus: result.orderStatus,
+          settled: false,
+          ...(result.outcome === "recorded" ? { unapplied: true } : {}),
+        });
+      }
       break;
     }
     case "failed": {
       // 0058: the attempt's ledger row (if still pending) becomes
       // `failed`. A link event carries the link id instead of a charge
       // id. Out of order (failed after succeeded) this is a no-op.
-      const linkId = (verified.raw as { paymentLinkId?: unknown } | undefined)
-        ?.paymentLinkId;
-      await markAttemptFailed(env.DB, {
+      const changed = await markAttemptFailed(env.DB, {
         orderId: order.id,
-        ref:
-          verified.providerChargeId ||
-          (typeof linkId === "string" ? linkId : ""),
+        ref: verified.providerChargeId || linkId,
         provider: "beam",
+      });
+      await logEvent({
+        outcome: "failed",
+        orderId: order.id,
+        detail: changed ? "attempt marked failed" : "no pending attempt",
       });
       // A failed charge does NOT cancel the order (v4.6.0). The customer
       // can still pay it — a declined card retried on the hosted page,

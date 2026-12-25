@@ -99,8 +99,8 @@ Payment fields (additive, `api_version` unchanged):
   `mobile_banking`, `bank_transfer`, `cash`, `other`), or `null` when the
   gateway did not say (a hosted page where the buyer picked the method).
 - `payments[]` — the money that arrived, one entry per captured payment
-  (succeeded rows of the payment ledger; pending and failed attempts are
-  left out):
+  (succeeded and unapplied rows of the payment ledger; pending, failed and
+  superseded attempts are left out):
 
   ```json
   {
@@ -116,17 +116,28 @@ Payment fields (additive, `api_version` unchanged):
     "reference": "KHP-2026-00042",
     "settlement_ref": null,
     "captured_at": "2026-12-25T04:12:09Z",
-    "created_at": "2026-12-25T04:10:00Z"
+    "created_at": "2026-12-25T04:10:00Z",
+    "resolved_at": null
   }
   ```
 
   `kind` is `charge` (a gateway payment), `manual` (recorded by staff) or
   `external` (paid in another system, for example a POS sale pushed in).
+  `status` is `succeeded` (applied to the order) or `unapplied`: money
+  that arrived but did not pay the order — paid after it was cancelled,
+  the wrong amount, or a second payment on an already-paid order. An
+  unapplied payment never changes `financial_status`; it is a refund-due
+  liability until `resolved_at` is set (staff refunded or settled it, or
+  a gateway refund of that exact charge arrived).
   `fee_satang` is `null` when the fee is unknown; Khao Pad never computes
   gateway fees. Orders paid before the ledger existed have one entry
   built from the order itself.
 
-- `amounts.paid_satang` — the sum of `payments[].amount_satang`. It equals
+- Adding a payment row (or resolving one) bumps `updated_at`.
+- `amounts.unapplied_satang` — the sum of unapplied payments not yet
+  resolved. Greater than 0 means the store owes the buyer a refund (see
+  fixture `orders.get.refund-due.json`).
+- `amounts.paid_satang` — the sum of succeeded `payments[].amount_satang`. It equals
   `total_satang` for an order paid once. `net_paid_satang` keeps its
   meaning (`total_satang − refunded_satang` once paid).
 

@@ -27,7 +27,8 @@
         "total_satang": 202100,
         "refunded_satang": 45000,
         "net_paid_satang": 157100,
-        "paid_satang": 202100
+        "paid_satang": 202100,
+        "unapplied_satang": 0
       },
       "discount": {
         "code": "XMAS10",
@@ -116,7 +117,8 @@
           "reference": "KHP-2026-00043",
           "settlement_ref": null,
           "captured_at": "2026-12-25T04:12:09Z",
-          "created_at": "2026-12-25T04:10:00Z"
+          "created_at": "2026-12-25T04:10:00Z",
+          "resolved_at": null
         }
       ],
       "fulfillments": [

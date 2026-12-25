@@ -312,8 +312,12 @@ export async function listOrderPayments(
     .all();
 }
 
-/** Succeeded rows for many orders at once (the admin API serializer). */
-export async function listSucceededPayments(
+/**
+ * Money rows for many orders at once (the admin API serializer):
+ * succeeded payments plus unapplied captures (0059) — never pending,
+ * failed or superseded attempts.
+ */
+export async function listMoneyRows(
   d1: D1Database,
   orderIds: string[],
 ): Promise<ShopPaymentTransaction[]> {
@@ -324,7 +328,7 @@ export async function listSucceededPayments(
     .where(
       and(
         inArray(shopPaymentTransactions.orderId, orderIds),
-        eq(shopPaymentTransactions.status, "succeeded"),
+        inArray(shopPaymentTransactions.status, ["succeeded", "unapplied"]),
       ),
     )
     .orderBy(
@@ -352,4 +356,232 @@ export async function paidSatang(
     )
     .get();
   return row?.total ?? 0;
+}
+
+// ─── Unapplied money (0059) ─────────────────────────────────
+
+/**
+ * Record money that arrived but cannot be applied to its order: paid
+ * after the order was cancelled, the wrong amount, a second payment on
+ * an already-paid order. NEVER moves the order's axes; it only makes the
+ * money visible ("refund due") and bumps `updated_at` so ERP syncs see it.
+ *
+ * Keyed by (provider, capture id) — the 0058 unique index on
+ * succeeded/unapplied rows — so a replayed event records nothing new.
+ * The attempt row the money landed on (same ref / charge id) becomes the
+ * unapplied row; otherwise a new row is inserted. All in one batch.
+ *
+ * Returns the row id when this call recorded it, null for a replay.
+ */
+export async function recordUnapplied(
+  d1: D1Database,
+  input: {
+    orderId: string;
+    provider: string;
+    /** Charge id (or payment-link id when no charge id was reported). */
+    captureId: string;
+    amountSatang: number;
+    method?: string | null;
+    reason: string;
+    now?: string;
+  },
+): Promise<string | null> {
+  const { orderId, provider, captureId, reason } = input;
+  if (!captureId) throw new Error("recordUnapplied needs a capture id");
+  if (!Number.isInteger(input.amountSatang) || input.amountSatang < 0) {
+    throw new Error("recordUnapplied needs a non-negative integer amount");
+  }
+  const now = input.now ?? new Date().toISOString();
+  const id = `ptx_${nanoid()}`;
+  const notYet = `NOT EXISTS (SELECT 1 FROM shop_payment_transactions
+      WHERE provider = ?2 AND provider_charge_id = ?3
+        AND status IN ('succeeded', 'unapplied'))`;
+  await d1.batch([
+    // 1. The attempt the money landed on becomes the unapplied row.
+    d1
+      .prepare(
+        `UPDATE shop_payment_transactions
+            SET status = 'unapplied', provider_charge_id = ?3,
+                amount_satang = ?4, method = COALESCE(?6, method),
+                note = ?5, processed_at = ?7, updated_at = ?7,
+                resolved_at = NULL, resolved_by = NULL, resolution_note = NULL
+          WHERE id = (SELECT id FROM shop_payment_transactions
+                       WHERE order_id = ?1 AND provider = ?2
+                         AND status IN ('pending', 'cancelled', 'failed')
+                         AND (provider_ref = ?3 OR provider_charge_id = ?3)
+                       ORDER BY created_at DESC LIMIT 1)
+            AND ${notYet}`,
+      )
+      .bind(
+        orderId,
+        provider,
+        captureId,
+        input.amountSatang,
+        reason,
+        input.method ?? null,
+        now,
+      ),
+    // 2. Otherwise a new row.
+    d1
+      .prepare(
+        `INSERT INTO shop_payment_transactions
+           (id, order_id, kind, provider, method, provider_ref,
+            provider_charge_id, reference, status, amount_satang, currency,
+            note, created_at, processed_at, updated_at)
+         SELECT ?8, o.id, 'charge', ?2, ?6, ?3, ?3, o.order_number,
+                'unapplied', ?4, 'THB', ?5, ?7, ?7, ?7
+           FROM shop_orders o
+          WHERE o.id = ?1 AND ${notYet}
+         ON CONFLICT DO NOTHING`,
+      )
+      .bind(
+        orderId,
+        provider,
+        captureId,
+        input.amountSatang,
+        reason,
+        input.method ?? null,
+        now,
+        id,
+      ),
+    // 3. The order changed for an ERP (contract: updated_at bumps on
+    //    every change) — only when this call recorded the row.
+    d1
+      .prepare(
+        `UPDATE shop_orders SET updated_at = ?3
+          WHERE id = ?1 AND EXISTS (SELECT 1 FROM shop_payment_transactions
+                 WHERE order_id = ?1 AND provider_charge_id = ?2
+                   AND status = 'unapplied' AND processed_at = ?3)`,
+      )
+      .bind(orderId, captureId, now),
+  ]);
+  const row = await d1
+    .prepare(
+      `SELECT id FROM shop_payment_transactions
+        WHERE order_id = ?1 AND provider = ?2 AND provider_charge_id = ?3
+          AND status = 'unapplied' AND processed_at = ?4`,
+    )
+    .bind(orderId, provider, captureId, now)
+    .first<{ id: string }>();
+  return row?.id ?? null;
+}
+
+/** Is this capture already in the ledger as money (succeeded / unapplied)? */
+export async function hasCapture(
+  d1: D1Database,
+  input: { orderId: string; provider: string; captureId: string },
+): Promise<boolean> {
+  if (!input.captureId) return false;
+  const row = await d1
+    .prepare(
+      `SELECT 1 AS hit FROM shop_payment_transactions
+        WHERE order_id = ?1 AND provider = ?2
+          AND status IN ('succeeded', 'unapplied')
+          AND (provider_charge_id = ?3 OR provider_ref = ?3)
+        LIMIT 1`,
+    )
+    .bind(input.orderId, input.provider, input.captureId)
+    .first();
+  return Boolean(row);
+}
+
+/**
+ * The real charge id behind a settled payment link became known (the
+ * order and its succeeded row still hold the link id). Swap it in on
+ * both, together — refunds need the charge id. Only on a fully `paid`
+ * order still pointing at the link.
+ */
+export async function adoptCaptureId(
+  d1: D1Database,
+  input: { orderId: string; fromRef: string; chargeId: string },
+): Promise<void> {
+  const now = new Date().toISOString();
+  await d1.batch([
+    d1
+      .prepare(
+        `UPDATE shop_payment_transactions
+            SET provider_charge_id = ?3, updated_at = ?4
+          WHERE order_id = ?1 AND status = 'succeeded'
+            AND provider_charge_id = ?2
+            AND EXISTS (SELECT 1 FROM shop_orders WHERE id = ?1
+                         AND financial_status = 'paid' AND provider_charge_id = ?2)`,
+      )
+      .bind(input.orderId, input.fromRef, input.chargeId, now),
+    d1
+      .prepare(
+        `UPDATE shop_orders SET provider_charge_id = ?3, updated_at = ?4
+          WHERE id = ?1 AND financial_status = 'paid' AND provider_charge_id = ?2`,
+      )
+      .bind(input.orderId, input.fromRef, input.chargeId, now),
+  ]);
+}
+
+/** Σ unresolved unapplied money on an order, in satang ("refund due"). */
+export async function unappliedSatang(
+  d1: D1Database,
+  orderId: string,
+): Promise<number> {
+  const row = await d1
+    .prepare(
+      `SELECT COALESCE(SUM(amount_satang), 0) AS total
+         FROM shop_payment_transactions
+        WHERE order_id = ?1 AND status = 'unapplied' AND resolved_at IS NULL`,
+    )
+    .bind(orderId)
+    .first<{ total: number }>();
+  return row?.total ?? 0;
+}
+
+/** Pure: does this order owe the customer money back? */
+export function isRefundDue(unappliedOpenSatang: number): boolean {
+  return unappliedOpenSatang > 0;
+}
+
+/**
+ * Mark an unapplied row resolved (refunded in the gateway dashboard,
+ * settled with the customer, …). Idempotent: an already-resolved row is
+ * left as is. Returns true when this call resolved it.
+ */
+export async function resolveUnapplied(
+  d1: D1Database,
+  input: {
+    orderId: string;
+    txId?: string;
+    /** Resolve by capture id instead (a matching gateway refund). */
+    captureId?: string;
+    provider?: string;
+    by: string;
+    note: string;
+  },
+): Promise<boolean> {
+  const now = new Date().toISOString();
+  const [res] = await d1.batch([
+    d1
+      .prepare(
+        `UPDATE shop_payment_transactions
+            SET resolved_at = ?4, resolved_by = ?5, resolution_note = ?6,
+                updated_at = ?4
+          WHERE order_id = ?1 AND status = 'unapplied' AND resolved_at IS NULL
+            AND ((?2 IS NOT NULL AND id = ?2)
+                 OR (?3 IS NOT NULL AND provider_charge_id = ?3
+                     AND (?7 IS NULL OR provider = ?7)))`,
+      )
+      .bind(
+        input.orderId,
+        input.txId ?? null,
+        input.captureId ?? null,
+        now,
+        input.by,
+        input.note.slice(0, 500),
+        input.provider ?? null,
+      ),
+    d1
+      .prepare(
+        `UPDATE shop_orders SET updated_at = ?2
+          WHERE id = ?1 AND EXISTS (SELECT 1 FROM shop_payment_transactions
+                 WHERE order_id = ?1 AND resolved_at = ?2)`,
+      )
+      .bind(input.orderId, now),
+  ]);
+  return ((res?.meta as { changes?: number } | undefined)?.changes ?? 0) > 0;
 }

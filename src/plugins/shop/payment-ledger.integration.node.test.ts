@@ -18,6 +18,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { d1Shim, migratedDatabase } from "$lib/server/testing/sqlite-d1";
 import { OrderService } from "./order-service";
 import {
+  isRefundDue,
+  recordUnapplied,
+  resolveUnapplied,
+  unappliedSatang,
   markAttemptFailed,
   methodFromBeamPayload,
   methodFromBeamType,
@@ -575,5 +579,88 @@ describe("method mapping", () => {
     );
     expect(methodFromBeamPayload({ chargeId: "x" })).toBeNull();
     expect(methodFromBeamPayload(null)).toBeNull();
+  });
+});
+
+describe("unapplied rows (0059)", () => {
+  it("the attempt the money landed on becomes the unapplied row; a replay records nothing", async () => {
+    seedOrder(sqlite, "un1");
+    await svc().attachProviderCharge({
+      orderId: "un1",
+      providerChargeId: "ch_un1",
+      providerName: "beam",
+    });
+    const first = await recordUnapplied(d1, {
+      orderId: "un1",
+      provider: "beam",
+      captureId: "ch_un1",
+      amountSatang: 100,
+      reason: "unapplied: amount 100 != order total 25000",
+    });
+    expect(first).toMatch(/^ptx_/);
+    const replay = await recordUnapplied(d1, {
+      orderId: "un1",
+      provider: "beam",
+      captureId: "ch_un1",
+      amountSatang: 100,
+      reason: "again",
+    });
+    expect(replay).toBeNull();
+    expect(txRows("un1").map((r) => [r.status, r.amount_satang])).toEqual([
+      ["unapplied", 100],
+    ]);
+    expect(await unappliedSatang(d1, "un1")).toBe(100);
+    expect(order("un1").financial_status).toBe("pending");
+  });
+
+  it("a capture already booked as succeeded can never also be unapplied", async () => {
+    seedOrder(sqlite, "un2");
+    await svc().attachProviderCharge({
+      orderId: "un2",
+      providerChargeId: "ch_un2",
+      providerName: "beam",
+    });
+    await svc().markPaid({ orderId: "un2", providerChargeId: "ch_un2" });
+    expect(
+      await recordUnapplied(d1, {
+        orderId: "un2",
+        provider: "beam",
+        captureId: "ch_un2",
+        amountSatang: 25000,
+        reason: "x",
+      }),
+    ).toBeNull();
+    expect(txRows("un2").map((r) => r.status)).toEqual(["succeeded"]);
+  });
+
+  it("resolve by capture id clears refund-due; integers only", async () => {
+    seedOrder(sqlite, "un3", { financial: "cancelled" });
+    await recordUnapplied(d1, {
+      orderId: "un3",
+      provider: "beam",
+      captureId: "ch_un3",
+      amountSatang: 25000,
+      reason: "paid after cancel",
+    });
+    expect(isRefundDue(await unappliedSatang(d1, "un3"))).toBe(true);
+    expect(
+      await resolveUnapplied(d1, {
+        orderId: "un3",
+        captureId: "ch_un3",
+        provider: "beam",
+        by: "u1",
+        note: "refunded",
+      }),
+    ).toBe(true);
+    expect(isRefundDue(await unappliedSatang(d1, "un3"))).toBe(false);
+    await expect(
+      recordUnapplied(d1, {
+        orderId: "un3",
+        provider: "beam",
+        captureId: "ch_x",
+        amountSatang: 1.5,
+        reason: "x",
+      }),
+    ).rejects.toThrow(/integer/);
   });
 });

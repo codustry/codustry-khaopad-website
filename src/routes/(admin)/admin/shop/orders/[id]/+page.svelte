@@ -7,6 +7,7 @@
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import { CARRIERS, carrierLabel, trackingUrl } from '$plugins/shop/carriers';
 	import type { PageData, ActionData } from './$types';
+	import PaymentsCard from './PaymentsCard.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const order = $derived(data.order);
@@ -263,6 +264,13 @@
 			</div>
 		{/if}
 	</section>
+
+	<PaymentsCard
+		payments={data.payments}
+		events={data.paymentEvents}
+		unappliedSatang={data.unappliedSatang}
+		error={form && 'paymentError' in form ? (form.paymentError as string) : null}
+	/>
 
 	{#if shippingAddress}
 		<section class="rounded-lg border border-border p-4 text-sm">
