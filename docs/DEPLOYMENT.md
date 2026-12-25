@@ -174,6 +174,8 @@ binding = "SLIP_BUCKET"
 bucket_name = "khaopad-slips"   # no public access, no custom domain
 ```
 
+**Customer uploads.** With **Customers can send slips** on, the order page of a pending direct-PromptPay order shows the QR, the amount, the time left on the stock hold and a slip upload. Access follows the order page (the buyer, the order email, or the browser that placed it). Limits: JPEG, PNG or WebP, at most 5 MB (checked from the file's bytes); 10 uploads per hour per IP and 6 per hour per order (`SHOP_RATE_LIMITS=off` disables them). The browser reads the slip's QR (BarcodeDetector, else a small decoder loaded on demand) and re-encodes the photo as a JPEG at most 1600 px wide, which strips location data. Neither step is trusted: a slip without a readable QR still uploads and waits for staff. Customers see only "checking", "already used", "not accepted" (with the shop's message) or paid, never the provider's findings.
+
 Images are served only to admins, with `Cache-Control: private, no-store`. They are deleted after the retention period (default 365 days, 30–1825) by the shop cron sweep, so schedule `/api/shop/cron/sweep` (see `CRON_SECRET` below). Staff can also delete one image at once from the review queue (for a deletion request). The check row stays after deletion, so the transaction reference keeps blocking reuse. The provider's raw answer is never stored.
 
 ## Monitoring
