@@ -414,6 +414,9 @@ export async function serializeOrders(
         // its meaning (total − refunded) for existing consumers.
         paid_satang: paidLedger,
         unapplied_satang: unappliedOpen,
+        // 0061 (PR 7): the part of shipping_satang that is the
+        // cash-on-delivery fee. 0 for every other order.
+        cod_fee_satang: o.codFeeSatang ?? 0,
       },
       discount:
         o.discountCodeSnapshot || disc

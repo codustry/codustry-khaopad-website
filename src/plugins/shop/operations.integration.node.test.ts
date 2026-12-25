@@ -496,6 +496,7 @@ function fakeOrder(): OrderWithItems {
     cartId: null,
     discountId: null,
     paymentMethod: null,
+    codFeeSatang: 0,
     attributionJson: null,
     items: [
       {

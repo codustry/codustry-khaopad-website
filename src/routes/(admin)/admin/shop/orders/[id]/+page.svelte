@@ -102,8 +102,13 @@
 	// ── State ───────────────────────────────────────────────────────
 	const isPending = $derived(order.financialStatus === 'pending');
 	const isCancelled = $derived(order.status === 'cancelled');
-	const canFulfil = $derived(order.status === 'paid');
-	const canDeliver = $derived(order.status === 'fulfilled');
+	// Cash on delivery ships before it is paid (PR 7).
+	const canFulfil = $derived(
+		order.status === 'paid' || (!!data.cod?.unpaid && order.fulfillmentStatus === 'unfulfilled')
+	);
+	const canDeliver = $derived(
+		order.status === 'fulfilled' || (!!data.cod?.unpaid && order.fulfillmentStatus === 'fulfilled')
+	);
 	const canRefund = $derived(
 		order.paidAt !== null && data.refundableSatang > 0 && Boolean(order.providerChargeId)
 	);
@@ -533,6 +538,42 @@
 				{/if}
 			</Card>
 
+			{#if data.cod?.unpaid || (form && 'codCancelled' in form && form.codCancelled)}
+				<Card title={m.shop_cod_admin_title()}>
+					{#if data.cod?.unpaid}
+						<!-- PR 7: cash on delivery ships first; the cash is recorded when
+						     the courier brings it back (Payments card, or the Admin API). -->
+						<div class="space-y-2 text-sm" role="note">
+							<p class="text-xs text-muted-foreground">
+								{m.shop_cod_admin_note({ amount: money(order.totalSatang) })}
+								{#if data.cod.feeSatang > 0}
+									{m.shop_cod_admin_fee({ fee: money(data.cod.feeSatang) })}
+								{/if}
+							</p>
+							<details>
+								<summary
+									class="inline-flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden"
+								>
+									{m.shop_cod_cancel_open()}
+								</summary>
+								<form method="POST" action="?/cancelCod" use:enhance class="mt-2 space-y-2">
+									<Label for="codCancelReason" class="text-xs">{m.shop_cod_cancel_label()}</Label>
+									<Input id="codCancelReason" name="reason" maxlength={300} required />
+									<p class="text-xs text-muted-foreground">{m.shop_cod_cancel_help()}</p>
+									<Button type="submit" size="sm" variant="outline">{m.shop_cod_cancel_submit()}</Button>
+								</form>
+							</details>
+							{#if form && 'codError' in form && form.codError}
+								<p role="alert" class="text-xs text-[color:var(--admin-critical-text)]">{form.codError}</p>
+							{/if}
+						</div>
+					{/if}
+					{#if form && 'codCancelled' in form && form.codCancelled}
+						<p role="status" class="text-sm text-muted-foreground">{m.shop_cod_cancel_done()}</p>
+					{/if}
+				</Card>
+			{/if}
+
 			<PaymentsCard
 				payments={data.payments}
 				events={data.paymentEvents}
@@ -548,7 +589,12 @@
 						orderNumber={order.orderNumber}
 						totalSatang={order.totalSatang}
 						nonce={data.recordPaymentNonce}
-						defaultMethod={order.providerName === 'promptpay_direct' ? 'promptpay' : 'bank_transfer'}
+						defaultMethod={order.providerName === 'promptpay_direct'
+							? 'promptpay'
+							: data.cod
+								? 'cod'
+								: 'bank_transfer'}
+						allowCod={!!data.cod}
 						error={form && 'recordError' in form ? (form.recordError as string) : null}
 					/>
 				{/if}

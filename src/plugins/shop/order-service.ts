@@ -198,6 +198,8 @@ export type CreateOrderFromCartInput = {
   cartId: string;
   email: string;
   providerName: string;
+  /** PR 7: the COD fee already included in `shippingSatang`. */
+  codFeeSatang?: number;
   shippingAddress?: OrderAddress | null;
   billingAddress?: OrderAddress | null;
   shippingSatang?: number;
@@ -666,6 +668,7 @@ export class OrderService {
           taxSatang,
           taxIncludedSatang: input.taxIncludedSatang ?? 0,
           taxMode: input.taxMode ?? "exclusive",
+          codFeeSatang: input.codFeeSatang ?? 0,
           discountSatang,
           totalSatang,
           shippingAddressJson: input.shippingAddress
@@ -1315,7 +1318,10 @@ export class OrderService {
       this.d1
         .prepare(
           `UPDATE shop_orders
-           SET status = 'paid',
+           SET status = CASE fulfillment_status
+                 WHEN 'delivered' THEN 'delivered'
+                 WHEN 'fulfilled' THEN 'fulfilled'
+                 ELSE 'paid' END,
                financial_status = 'paid',
                provider_charge_id = ?1,
                paid_at = ?2,
@@ -1790,6 +1796,10 @@ export class OrderService {
           sql`NOT EXISTS (SELECT 1 FROM shop_slip_checks sc
                 WHERE sc.order_id = ${shopOrders.id}
                   AND sc.status IN ('needs_review','mismatch'))`,
+          // PR 7: a cash-on-delivery order is unpaid until the courier
+          // brings the cash back, often after it shipped. Staff cancel a
+          // refused parcel by hand; the sweep never does.
+          sql`COALESCE(${shopOrders.providerName}, '') <> 'cod'`,
         ),
       )
       .limit(opts.limit ?? 50)
@@ -2143,7 +2153,11 @@ export class OrderService {
              updated_at = ?1
          WHERE id = ?2
            AND fulfillment_status = 'unfulfilled'
-           AND financial_status IN ('paid', 'partially_refunded')`,
+           AND (financial_status IN ('paid', 'partially_refunded')
+                -- PR 7: cash on delivery ships before it is paid
+                -- (cod.ts canFulfilUnpaid). Every other unpaid order
+                -- is still refused.
+                OR (financial_status = 'pending' AND provider_name = 'cod'))`,
       )
       .bind(nowIso, orderId)
       .run();
@@ -2234,7 +2248,8 @@ export class OrderService {
              updated_at = ?1
          WHERE id = ?2
            AND fulfillment_status = 'fulfilled'
-           AND financial_status IN ('paid', 'partially_refunded')`,
+           AND (financial_status IN ('paid', 'partially_refunded')
+                OR (financial_status = 'pending' AND provider_name = 'cod'))`,
       )
       .bind(nowIso, orderId)
       .run();

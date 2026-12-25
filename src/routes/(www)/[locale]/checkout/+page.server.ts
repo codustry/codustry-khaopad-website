@@ -19,6 +19,7 @@ import {
 import { listAddresses } from "$lib/server/account";
 import { promptpayDirectProblem } from "$plugins/shop/promptpay-direct";
 import { readPromptpayDirectSettings } from "$plugins/shop/promptpay-direct.server";
+import { readCodSettings } from "$plugins/shop/cod.server";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -47,6 +48,7 @@ export const load: PageServerLoad = async ({
   await applyPendingDiscount(env.DB, cookies, cart, subtotal, locals.user);
   const discount = await appliedDiscount(env.DB, cart, subtotal, locals.user);
   const ppd = await readPromptpayDirectSettings(env.DB);
+  const cod = await readCodSettings(env.DB);
   return {
     discount,
     cart: {
@@ -76,6 +78,15 @@ export const load: PageServerLoad = async ({
       promptpayDirectProblem(ppd) === null
         ? { accountName: ppd.accountName }
         : null,
+    // PR 7: cash on delivery. A display hint only: checkout/start
+    // re-checks the zone and the cap against its own totals.
+    cod: cod.enabled
+      ? {
+          feeSatang: cod.feeSatang,
+          maxOrderSatang: cod.maxOrderSatang,
+          allowedZones: cod.allowedZones,
+        }
+      : null,
     // v3.17 D1: saved addresses prefill for signed-in customers.
     // Default-first ordering (listAddresses) — [0] is the prefill.
     savedAddresses: locals.user

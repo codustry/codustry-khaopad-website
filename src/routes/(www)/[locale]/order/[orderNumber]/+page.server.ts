@@ -42,6 +42,7 @@ import {
   precheckSlipUpload,
 } from "$plugins/shop/slip-upload.server";
 import type { BackgroundPlatform } from "$lib/server/background";
+import { COD_PROVIDER } from "$plugins/shop/cod";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -209,6 +210,7 @@ export const load: PageServerLoad = async ({
       email: order.email,
       subtotalSatang: order.subtotalSatang,
       shippingSatang: order.shippingSatang,
+      codFeeSatang: order.codFeeSatang ?? 0,
       taxSatang: order.taxSatang,
       discountSatang: order.discountSatang,
       totalSatang: order.totalSatang,
@@ -240,6 +242,8 @@ export const load: PageServerLoad = async ({
         }
       : null,
     isDirectTransfer: direct,
+    // PR 7: cash on delivery: nothing to pay online, no retry button.
+    isCod: order.providerName === COD_PROVIDER,
     slip,
     // Echoed into the upload form: the action URL drops the page's query.
     accessEmail: url.searchParams.get("email"),

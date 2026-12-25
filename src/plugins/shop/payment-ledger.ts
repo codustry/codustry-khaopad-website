@@ -196,6 +196,11 @@ export type ManualPaymentInput = {
   reference: string | null;
   note: string | null;
   createdBy: string;
+  /**
+   * Ledger `provider` of the row. Default "manual"; a cash-on-delivery
+   * collection is "cod" (PR 7), so the order keeps its COD identity.
+   */
+  provider?: string;
 };
 
 /** The order's provider_charge_id for a manual payment. */
@@ -231,7 +236,7 @@ export function settleStatements(
              (id, order_id, kind, provider, method, provider_ref,
               provider_charge_id, reference, status, amount_satang, currency,
               created_by, note, created_at, processed_at, updated_at)
-           SELECT ?4, o.id, 'manual', 'manual', ?5, NULL, ?2, ?6,
+           SELECT ?4, o.id, 'manual', ?10, ?5, NULL, ?2, ?6,
                   'succeeded', ?7, 'THB', ?8, ?9, ?3, ?3, ?3
              FROM shop_orders o
             WHERE o.id = ?1
@@ -249,6 +254,7 @@ export function settleStatements(
           manual.amountSatang,
           manual.createdBy,
           manual.note,
+          manual.provider ?? "manual",
         )
     : null;
   return [
@@ -263,6 +269,9 @@ export function settleStatements(
                 SELECT id FROM shop_payment_transactions
                  WHERE order_id = ?1 AND kind = 'charge'
                    AND status IN ('pending', 'cancelled', 'failed')
+                   -- A hand-recorded payment never turns a gateway
+                   -- attempt into the payment: it inserts its own row.
+                   AND ?7 = 0
                    AND (?5 IS NULL OR provider = ?5)
                    AND ((?2 <> '' AND (provider_ref = ?2 OR provider_charge_id = ?2))
                         OR provider_ref = ?4)
@@ -271,7 +280,15 @@ export function settleStatements(
                  LIMIT 1)
             AND ${FLIPPED_GUARD}`,
       )
-      .bind(orderId, providerChargeId, now, previousRef, provider, method),
+      .bind(
+        orderId,
+        providerChargeId,
+        now,
+        previousRef,
+        provider,
+        method,
+        manual ? 1 : 0,
+      ),
     insertManual ??
       d1
         .prepare(

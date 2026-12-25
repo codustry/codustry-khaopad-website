@@ -286,7 +286,13 @@ describe("#158 — server-side shipping quotes", () => {
       subtotalSatang: 25000,
     });
     expect(quotes).toEqual([
-      { methodId: "method-flat", name: "Standard", amountSatang: 5000 },
+      {
+        methodId: "method-flat",
+        name: "Standard",
+        amountSatang: 5000,
+        // PR 7: the matched zone, so COD can be limited to zones.
+        zoneId: "zone-1",
+      },
     ]);
   });
 

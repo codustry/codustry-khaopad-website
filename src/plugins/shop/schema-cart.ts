@@ -284,6 +284,10 @@ export const shopOrders = sqliteTable(
     // row by markPaid. NULL while unpaid, and when the gateway did not
     // say (a hosted page where the customer picked the method).
     paymentMethod: text("payment_method"),
+    // ── Cash on delivery (0061) ──
+    // The part of shippingSatang that is the COD fee; 0 otherwise.
+    // Informational: the total formula does not change.
+    codFeeSatang: integer("cod_fee_satang").notNull().default(0),
     // ── Attribution (0053) ──
     // Snapshot of the cart's attribution at checkout, plus the discount
     // code used (JSON, OrderAttribution shape). NULL when the visitor

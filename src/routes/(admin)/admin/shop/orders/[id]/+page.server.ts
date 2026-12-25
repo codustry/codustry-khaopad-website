@@ -45,6 +45,8 @@ import {
 import { shopOrders, shopPaymentTransactions } from "$plugins/shop/schema-cart";
 import { settleBeamPayment } from "$plugins/shop/beam-settle.server";
 import { isOfflineProvider } from "$plugins/shop/promptpay-direct";
+import { COD_METHOD, COD_PROVIDER, canFulfilUnpaid } from "$plugins/shop/cod";
+import { recordCodCollection } from "$plugins/shop/cod.server";
 import { eq } from "drizzle-orm";
 import {
   listOrderPaymentEvents,
@@ -150,6 +152,14 @@ export const load: PageServerLoad = async ({
     // PR 4: "Record payment" dedupe nonce, minted per render — a double
     // submit records one payment, never two.
     recordPaymentNonce: nanoid(),
+    // PR 7: cash on delivery ships before it is paid.
+    cod:
+      order.providerName === COD_PROVIDER
+        ? {
+            unpaid: canFulfilUnpaid(order),
+            feeSatang: order.codFeeSatang ?? 0,
+          }
+        : null,
     slipsWaiting,
     // Refunds of offline payments send no money (see promptpay-direct).
     offlineRefund: isOfflineProvider(order.providerName),
@@ -318,7 +328,7 @@ export const actions: Actions = {
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(nonce)) {
       return fail(400, { recordError: m.shop_record_reload() });
     }
-    if (!RECORDABLE_METHODS.has(method)) {
+    if (!RECORDABLE_METHODS.has(method) && method !== COD_METHOD) {
       return fail(400, { recordError: m.shop_record_pick_method() });
     }
     const amount = parseBahtToSatang(amountStr);
@@ -333,6 +343,53 @@ export const actions: Actions = {
       .where(eq(shopOrders.id, params.id))
       .get();
     if (!order) throw error(404, "Order not found");
+
+    // PR 7: cash collected by the courier. Same rules (pending, exact
+    // total), recorded through the shared COD path so the Admin API and
+    // this form can never record the same collection differently.
+    if (method === COD_METHOD) {
+      if (order.providerName !== COD_PROVIDER) {
+        return fail(400, { recordError: m.shop_cod_record_not_cod() });
+      }
+      const res = await recordCodCollection(
+        {
+          env,
+          content: locals.content,
+          url,
+          request,
+          platform: platform as BackgroundPlatform | undefined,
+        },
+        {
+          order,
+          sourceRef: `staff:${nonce}`,
+          amountSatang: amount,
+          reference,
+          note,
+          createdBy: locals.user.id,
+          via: "staff",
+        },
+      );
+      if (!res.ok) {
+        if (res.reason === "amount_mismatch") {
+          return fail(400, {
+            recordError: m.shop_record_amount_mismatch({
+              total: (order.totalSatang / 100).toFixed(2),
+            }),
+          });
+        }
+        return fail(409, { recordError: m.shop_record_not_pending() });
+      }
+      if (res.created) {
+        await logAudit(
+          env.DB,
+          locals.user.id,
+          "order.payment_recorded",
+          order.id,
+          { transactionId: res.txId, method, amountSatang: amount, reference },
+        );
+      }
+      return { paymentRecorded: true };
+    }
 
     const txId = await manualTxId(order.id, nonce);
     const alreadyRecorded = async () =>
@@ -475,7 +532,8 @@ export const actions: Actions = {
     });
     if (!fulfillment) {
       return fail(400, {
-        error: "Order is not in a fulfillable state (must be paid).",
+        error:
+          "Order is not in a fulfillable state (must be paid, or cash on delivery).",
       });
     }
     await logAudit(env.DB, locals.user.id, "order.fulfilled", params.id, {
@@ -491,6 +549,45 @@ export const actions: Actions = {
       if (sent) await svc.markFulfillmentNotified(fulfillment.id);
     }
     return { success: true, message: "Marked fulfilled" };
+  },
+
+  /**
+   * PR 7: the courier could not collect (parcel refused or lost). Only an
+   * unpaid COD order; releases its held stock like any cancellation.
+   * Admin+, reason required, audit-logged.
+   */
+  cancelCod: async ({ request, locals, platform, params }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "admin"))
+      return fail(403, { codError: "Forbidden" });
+    const env = platform?.env;
+    if (!env) return fail(503, { codError: "Platform not ready" });
+    const fd = await request.formData();
+    const reason = String(fd.get("reason") ?? "")
+      .trim()
+      .slice(0, 300);
+    if (!reason) return fail(400, { codError: m.shop_cod_cancel_reason() });
+    const order = await drizzle(env.DB)
+      .select()
+      .from(shopOrders)
+      .where(eq(shopOrders.id, params.id))
+      .get();
+    if (!order) throw error(404, "Order not found");
+    if (!canFulfilUnpaid(order)) {
+      return fail(409, { codError: m.shop_cod_cancel_not_open() });
+    }
+    const svc = orderServiceWithEvents(env.DB, locals.content, platform);
+    const cancelled = await svc.markCancelled({
+      orderId: order.id,
+      reason: `Cash on delivery not collected: ${reason}`,
+    });
+    if (!cancelled) {
+      return fail(409, { codError: m.shop_cod_cancel_not_open() });
+    }
+    await logAudit(env.DB, locals.user.id, "order.cod_cancelled", order.id, {
+      reason,
+    });
+    return { codCancelled: true };
   },
 
   deliver: async ({ locals, platform, params }) => {
