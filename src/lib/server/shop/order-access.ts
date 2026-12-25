@@ -29,6 +29,7 @@
 import type { Cookies } from "@sveltejs/kit";
 import { hasRole } from "$lib/server/auth/permissions";
 import type { AuthUser } from "$lib/server/auth/types";
+import { COD_PROVIDER } from "$plugins/shop/cod";
 import {
   SHOP_RATE_LIMITS,
   hitRateLimit,
@@ -72,6 +73,18 @@ export async function verifyOrderAccessToken(
 /** Orders a pay link opens: still awaiting payment. */
 export function payLinkUsable(order: { financialStatus: string }): boolean {
   return order.financialStatus === "pending";
+}
+
+/**
+ * Orders staff are offered a pay link for: awaiting payment AND payable
+ * online. Cash on delivery is paid to the courier, so its order page has
+ * nothing to pay and a link would be a dead end.
+ */
+export function payLinkOffered(order: {
+  financialStatus: string;
+  providerName?: string | null;
+}): boolean {
+  return payLinkUsable(order) && order.providerName !== COD_PROVIDER;
 }
 
 /**
