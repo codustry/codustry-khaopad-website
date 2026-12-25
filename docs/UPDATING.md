@@ -226,6 +226,14 @@ Engine contributors follow **expand/contract** for every migration:
   - Add indexes.
   - Backfill data in a way that old code ignores.
   - Code in release N must work whether or not the backfill is complete.
+  - A backfill in a migration runs once, but the previous release keeps
+    writing rows in the old shape after it: between the migration step
+    and the new Worker going live, and after a code rollback. Release N
+    must also handle those rows when it meets them (repair them lazily,
+    as `repairUnledgeredPaidOrders` and `adoptLegacyBackInStock` do).
+  - A backfill is one statement under D1's 30-second limit. Never use a
+    per-row correlated subquery on a column with no index; compute it
+    once with `GROUP BY` and join it.
 - **Switch** (release N or later): code starts reading and writing the new
   shape. Old columns keep being written while any supported previous
   release still reads them.

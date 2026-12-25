@@ -66,12 +66,7 @@ SELECT
     CASE WHEN o.`external_source` IS NOT NULL THEN 'external' ELSE 'unknown' END),
   NULL,
   NULLIF(o.`provider_charge_id`, ''),
-  CASE WHEN EXISTS (
-      SELECT 1 FROM `shop_orders` o2
-      WHERE o2.`provider_charge_id` = o.`provider_charge_id`
-        AND COALESCE(o2.`provider_name`, '') = COALESCE(o.`provider_name`, '')
-        AND o2.`paid_at` IS NOT NULL
-        AND o2.`id` < o.`id`)
+  CASE WHEN f.`first_id` < o.`id`
     THEN NULL ELSE NULLIF(o.`provider_charge_id`, '') END,
   CASE WHEN o.`external_source` IS NOT NULL
     THEN o.`external_source` || ':' || COALESCE(o.`external_id`, '')
@@ -84,6 +79,21 @@ SELECT
   o.`paid_at`,
   o.`paid_at`
 FROM `shop_orders` o
+-- The oldest paid order per (provider, charge id), worked out once with
+-- a GROUP BY. A correlated "is there an older order with this charge"
+-- subquery per row has no index to use (shop_orders.provider_charge_id
+-- is not indexed), so it grows with the square of the order count and
+-- passes D1's 30 s statement limit at a few tens of thousands of paid
+-- orders.
+LEFT JOIN (
+  SELECT `provider_charge_id` AS `charge_id`,
+         COALESCE(`provider_name`, '') AS `provider_key`,
+         MIN(`id`) AS `first_id`
+    FROM `shop_orders`
+   WHERE `paid_at` IS NOT NULL AND `provider_charge_id` IS NOT NULL
+   GROUP BY `provider_charge_id`, COALESCE(`provider_name`, '')
+) f ON f.`charge_id` = o.`provider_charge_id`
+   AND f.`provider_key` = COALESCE(o.`provider_name`, '')
 WHERE o.`paid_at` IS NOT NULL AND o.`total_satang` >= 0;
 --> statement-breakpoint
 CREATE INDEX `shop_payment_tx_order_idx` ON `shop_payment_transactions` (`order_id`, `created_at`);

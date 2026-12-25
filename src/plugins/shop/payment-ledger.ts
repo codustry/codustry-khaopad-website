@@ -361,11 +361,118 @@ export async function markAttemptFailed(
   return ((res.meta as { changes?: number } | undefined)?.changes ?? 0) > 0;
 }
 
+// ─── Orders paid without a ledger row ───────────────────────
+
+/**
+ * A paid order with no succeeded row. Current code can't produce one:
+ * every write that sets `paid_at` writes the succeeded row in the same
+ * batch. Code from before 0058 can. Publish applies migrations before
+ * the new Worker is live, and a rollback restores the old code but not
+ * the schema, so the old markPaid can run against the migrated schema
+ * after the 0058 backfill. It sets paid_at and writes no ledger row.
+ */
+const UNLEDGERED_PAID = `o.paid_at IS NOT NULL AND o.total_satang >= 0
+  AND NOT EXISTS (SELECT 1 FROM shop_payment_transactions t
+                   WHERE t.order_id = o.id AND t.status = 'succeeded')`;
+
+/**
+ * Give each of these orders that was paid without a ledger row its one
+ * succeeded row, built from the order's own columns exactly as the 0058
+ * backfill does. Any attempt still pending on it is closed. Idempotent:
+ * the insert re-checks "no succeeded row" itself, so a concurrent or
+ * repeated call adds nothing. A charge id another succeeded/unapplied
+ * row already holds is left off, so the unique index can't fail it.
+ *
+ * Called by the readers below before they read, so the admin order page
+ * and the Admin API never show a paid order with no payment. One cheap
+ * indexed read when there is nothing to repair; best-effort: a failure
+ * is logged and the read goes on.
+ *
+ * Returns the number of orders repaired.
+ */
+export async function repairUnledgeredPaidOrders(
+  d1: D1Database,
+  orderIds: string[],
+  now: string = new Date().toISOString(),
+): Promise<number> {
+  const ids = [...new Set(orderIds)];
+  if (ids.length === 0) return 0;
+  try {
+    const { results } = await d1
+      .prepare(
+        `SELECT o.id AS id FROM shop_orders o
+          WHERE o.id IN (SELECT value FROM json_each(?1))
+            AND ${UNLEDGERED_PAID}`,
+      )
+      .bind(JSON.stringify(ids))
+      .all<{ id: string }>();
+    const todo = (results ?? []).map((r) => r.id);
+    if (todo.length === 0) return 0;
+    const provider = `COALESCE(o.provider_name,
+        CASE WHEN o.external_source IS NOT NULL THEN 'external' ELSE 'unknown' END)`;
+    const statements: D1PreparedStatement[] = [];
+    for (const id of todo) {
+      statements.push(
+        d1
+          .prepare(
+            `UPDATE shop_payment_transactions
+                SET status = 'cancelled', processed_at = ?2, updated_at = ?2
+              WHERE order_id = ?1 AND status = 'pending'
+                AND EXISTS (SELECT 1 FROM shop_orders o
+                             WHERE o.id = ?1 AND ${UNLEDGERED_PAID})`,
+          )
+          .bind(id, now),
+        d1
+          .prepare(
+            `INSERT INTO shop_payment_transactions
+               (id, order_id, kind, provider, method, provider_ref,
+                provider_charge_id, reference, status, amount_satang, currency,
+                note, created_at, processed_at, updated_at)
+             SELECT ?3, o.id,
+                    CASE WHEN o.external_source IS NOT NULL AND o.provider_name IS NULL
+                      THEN 'external' ELSE 'charge' END,
+                    ${provider},
+                    NULL,
+                    NULLIF(o.provider_charge_id, ''),
+                    CASE WHEN EXISTS (
+                        SELECT 1 FROM shop_payment_transactions t2
+                         WHERE t2.provider = ${provider}
+                           AND t2.provider_charge_id = o.provider_charge_id
+                           AND t2.status IN ('succeeded', 'unapplied'))
+                      THEN NULL ELSE NULLIF(o.provider_charge_id, '') END,
+                    CASE WHEN o.external_source IS NOT NULL
+                      THEN o.external_source || ':' || COALESCE(o.external_id, '')
+                      ELSE o.order_number END,
+                    'succeeded', o.total_satang, 'THB',
+                    'backfill (paid without a ledger row)',
+                    o.paid_at, o.paid_at, ?2
+               FROM shop_orders o
+              WHERE o.id = ?1 AND ${UNLEDGERED_PAID}`,
+          )
+          .bind(id, now, `ptx_rp_${nanoid()}`),
+      );
+    }
+    const res = await d1.batch(statements);
+    return res.filter(
+      (r, i) =>
+        i % 2 === 1 &&
+        ((r.meta as { changes?: number } | undefined)?.changes ?? 0) > 0,
+    ).length;
+  } catch (err) {
+    console.error(
+      "[shop.ledger] repairing paid orders without a ledger row failed:",
+      err instanceof Error ? err.message : err,
+    );
+    return 0;
+  }
+}
+
 /** Every ledger row of an order, oldest first. */
 export async function listOrderPayments(
   d1: D1Database,
   orderId: string,
 ): Promise<ShopPaymentTransaction[]> {
+  await repairUnledgeredPaidOrders(d1, [orderId]);
   return drizzle(d1)
     .select()
     .from(shopPaymentTransactions)
@@ -387,6 +494,7 @@ export async function listMoneyRows(
   orderIds: string[],
 ): Promise<ShopPaymentTransaction[]> {
   if (orderIds.length === 0) return [];
+  await repairUnledgeredPaidOrders(d1, orderIds);
   return drizzle(d1)
     .select()
     .from(shopPaymentTransactions)
@@ -408,6 +516,7 @@ export async function paidSatang(
   d1: D1Database,
   orderId: string,
 ): Promise<number> {
+  await repairUnledgeredPaidOrders(d1, [orderId]);
   const row = await drizzle(d1)
     .select({
       total: sql<number | null>`SUM(${shopPaymentTransactions.amountSatang})`,
