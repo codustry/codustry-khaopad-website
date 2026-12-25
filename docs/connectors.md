@@ -115,6 +115,26 @@ Admins can view and run connectors; only a super admin can disconnect.
 Connect, disconnect, pause, resume, capability changes, retry and
 dismiss are all written to the audit log (`connector.*`).
 
+## Connector webhooks
+
+A connector can own a webhook subscription (`webhooks.connector_id`)
+with `format: "event_v1"`: the thin, versioned body
+`{ id, type, created_at, api_version, data }`, where `data` holds ids
+and states only (receivers fetch the full record from the Admin API).
+`id` equals the `X-Khaopad-Event-Id` header. Events whose payload names
+the connector as `origin_connector` are never delivered to that
+connector's subscription. Disconnecting deletes the subscription.
+
+## Pairing codes
+
+A manifest with `auth: "pairing_code"` and `createPairing` gets a
+**Connect** button (super admins). The code is returned once in the
+action result and never stored. The remote side then calls
+`/api/v1/admin/connectors/{id}/activate`, `/deactivate` and `/health`
+with the key from the code (`connectors:self`: a key can only act on the
+connector it was issued for). See `docs/tonbab-sync.md` for the Tonbab
+flow.
+
 ## Code
 
 | File                                     | What it holds                                                    |

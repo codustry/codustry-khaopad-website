@@ -37,6 +37,10 @@ import {
 } from "$lib/server/sync/tonbab";
 import { OrderService } from "$plugins/shop/order-service";
 import { dispatchEvent } from "$lib/server/webhooks";
+import {
+  getActiveConnectorByKind,
+  patchConnector,
+} from "$lib/server/connectors/service";
 import type { RequestHandler } from "./$types";
 
 export const POST: RequestHandler = async ({ request, platform, locals }) => {
@@ -78,11 +82,30 @@ export const POST: RequestHandler = async ({ request, platform, locals }) => {
   // Transitions emit domain events through the core dispatcher —
   // fire-and-forget, same wiring as the Beam webhook. Every payload
   // carries `channel`, which is Tonbab's self-filter key.
+  // When the Tonbab connector is paired, events caused by this push
+  // carry its id as `origin_connector`, so they are never sent back to
+  // Tonbab (no echo).
+  const connector = await getActiveConnectorByKind(env.DB, "tonbab").catch(
+    () => null,
+  );
   const orderSvc = new OrderService(env.DB, {
     emitEvent: (event, payload) =>
-      background(platform, dispatchEvent(locals.content, { event, payload })),
+      background(
+        platform,
+        dispatchEvent(locals.content, {
+          event,
+          payload: connector
+            ? { ...payload, origin_connector: connector.id }
+            : payload,
+        }),
+      ),
   });
 
   const results = await processTonbabSync(env.DB, orderSvc, parsed.body);
+  if (connector) {
+    await patchConnector(env.DB, connector.id, {
+      lastInboundAt: new Date().toISOString(),
+    }).catch(() => {});
+  }
   return json({ ok: true, results });
 };
