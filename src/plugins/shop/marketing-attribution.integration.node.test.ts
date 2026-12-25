@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import type { Cookies } from "@sveltejs/kit";
 import { beforeEach, describe, expect, it } from "vitest";
 import { d1Shim, migratedDatabase } from "$lib/server/testing/sqlite-d1";
-import { CONSENT_COOKIE, serializeConsent } from "$lib/consent";
+import { CONSENT_COOKIE, emptyConsent, serializeConsent } from "$lib/consent";
 import { ATTRIBUTION_COOKIE } from "$lib/server/analytics/attribution";
 import { syncCartAttribution } from "$lib/server/shop/cart-attribution";
 import { CartService } from "./cart-service";
@@ -41,7 +41,10 @@ function cookiesFor(
   if (consent) {
     // cookies.get() returns the once-decoded value; the consent cookie
     // is stored URI-encoded, which parseConsent decodes.
-    jar.set(CONSENT_COOKIE, serializeConsent({ ts: NOW, v: 1, ...consent }));
+    jar.set(
+      CONSENT_COOKIE,
+      serializeConsent({ ...emptyConsent(), ts: NOW, ...consent }),
+    );
   }
   if (attr) jar.set(ATTRIBUTION_COOKIE, JSON.stringify(attr));
   return {
