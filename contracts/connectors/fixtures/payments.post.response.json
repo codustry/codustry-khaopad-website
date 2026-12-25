@@ -1,0 +1,131 @@
+{
+  "id": "ord_9xQe2LmP",
+  "order_number": "KHP-2026-00052",
+  "channel": "online_store",
+  "origin_connector": null,
+  "external_source": null,
+  "external_id": null,
+  "currency": "THB",
+  "email": "buyer@example.com",
+  "customer": {
+    "name": "สมชาย ใจดี",
+    "phone": "+66812345678",
+    "user_id": "usr_19dk"
+  },
+  "financial_status": "paid",
+  "fulfillment_status": "delivered",
+  "return_status": null,
+  "tax_mode": "inclusive",
+  "amounts": {
+    "subtotal_satang": 219000,
+    "discount_satang": 21900,
+    "shipping_satang": 11000,
+    "tax_satang": 0,
+    "tax_included_satang": 13614,
+    "total_satang": 208100,
+    "refunded_satang": 0,
+    "net_paid_satang": 208100,
+    "paid_satang": 208100,
+    "unapplied_satang": 0,
+    "cod_fee_satang": 6000
+  },
+  "discount": {
+    "code": "XMAS10",
+    "kind": "percentage",
+    "value": 10
+  },
+  "lines": [
+    {
+      "id": "oli_1",
+      "sku": "BT-TEE-M-BLK",
+      "variant_id": "var_a1",
+      "title": "Bactrack tee — M / Black",
+      "quantity": 2,
+      "unit_price_satang": 45000,
+      "line_subtotal_satang": 90000,
+      "discount_allocated_satang": 9000,
+      "line_tax_satang": 5299,
+      "taxable": true,
+      "requires_shipping": true
+    },
+    {
+      "id": "oli_2",
+      "sku": "BT-JKT-L",
+      "variant_id": "var_b7",
+      "title": "Trail jacket — L",
+      "quantity": 1,
+      "unit_price_satang": 129000,
+      "line_subtotal_satang": 129000,
+      "discount_allocated_satang": 12900,
+      "line_tax_satang": 7595,
+      "taxable": true,
+      "requires_shipping": true
+    }
+  ],
+  "tax_lines": [
+    {
+      "name": "VAT",
+      "rate_bps": 700,
+      "amount_satang": 13221,
+      "inclusive": true
+    }
+  ],
+  "shipping": {
+    "method": "Kerry Express",
+    "amount_satang": 11000,
+    "address": {
+      "name": "สมชาย ใจดี",
+      "line1": "99/1 ถ.สุขุมวิท",
+      "line2": null,
+      "district": "คลองเตย",
+      "province": "กรุงเทพมหานคร",
+      "postal_code": "10110",
+      "country": "TH",
+      "phone": "+66812345678"
+    },
+    "tax_satang": 720
+  },
+  "billing_address": null,
+  "tax_invoice_request": null,
+  "payment": {
+    "provider": "cod",
+    "charge_id": "manual:ptx_cod_5b1f0c2a9d8e7f6a5b4c3d2e",
+    "method": "cod",
+    "paid_at": "2026-12-26T10:02:11Z"
+  },
+  "payments": [
+    {
+      "id": "ptx_cod_5b1f0c2a9d8e7f6a5b4c3d2e",
+      "kind": "manual",
+      "provider": "cod",
+      "method": "cod",
+      "status": "succeeded",
+      "amount_satang": 208100,
+      "currency": "THB",
+      "fee_satang": null,
+      "provider_charge_id": "manual:ptx_cod_5b1f0c2a9d8e7f6a5b4c3d2e",
+      "reference": "tonbab:REM-2026-0042:KHP-2026-00052",
+      "settlement_ref": null,
+      "captured_at": "2026-12-26T10:02:11Z",
+      "created_at": "2026-12-26T10:02:11Z",
+      "resolved_at": null
+    }
+  ],
+  "fulfillments": [
+    {
+      "id": "ful_7Hc2pQ",
+      "carrier": "kerry",
+      "tracking_number": "KEX1234567890",
+      "fulfilled_at": "2026-12-25T09:15:00Z",
+      "line_ids": null
+    }
+  ],
+  "refunds": [],
+  "created_at": "2026-12-25T04:10:00Z",
+  "updated_at": "2026-12-26T10:02:11Z",
+  "paid_at": "2026-12-26T10:02:11Z",
+  "fulfilled_at": "2026-12-25T09:15:00Z",
+  "delivered_at": "2026-12-26T08:40:00Z",
+  "cancelled_at": null,
+  "refunded_at": null
+}

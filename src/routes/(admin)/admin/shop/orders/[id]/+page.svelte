@@ -18,7 +18,7 @@
 	 * (refund cap, idempotency, provider capability) stay on the server.
 	 */
 	import { resolve } from '$app/paths';
-	import { enhance } from '$app/forms';
+	import { deserialize, enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import {
 		Ban,
@@ -51,6 +51,8 @@
 	import { CARRIERS, carrierLabel, trackingUrl } from '$plugins/shop/carriers';
 	import type { PageData, ActionData } from './$types';
 	import PaymentsCard from './PaymentsCard.svelte';
+	import RecordPaymentForm from './RecordPaymentForm.svelte';
+	import PayLinkForm from './PayLinkForm.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const locale = getLocale();
@@ -101,8 +103,13 @@
 	// ── State ───────────────────────────────────────────────────────
 	const isPending = $derived(order.financialStatus === 'pending');
 	const isCancelled = $derived(order.status === 'cancelled');
-	const canFulfil = $derived(order.status === 'paid');
-	const canDeliver = $derived(order.status === 'fulfilled');
+	// Cash on delivery ships before it is paid (PR 7).
+	const canFulfil = $derived(
+		order.status === 'paid' || (!!data.cod?.unpaid && order.fulfillmentStatus === 'unfulfilled')
+	);
+	const canDeliver = $derived(
+		order.status === 'fulfilled' || (!!data.cod?.unpaid && order.fulfillmentStatus === 'fulfilled')
+	);
 	const canRefund = $derived(
 		order.paidAt !== null && data.refundableSatang > 0 && Boolean(order.providerChargeId)
 	);
@@ -138,13 +145,42 @@
 		}
 	}
 
+	// PR 8: the pay link is made on request (audit-logged, valid while the
+	// order awaits payment), never rendered up front.
+	let createdPayLink = $state<string | null>(null);
+	const payLink = $derived(
+		form && 'payLink' in form && typeof form.payLink === 'string' ? form.payLink : createdPayLink
+	);
 	const lineShareHref = $derived(
-		data.payLink
+		payLink
 			? `https://line.me/R/msg/text/?${encodeURIComponent(
-					m.shop_order_pay_link_message({ number: order.orderNumber, url: data.payLink })
+					m.shop_order_pay_link_message({ number: order.orderNumber, url: payLink })
 				)}`
 			: null
 	);
+
+	/** Header action: make the link in the admin's language and copy it. */
+	async function createAndCopyPayLink() {
+		const langs = data.payLink?.locales ?? [];
+		const fd = new FormData();
+		fd.set('locale', langs.includes(locale) ? locale : (langs[0] ?? 'en'));
+		const res = await fetch('?/payLink', {
+			method: 'POST',
+			body: fd,
+			headers: { 'x-sveltekit-action': 'true' }
+		});
+		const result = deserialize(await res.text());
+		if (result.type === 'success' && typeof result.data?.payLink === 'string') {
+			createdPayLink = result.data.payLink;
+			await copy(result.data.payLink, m.shop_order_pay_link_copied());
+		} else {
+			toast.error(
+				result.type === 'failure' && typeof result.data?.payLinkError === 'string'
+					? result.data.payLinkError
+					: m.admin_toast_error()
+			);
+		}
+	}
 
 	async function run(action: string, success: string) {
 		if (busy) return;
@@ -197,11 +233,10 @@
 
 	const primaryAction = $derived.by<(MenuAction & { loading?: boolean }) | undefined>(() => {
 		if (isPending && data.payLink) {
-			const link = data.payLink;
 			return {
 				label: m.shop_order_copy_pay_link(),
 				icon: Link2,
-				onSelect: () => copy(link, m.shop_order_pay_link_copied())
+				onSelect: createAndCopyPayLink
 			};
 		}
 		if (canFulfil)
@@ -305,20 +340,7 @@
 	{/if}
 {/snippet}
 
-{#snippet payLinkButtons(link: string)}
-	<div class="flex flex-wrap gap-2">
-		<Button variant="outline" size="sm" onclick={() => copy(link, m.shop_order_pay_link_copied())}>
-			<Copy aria-hidden="true" />{m.shop_order_copy_pay_link()}
-		</Button>
-		{#if lineShareHref}
-			<!-- External share URL, not an app route. -->
-			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-			<Button variant="outline" size="sm" href={lineShareHref} target="_blank" rel="noopener noreferrer">
-				<MessageCircle aria-hidden="true" />{m.shop_order_share_line()}
-			</Button>
-		{/if}
-	</div>
-{/snippet}
+
 
 <Page
 	title={order.orderNumber}
@@ -520,7 +542,18 @@
 				</div>
 				{#if isPending && data.payLink}
 					<div class="space-y-2 border-t border-border pt-3">
-						{@render payLinkButtons(data.payLink)}
+						<PayLinkForm
+							locales={data.payLink.locales}
+							link={payLink}
+							error={form && 'payLinkError' in form ? (form.payLinkError as string) : null}
+						/>
+						{#if lineShareHref}
+							<!-- External share URL, not an app route. -->
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+							<Button variant="outline" size="sm" href={lineShareHref} target="_blank" rel="noopener noreferrer">
+								<MessageCircle aria-hidden="true" />{m.shop_order_share_line()}
+							</Button>
+						{/if}
 						<p class="text-xs text-muted-foreground">{m.shop_order_pay_link_help()}</p>
 					</div>
 				{:else if canRefund}
@@ -532,12 +565,67 @@
 				{/if}
 			</Card>
 
+			{#if data.cod?.unpaid || (form && 'codCancelled' in form && form.codCancelled)}
+				<Card title={m.shop_cod_admin_title()}>
+					{#if data.cod?.unpaid}
+						<!-- PR 7: cash on delivery ships first; the cash is recorded when
+						     the courier brings it back (Payments card, or the Admin API). -->
+						<div class="space-y-2 text-sm" role="note">
+							<p class="text-xs text-muted-foreground">
+								{m.shop_cod_admin_note({ amount: money(order.totalSatang) })}
+								{#if data.cod.feeSatang > 0}
+									{m.shop_cod_admin_fee({ fee: money(data.cod.feeSatang) })}
+								{/if}
+							</p>
+							<details>
+								<summary
+									class="inline-flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden"
+								>
+									{m.shop_cod_cancel_open()}
+								</summary>
+								<form method="POST" action="?/cancelCod" use:enhance class="mt-2 space-y-2">
+									<Label for="codCancelReason" class="text-xs">{m.shop_cod_cancel_label()}</Label>
+									<Input id="codCancelReason" name="reason" maxlength={300} required />
+									<p class="text-xs text-muted-foreground">{m.shop_cod_cancel_help()}</p>
+									<Button type="submit" size="sm" variant="outline">{m.shop_cod_cancel_submit()}</Button>
+								</form>
+							</details>
+							{#if form && 'codError' in form && form.codError}
+								<p role="alert" class="text-xs text-[color:var(--admin-critical-text)]">{form.codError}</p>
+							{/if}
+						</div>
+					{/if}
+					{#if form && 'codCancelled' in form && form.codCancelled}
+						<p role="status" class="text-sm text-muted-foreground">{m.shop_cod_cancel_done()}</p>
+					{/if}
+				</Card>
+			{/if}
+
 			<PaymentsCard
 				payments={data.payments}
 				events={data.paymentEvents}
 				unappliedSatang={data.unappliedSatang}
+				slipsWaiting={data.slipsWaiting}
 				error={form && 'paymentError' in form ? (form.paymentError as string) : null}
-			/>
+			>
+				{#if form && 'paymentRecorded' in form && form.paymentRecorded}
+					<p role="status" class="text-xs text-muted-foreground">{m.shop_record_done()}</p>
+				{/if}
+				{#if order.financialStatus === 'pending' && order.status === 'pending'}
+					<RecordPaymentForm
+						orderNumber={order.orderNumber}
+						totalSatang={order.totalSatang}
+						nonce={data.recordPaymentNonce}
+						defaultMethod={order.providerName === 'promptpay_direct'
+							? 'promptpay'
+							: data.cod
+								? 'cod'
+								: 'bank_transfer'}
+						allowCod={!!data.cod}
+						error={form && 'recordError' in form ? (form.recordError as string) : null}
+					/>
+				{/if}
+			</PaymentsCard>
 
 			{#if data.returns.length > 0}
 				<Card title={m.shop_order_returns()}>
@@ -804,6 +892,9 @@
 			<Dialog.Body class="space-y-4">
 				<!-- #110: dedupe key minted per render: a double submit replays one refund. -->
 				<input type="hidden" name="idempotencyKey" value={data.refundIdempotencyKey} />
+				{#if data.offlineRefund}
+					<p class="text-xs text-muted-foreground">{m.shop_refund_offline_note()}</p>
+				{/if}
 				<fieldset class="space-y-2">
 					<legend class="mb-1 text-sm font-medium">{m.shop_order_refund_kind()}</legend>
 					<label class="flex min-h-10 items-center gap-2 text-sm">

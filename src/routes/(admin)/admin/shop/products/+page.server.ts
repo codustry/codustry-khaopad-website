@@ -9,6 +9,8 @@
  * `$lib/server/shop/admin-products` parses it and builds the rows.
  */
 import { background } from "$lib/server/background";
+import { getActiveConnectorByKind } from "$lib/server/connectors/service";
+import { productSyncEnabled } from "$lib/server/connectors/product-sync/engine";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { hasRole } from "$lib/server/auth/permissions";
@@ -92,7 +94,12 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
     // The search haystack stays on the server.
     .map(({ search: _search, ...row }) => row);
 
+  // "Import from Tonbab" shows only while product sync is on.
+  const tonbab = await getActiveConnectorByKind(env.DB, "tonbab").catch(
+    () => null,
+  );
   return {
+    tonbabImport: productSyncEnabled(tonbab),
     products: rows,
     total: matching.length,
     page,

@@ -39,6 +39,8 @@ export type ShippingQuote = {
   methodId: string;
   name: string;
   amountSatang: number;
+  /** The zone the address matched (PR 7: COD can be limited to zones). */
+  zoneId: string;
 };
 
 /**
@@ -130,6 +132,7 @@ export function quoteFromConfig(
       methodId: m.id,
       name: m.name,
       amountSatang: amount,
+      zoneId: zone.id,
     });
   }
   return quotes.sort((a, b) => a.amountSatang - b.amountSatang);

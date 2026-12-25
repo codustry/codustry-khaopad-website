@@ -4,6 +4,24 @@
  */
 import { defineConnector, registerConnector } from "./manifest";
 import { createTonbabPairing, tonbabOnDisconnect } from "./tonbab";
+import { R2MediaService } from "$lib/server/media";
+import {
+  CREATE_JOB,
+  IMAGES_JOB,
+  runCreateJob,
+  runImagesJob,
+} from "./product-sync/engine";
+
+/** Media service for background jobs (no request, so no admin/public split). */
+function jobMedia(env: App.Platform["env"]) {
+  return new R2MediaService(
+    env.DB,
+    env.MEDIA_BUCKET,
+    `${env.PUBLIC_SITE_URL}/api/media`,
+    undefined,
+    { keyPrefix: env.MEDIA_KEY_PREFIX, cdnBaseUrl: env.MEDIA_PUBLIC_BASE_URL },
+  );
+}
 
 /**
  * Tonbab (ต้นแบบ): POS, marketplaces, stock and accounting. Tonbab is
@@ -25,7 +43,15 @@ export const tonbabConnector = defineConnector({
     "orders.import",
     "inventory.sync",
     "accounting.post",
+    // Product sync (contracts/connectors/product-sync.md): Tonbab pushes
+    // the fields it owns. Off until a super admin turns it on.
+    "products.sync",
   ],
+  jobs: {
+    [CREATE_JOB]: (ctx, payload) => runCreateJob(ctx, payload),
+    [IMAGES_JOB]: (ctx, payload) =>
+      runImagesJob(ctx, payload, jobMedia(ctx.env)),
+  },
   auth: "pairing_code",
   singleton: true,
   createPairing: (deps, input) => createTonbabPairing(deps, input),

@@ -16,7 +16,10 @@ everything in one step and shows a single pairing code,
 - an API key with `orders:read`, `products:read`, `inventory:read`,
   `inventory:write`, `customers:read` and `fulfillments:write`. It
   expires in **30 minutes** unless activated, and a call with an
-  expired, unactivated key gets 401 `pairing_expired`;
+  expired, unactivated key gets 401 `pairing_expired`. It never carries
+  `payments:write` (recording cash-on-delivery collections marks orders
+  paid): a shop that wants Tonbab to record them creates a separate key
+  with that scope under **Admin → API keys**;
 - a webhook subscription in the thin `event_v1` format, signed with the
   code's `webhook_secret` (`Khaopad-Signature`, v2). It stays disabled
   until activation;

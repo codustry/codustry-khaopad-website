@@ -32,6 +32,9 @@ import {
 import { listProductMediaFor } from "$plugins/shop/product-media";
 import { storefrontGallery } from "$lib/shop/gallery";
 import { AdminApiError } from "./errors";
+import { sourcesForProducts } from "$lib/server/connectors/product-sync/engine";
+import type { ConnectorProductRow } from "$lib/server/connectors/product-sync/schema";
+import type { ProductSyncSettings } from "$lib/server/connectors/product-sync/ownership";
 import {
   cursorWhere,
   pageFromRows,
@@ -40,6 +43,24 @@ import {
 } from "./pagination";
 
 export const DEFAULT_LOCATION = "default";
+
+function sourceShape(
+  rows: ConnectorProductRow[] | undefined,
+  settings: ProductSyncSettings,
+) {
+  if (!rows?.length) return null;
+  const synced = rows.map((r) => r.syncedAt).filter(Boolean) as string[];
+  return {
+    kind: "tonbab",
+    tonbab_product_ids: rows.map((r) => r.externalId),
+    synced_at: synced.sort().at(-1) ?? null,
+    hidden_by_source: rows.some((r) => Boolean(r.hiddenBySourceAt)),
+    price_owner: settings.priceOwner,
+    sync_title_description:
+      rows.length === 1 &&
+      (rows[0].syncTitleDescription ?? settings.syncTitleDescription),
+  };
+}
 
 const PRODUCT_STATUSES = ["draft", "active", "archived"] as const;
 
@@ -199,12 +220,13 @@ async function serializeProducts(
       .orderBy(asc(shopProductVariants.position), asc(shopProductVariants.id))
       .all(),
   ]);
-  const [stock, galleries] = await Promise.all([
+  const [stock, galleries, sources] = await Promise.all([
     stockByVariant(
       d1,
       variants.map((v) => v.id),
     ),
     listProductMediaFor(d1, ids),
+    sourcesForProducts(d1, ids),
   ]);
   return rows.map((p) => {
     const title: Record<string, string> = {};
@@ -232,6 +254,9 @@ async function serializeProducts(
         alt: img.alt,
         url: `/api/media/${img.mediaId}`,
       })),
+      // Product sync (contracts/connectors/product-sync.md §4): the
+      // Tonbab products feeding this one, or null when not linked.
+      source: sourceShape(sources.byProduct.get(p.id), sources.settings),
       variants: variants
         .filter((v) => v.productId === p.id)
         .map((v) => ({
@@ -246,6 +271,7 @@ async function serializeProducts(
           weight_grams: v.weightGrams ?? null,
           status: v.status,
           inventory: stockShape(stock.get(v.id)),
+          tonbab_variant_id: sources.variantExternal.get(v.id) ?? null,
         })),
     };
   });

@@ -189,6 +189,25 @@ const FLIPPED_GUARD = `EXISTS (SELECT 1 FROM shop_orders
  *   C. close any other pending attempt (`cancelled`);
  *   D. copy the succeeded row's method onto the order.
  */
+/** What staff typed in "Record payment". Integer satang only. */
+export type ManualPaymentInput = {
+  txId: string;
+  amountSatang: number;
+  reference: string | null;
+  note: string | null;
+  createdBy: string;
+  /**
+   * Ledger `provider` of the row. Default "manual"; a cash-on-delivery
+   * collection is "cod" (PR 7), so the order keeps its COD identity.
+   */
+  provider?: string;
+};
+
+/** The order's provider_charge_id for a manual payment. */
+export function manualChargeId(txId: string): string {
+  return `manual:${txId}`;
+}
+
 export function settleStatements(
   d1: D1Database,
   input: {
@@ -200,10 +219,44 @@ export function settleStatements(
     provider: string | null;
     method: string | null;
     now: string;
+    /**
+     * A payment staff recorded by hand (PR 4 "Record payment"). B then
+     * inserts this `manual` row instead of a gateway `charge` row.
+     */
+    manual?: ManualPaymentInput | null;
   },
 ): D1PreparedStatement[] {
   const { orderId, providerChargeId, previousRef, provider, method, now } =
     input;
+  const manual = input.manual ?? null;
+  const insertManual = manual
+    ? d1
+        .prepare(
+          `INSERT INTO shop_payment_transactions
+             (id, order_id, kind, provider, method, provider_ref,
+              provider_charge_id, reference, status, amount_satang, currency,
+              created_by, note, created_at, processed_at, updated_at)
+           SELECT ?4, o.id, 'manual', ?10, ?5, NULL, ?2, ?6,
+                  'succeeded', ?7, 'THB', ?8, ?9, ?3, ?3, ?3
+             FROM shop_orders o
+            WHERE o.id = ?1
+              AND ${FLIPPED_GUARD}
+              AND NOT EXISTS (SELECT 1 FROM shop_payment_transactions
+                               WHERE order_id = ?1 AND status = 'succeeded')`,
+        )
+        .bind(
+          orderId,
+          providerChargeId,
+          now,
+          manual.txId,
+          method,
+          manual.reference,
+          manual.amountSatang,
+          manual.createdBy,
+          manual.note,
+          manual.provider ?? "manual",
+        )
+    : null;
   return [
     d1
       .prepare(
@@ -216,6 +269,9 @@ export function settleStatements(
                 SELECT id FROM shop_payment_transactions
                  WHERE order_id = ?1 AND kind = 'charge'
                    AND status IN ('pending', 'cancelled', 'failed')
+                   -- A hand-recorded payment never turns a gateway
+                   -- attempt into the payment: it inserts its own row.
+                   AND ?7 = 0
                    AND (?5 IS NULL OR provider = ?5)
                    AND ((?2 <> '' AND (provider_ref = ?2 OR provider_charge_id = ?2))
                         OR provider_ref = ?4)
@@ -224,10 +280,19 @@ export function settleStatements(
                  LIMIT 1)
             AND ${FLIPPED_GUARD}`,
       )
-      .bind(orderId, providerChargeId, now, previousRef, provider, method),
-    d1
-      .prepare(
-        `INSERT INTO shop_payment_transactions
+      .bind(
+        orderId,
+        providerChargeId,
+        now,
+        previousRef,
+        provider,
+        method,
+        manual ? 1 : 0,
+      ),
+    insertManual ??
+      d1
+        .prepare(
+          `INSERT INTO shop_payment_transactions
            (id, order_id, kind, provider, method, provider_ref,
             provider_charge_id, reference, status, amount_satang, currency,
             created_at, processed_at, updated_at)
@@ -239,15 +304,15 @@ export function settleStatements(
             AND ${FLIPPED_GUARD}
             AND NOT EXISTS (SELECT 1 FROM shop_payment_transactions
                              WHERE order_id = ?1 AND status = 'succeeded')`,
-      )
-      .bind(
-        orderId,
-        providerChargeId,
-        now,
-        `ptx_${nanoid()}`,
-        provider,
-        method,
-      ),
+        )
+        .bind(
+          orderId,
+          providerChargeId,
+          now,
+          `ptx_${nanoid()}`,
+          provider,
+          method,
+        ),
     d1
       .prepare(
         `UPDATE shop_payment_transactions
@@ -396,7 +461,7 @@ export async function recordUnapplied(
   const notYet = `NOT EXISTS (SELECT 1 FROM shop_payment_transactions
       WHERE provider = ?2 AND provider_charge_id = ?3
         AND status IN ('succeeded', 'unapplied'))`;
-  await d1.batch([
+  const results = await d1.batch([
     // 1. The attempt the money landed on becomes the unapplied row.
     d1
       .prepare(
@@ -455,13 +520,19 @@ export async function recordUnapplied(
       )
       .bind(orderId, captureId, now),
   ]);
+  // Did THIS call record it? Decided by the statements' own change
+  // counts, never by matching timestamps: a replay in the same
+  // millisecond would otherwise look like a fresh record.
+  const changed = (i: number) =>
+    ((results[i]?.meta as { changes?: number } | undefined)?.changes ?? 0) > 0;
+  if (!changed(0) && !changed(1)) return null;
   const row = await d1
     .prepare(
       `SELECT id FROM shop_payment_transactions
         WHERE order_id = ?1 AND provider = ?2 AND provider_charge_id = ?3
-          AND status = 'unapplied' AND processed_at = ?4`,
+          AND status = 'unapplied'`,
     )
-    .bind(orderId, provider, captureId, now)
+    .bind(orderId, provider, captureId)
     .first<{ id: string }>();
   return row?.id ?? null;
 }

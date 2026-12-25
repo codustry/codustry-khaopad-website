@@ -92,6 +92,19 @@ declare global {
         BEAM_WEBHOOK_SECRET?: string;
         BEAM_BASE_URL?: string;
         /**
+         * Optional private R2 bucket for transfer-slip images (PDPA).
+         * Absent = slips go to MEDIA_BUCKET under `private/slips/`, but
+         * only while MEDIA_PUBLIC_BASE_URL is unset (a public custom
+         * domain would expose every key in that bucket); otherwise slip
+         * uploads are switched off until this binding exists.
+         */
+        SLIP_BUCKET?: R2Bucket;
+        /** Slip verification: easyslip | thunder | slipok (secret registry). */
+        SLIP_VERIFY_PROVIDER?: string;
+        SLIP_VERIFY_API_KEY?: string;
+        /** SlipOK only: the branch id. */
+        SLIP_VERIFY_BRANCH_ID?: string;
+        /**
          * Shared secret for /api/shop/cron/sweep, /api/webhooks/cron/retry
          * and /api/telemetry/cron.
          * A secret (`wrangler secret put CRON_SECRET --env <env>`, or

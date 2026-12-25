@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { Package, Plus, FolderPlus, Archive, Trash2, Pencil, ExternalLink, RotateCcw } from '@lucide/svelte';
+	import { Package, Plus, FolderPlus, Archive, Trash2, Pencil, ExternalLink, RotateCcw, Download } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import {
 		Page,
@@ -336,6 +336,9 @@
 	title={m.shop_admin_products()}
 	width="wide"
 	primaryAction={{ label: m.shop_admin_new_product(), icon: Plus, href: resolve('/(admin)/admin/shop/products/new') }}
+	secondaryActions={data.tonbabImport
+		? [{ label: m.psync_import_button(), icon: Download, href: resolve('/(admin)/admin/shop/products/import') }]
+		: []}
 >
 	<IndexTable
 		caption={m.shop_admin_products()}

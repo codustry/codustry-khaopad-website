@@ -25,6 +25,8 @@ import {
   shopProductLocalizations,
 } from "$plugins/shop/schema";
 import { hasRole } from "$lib/server/auth/permissions";
+import { payLinkUrl, payLinkUsable } from "$lib/server/shop/order-access";
+import { DEFAULT_LOCALE } from "$lib/i18n";
 import { logAudit } from "$lib/server/audit";
 import { OrderService, orderHasBeenPaid } from "$plugins/shop/order-service";
 import { ShopValidationError } from "$plugins/shop/service";
@@ -38,9 +40,16 @@ import type { ContentProvider } from "$lib/server/content/types";
 import {
   isRefundDue,
   listOrderPayments,
+  manualChargeId,
   resolveUnapplied,
   unappliedSatang,
 } from "$plugins/shop/payment-ledger";
+import { shopOrders, shopPaymentTransactions } from "$plugins/shop/schema-cart";
+import { settleBeamPayment } from "$plugins/shop/beam-settle.server";
+import { isOfflineProvider } from "$plugins/shop/promptpay-direct";
+import { COD_METHOD, COD_PROVIDER, canFulfilUnpaid } from "$plugins/shop/cod";
+import { recordCodCollection } from "$plugins/shop/cod.server";
+import { eq } from "drizzle-orm";
 import {
   listOrderPaymentEvents,
   logPaymentEvent,
@@ -91,6 +100,7 @@ export const load: PageServerLoad = async ({
     payments,
     paymentEvents,
     unappliedOpen,
+    slipsWaiting,
     neighbours,
     customerOrderCount,
   ] = await Promise.all([
@@ -105,6 +115,15 @@ export const load: PageServerLoad = async ({
     listOrderPayments(env.DB, params.id),
     listOrderPaymentEvents(env.DB, params.id, 30),
     unappliedSatang(env.DB, params.id),
+    // 0060: transfer slips of this order waiting for staff.
+    env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM shop_slip_checks
+        WHERE order_id = ?1 AND status IN ('needs_review','mismatch','duplicate')`,
+    )
+      .bind(params.id)
+      .first<{ n: number }>()
+      .then((r) => r?.n ?? 0)
+      .catch(() => 0),
     orderNeighbours(orm, from, params.id),
     countOrdersByEmail(orm, order.email),
   ]);
@@ -132,6 +151,30 @@ export const load: PageServerLoad = async ({
     refundedSatang: order.totalSatang - refundableSatang,
     productByItemId,
     refundIdempotencyKey: nanoid(),
+    // PR 4: "Record payment" dedupe nonce, minted per render — a double
+    // submit records one payment, never two.
+    recordPaymentNonce: nanoid(),
+    // PR 7: cash on delivery ships before it is paid.
+    cod:
+      order.providerName === COD_PROVIDER
+        ? {
+            unpaid: canFulfilUnpaid(order),
+            feeSatang: order.codFeeSatang ?? 0,
+          }
+        : null,
+    slipsWaiting,
+    // PR 8: "Copy pay link" — offered while the order awaits payment.
+    // The link itself is made on request (audit-logged), never rendered.
+    payLink: payLinkUsable(order)
+      ? {
+          locales: await locals.content
+            .getSettings()
+            .then((s) => s.supportedLocales)
+            .catch(() => [DEFAULT_LOCALE]),
+        }
+      : null,
+    // Refunds of offline payments send no money (see promptpay-direct).
+    offlineRefund: isOfflineProvider(order.providerName),
     payments: payments.map((p) => ({
       id: p.id,
       kind: p.kind,
@@ -154,13 +197,6 @@ export const load: PageServerLoad = async ({
     from,
     neighbours,
     customerOrderCount,
-    // The receipt email's order link (`?email=` is the guest proof, see
-    // order-access.ts). On a pending order that page offers the
-    // customer "Complete payment", so it doubles as the pay link.
-    payLink:
-      order.financialStatus === "pending"
-        ? `${env.PUBLIC_SITE_URL || url.origin}/order/${encodeURIComponent(order.orderNumber)}?email=${encodeURIComponent(order.email)}`
-        : null,
   };
 };
 
@@ -240,7 +276,195 @@ async function resolveProductsForItems(
   return out;
 }
 
+/** Methods staff can record by hand. */
+const RECORDABLE_METHODS = new Set([
+  "bank_transfer",
+  "promptpay",
+  "cash",
+  "other",
+]);
+
+/** Stable ledger id for one form render: hex SHA-256 of order + nonce. */
+async function manualTxId(orderId: string, nonce: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${orderId}:${nonce}`),
+  );
+  const hex = Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  return `ptx_man_${hex.slice(0, 24)}`;
+}
+
 export const actions: Actions = {
+  /**
+   * PR 4: staff confirm money that arrived outside a gateway (a direct
+   * PromptPay transfer, bank transfer, cash). Admin+, audit-logged.
+   *
+   * Writes a `manual` ledger row and marks the order paid through the
+   * same settle path a webhook uses (one D1 batch, CAS on pending), so
+   * receipts, stock and events behave the same. Only the exact order
+   * total on a pending order; anything else is refused, not guessed.
+   * Idempotent per form nonce: a replay finds its own row and succeeds
+   * without a second payment.
+   */
+  recordPayment: async ({ request, locals, platform, params, url }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "admin")) {
+      return fail(403, { recordError: "Forbidden" });
+    }
+    const env = platform?.env;
+    if (!env) throw error(503, "Platform not ready");
+    const form = await request.formData();
+    const method = String(form.get("method") ?? "");
+    const amountStr = String(form.get("amount") ?? "").trim();
+    // `slip:` references belong to verified transfer slips (unique per
+    // slip, 0060); a typed one must never collide with them.
+    const reference =
+      String(form.get("reference") ?? "")
+        .trim()
+        .replace(/^slip:/i, "")
+        .slice(0, 100) || null;
+    const note =
+      String(form.get("note") ?? "")
+        .trim()
+        .slice(0, 500) || null;
+    const nonce = String(form.get("nonce") ?? "");
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(nonce)) {
+      return fail(400, { recordError: m.shop_record_reload() });
+    }
+    if (!RECORDABLE_METHODS.has(method) && method !== COD_METHOD) {
+      return fail(400, { recordError: m.shop_record_pick_method() });
+    }
+    const amount = parseBahtToSatang(amountStr);
+    if (amount === null || amount <= 0) {
+      return fail(400, { recordError: m.shop_record_bad_amount() });
+    }
+
+    const db = drizzle(env.DB);
+    const order = await db
+      .select()
+      .from(shopOrders)
+      .where(eq(shopOrders.id, params.id))
+      .get();
+    if (!order) throw error(404, "Order not found");
+
+    // PR 7: cash collected by the courier. Same rules (pending, exact
+    // total), recorded through the shared COD path so the Admin API and
+    // this form can never record the same collection differently.
+    if (method === COD_METHOD) {
+      if (order.providerName !== COD_PROVIDER) {
+        return fail(400, { recordError: m.shop_cod_record_not_cod() });
+      }
+      const res = await recordCodCollection(
+        {
+          env,
+          content: locals.content,
+          url,
+          request,
+          platform: platform as BackgroundPlatform | undefined,
+        },
+        {
+          order,
+          sourceRef: `staff:${nonce}`,
+          amountSatang: amount,
+          reference,
+          note,
+          createdBy: locals.user.id,
+          via: "staff",
+        },
+      );
+      if (!res.ok) {
+        if (res.reason === "amount_mismatch") {
+          return fail(400, {
+            recordError: m.shop_record_amount_mismatch({
+              total: (order.totalSatang / 100).toFixed(2),
+            }),
+          });
+        }
+        return fail(409, { recordError: m.shop_record_not_pending() });
+      }
+      if (res.created) {
+        await logAudit(
+          env.DB,
+          locals.user.id,
+          "order.payment_recorded",
+          order.id,
+          { transactionId: res.txId, method, amountSatang: amount, reference },
+        );
+      }
+      return { paymentRecorded: true };
+    }
+
+    const txId = await manualTxId(order.id, nonce);
+    const alreadyRecorded = async () =>
+      !!(await db
+        .select({ id: shopPaymentTransactions.id })
+        .from(shopPaymentTransactions)
+        .where(eq(shopPaymentTransactions.id, txId))
+        .get());
+    if (await alreadyRecorded()) return { paymentRecorded: true };
+
+    if (order.financialStatus !== "pending") {
+      return fail(409, { recordError: m.shop_record_not_pending() });
+    }
+    if (amount !== order.totalSatang) {
+      return fail(400, {
+        recordError: m.shop_record_amount_mismatch({
+          total: (order.totalSatang / 100).toFixed(2),
+        }),
+      });
+    }
+
+    const paid = await settleBeamPayment(
+      {
+        env,
+        content: locals.content,
+        url,
+        request,
+        platform: platform as BackgroundPlatform | undefined,
+      },
+      order,
+      manualChargeId(txId),
+      {
+        provider: "manual",
+        method,
+        manual: {
+          txId,
+          amountSatang: amount,
+          reference,
+          note,
+          createdBy: locals.user.id,
+        },
+      },
+    );
+    if (!paid.justPaid) {
+      // A webhook (or another tab) settled it first: nothing recorded.
+      if (await alreadyRecorded()) return { paymentRecorded: true };
+      return fail(409, { recordError: m.shop_record_not_pending() });
+    }
+    await logAudit(env.DB, locals.user.id, "order.payment_recorded", order.id, {
+      transactionId: txId,
+      method,
+      amountSatang: amount,
+      reference,
+    });
+    await logPaymentEvent(env.DB, {
+      provider: "manual",
+      source: "admin",
+      eventType: "payment.recorded",
+      providerChargeId: manualChargeId(txId),
+      reference,
+      amountSatang: amount,
+      currency: "THB",
+      orderId: order.id,
+      transactionId: txId,
+      outcome: "recorded",
+      detail: `recorded by staff (${method})`,
+    });
+    return { paymentRecorded: true };
+  },
+
   /**
    * 0059: mark an UNAPPLIED payment resolved (staff refunded it in the
    * gateway dashboard, or settled it with the customer). Admin+ (the
@@ -313,7 +537,8 @@ export const actions: Actions = {
     });
     if (!fulfillment) {
       return fail(400, {
-        error: "Order is not in a fulfillable state (must be paid).",
+        error:
+          "Order is not in a fulfillable state (must be paid, or cash on delivery).",
       });
     }
     await logAudit(env.DB, locals.user.id, "order.fulfilled", params.id, {
@@ -329,6 +554,92 @@ export const actions: Actions = {
       if (sent) await svc.markFulfillmentNotified(fulfillment.id);
     }
     return { success: true, message: "Marked fulfilled" };
+  },
+
+  /**
+   * PR 7: the courier could not collect (parcel refused or lost). Only an
+   * unpaid COD order; releases its held stock like any cancellation.
+   * Admin+, reason required, audit-logged.
+   */
+  cancelCod: async ({ request, locals, platform, params }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "admin"))
+      return fail(403, { codError: "Forbidden" });
+    const env = platform?.env;
+    if (!env) return fail(503, { codError: "Platform not ready" });
+    const fd = await request.formData();
+    const reason = String(fd.get("reason") ?? "")
+      .trim()
+      .slice(0, 300);
+    if (!reason) return fail(400, { codError: m.shop_cod_cancel_reason() });
+    const order = await drizzle(env.DB)
+      .select()
+      .from(shopOrders)
+      .where(eq(shopOrders.id, params.id))
+      .get();
+    if (!order) throw error(404, "Order not found");
+    if (!canFulfilUnpaid(order)) {
+      return fail(409, { codError: m.shop_cod_cancel_not_open() });
+    }
+    const svc = orderServiceWithEvents(env.DB, locals.content, platform);
+    const cancelled = await svc.markCancelled({
+      orderId: order.id,
+      reason: `Cash on delivery not collected: ${reason}`,
+    });
+    if (!cancelled) {
+      return fail(409, { codError: m.shop_cod_cancel_not_open() });
+    }
+    await logAudit(env.DB, locals.user.id, "order.cod_cancelled", order.id, {
+      reason,
+    });
+    return { codCancelled: true };
+  },
+
+  /**
+   * PR 8: the order's pay link — its customer page carrying the same
+   * signed access proof as the "placed in this browser" cookie. Opening
+   * it while the order awaits payment lets the customer pay (or upload a
+   * slip) without their email; once paid it proves nothing.
+   */
+  payLink: async ({ request, locals, platform, params, url }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "admin"))
+      return fail(403, { payLinkError: "Forbidden" });
+    const env = platform?.env;
+    if (!env) return fail(503, { payLinkError: "Platform not ready" });
+    if (!env.BETTER_AUTH_SECRET) {
+      return fail(503, { payLinkError: m.shop_pay_link_unavailable() });
+    }
+    const fd = await request.formData();
+    const order = await drizzle(env.DB)
+      .select({
+        id: shopOrders.id,
+        orderNumber: shopOrders.orderNumber,
+        financialStatus: shopOrders.financialStatus,
+      })
+      .from(shopOrders)
+      .where(eq(shopOrders.id, params.id))
+      .get();
+    if (!order) throw error(404, "Order not found");
+    if (!payLinkUsable(order)) {
+      return fail(409, { payLinkError: m.shop_pay_link_not_pending() });
+    }
+    const supported = await locals.content
+      .getSettings()
+      .then((s) => s.supportedLocales)
+      .catch(() => [DEFAULT_LOCALE]);
+    const asked = String(fd.get("locale") ?? "");
+    const locale = supported.includes(asked as never) ? asked : DEFAULT_LOCALE;
+    const link = await payLinkUrl({
+      origin: url.origin,
+      locale,
+      orderNumber: order.orderNumber,
+      secret: env.BETTER_AUTH_SECRET,
+    });
+    await logAudit(env.DB, locals.user.id, "order.pay_link_created", order.id, {
+      locale,
+    });
+    return { payLink: link };
   },
 
   deliver: async ({ locals, platform, params }) => {

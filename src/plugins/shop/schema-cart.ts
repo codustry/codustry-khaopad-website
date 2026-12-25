@@ -284,6 +284,10 @@ export const shopOrders = sqliteTable(
     // row by markPaid. NULL while unpaid, and when the gateway did not
     // say (a hosted page where the customer picked the method).
     paymentMethod: text("payment_method"),
+    // ── Cash on delivery (0061) ──
+    // The part of shippingSatang that is the COD fee; 0 otherwise.
+    // Informational: the total formula does not change.
+    codFeeSatang: integer("cod_fee_satang").notNull().default(0),
     // ── Attribution (0053) ──
     // Snapshot of the cart's attribution at checkout, plus the discount
     // code used (JSON, OrderAttribution shape). NULL when the visitor
@@ -517,6 +521,80 @@ export const shopPaymentEvents = sqliteTable(
   }),
 );
 
+// ─── Transfer-slip checks (0060) ────────────────────────────
+
+export const SLIP_CHECK_STATUSES = [
+  "needs_review",
+  "mismatch",
+  "duplicate",
+  "approved",
+  "rejected",
+] as const;
+export type SlipCheckStatus = (typeof SLIP_CHECK_STATUSES)[number];
+
+export const SLIP_PROVIDER_STATUSES = [
+  "not_configured",
+  "verified",
+  "rejected",
+  "unavailable",
+  "skipped",
+] as const;
+export type SlipProviderStatus = (typeof SLIP_PROVIDER_STATUSES)[number];
+
+/**
+ * One row per transfer slip sent for a direct-PromptPay order. The image
+ * sits in private R2 storage until the retention sweep deletes it. See
+ * slip-service.server.ts for the rules.
+ */
+export const shopSlipChecks = sqliteTable(
+  "shop_slip_checks",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id")
+      .notNull()
+      .references(() => shopOrders.id, { onDelete: "cascade" }),
+    source: text("source", { enum: ["customer", "staff"] }).notNull(),
+    slipR2Key: text("slip_r2_key"),
+    slipMime: text("slip_mime"),
+    slipBytes: integer("slip_bytes"),
+    slipDeletedAt: text("slip_deleted_at"),
+    qrPayload: text("qr_payload"),
+    // `<bank>:<transRef>` from the slip's QR.
+    transRef: text("trans_ref"),
+    expectedSatang: integer("expected_satang").notNull(),
+    slipAmountSatang: integer("slip_amount_satang"),
+    slipAt: text("slip_at"),
+    receiverProxy: text("receiver_proxy"),
+    checksJson: text("checks_json").notNull().default("{}"),
+    provider: text("provider", { enum: ["easyslip", "thunder", "slipok"] }),
+    providerStatus: text("provider_status", {
+      enum: SLIP_PROVIDER_STATUSES,
+    }).notNull(),
+    providerNote: text("provider_note"),
+    status: text("status", { enum: SLIP_CHECK_STATUSES }).notNull(),
+    duplicateOfCheck: text("duplicate_of_check"),
+    duplicateOfPayment: text("duplicate_of_payment"),
+    approvedVia: text("approved_via", { enum: ["provider", "staff"] }),
+    paymentTxId: text("payment_tx_id"),
+    decidedBy: text("decided_by"),
+    decidedAt: text("decided_at"),
+    decisionNote: text("decision_note"),
+    customerNote: text("customer_note"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => ({
+    refLiveUq: uniqueIndex("shop_slip_checks_ref_live_uq")
+      .on(t.transRef)
+      .where(
+        sql`${t.transRef} IS NOT NULL AND ${t.status} NOT IN ('rejected','duplicate')`,
+      ),
+    queueIdx: index("shop_slip_checks_queue_idx").on(t.status, t.createdAt),
+    orderIdx: index("shop_slip_checks_order_idx").on(t.orderId, t.createdAt),
+  }),
+);
+
 // ─── Type exports ───────────────────────────────────────────
 
 export type ShopCart = typeof shopCarts.$inferSelect;
@@ -529,6 +607,7 @@ export type ShopOrderAdjustment = typeof shopOrderAdjustments.$inferSelect;
 export type ShopPaymentTransaction =
   typeof shopPaymentTransactions.$inferSelect;
 export type ShopPaymentEvent = typeof shopPaymentEvents.$inferSelect;
+export type ShopSlipCheck = typeof shopSlipChecks.$inferSelect;
 
 /** Cart items with variant + product context for rendering. */
 export type ShopCartItemWithContext = ShopCartItem & {

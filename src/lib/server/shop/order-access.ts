@@ -16,6 +16,12 @@
  *      lands on their own order without retyping their email. The HMAC
  *      (keyed by BETTER_AUTH_SECRET) stops anyone minting the cookie
  *      for an order number they guessed.
+ *   5. A pay link staff sent (PR 8, "Copy pay link"): `?access=<the same
+ *      HMAC>`. Not a new token scheme: it is exactly the proof the cookie
+ *      carries, so holding the link is the same as having placed the
+ *      order in that browser. It only works while the order is still
+ *      awaiting payment; the order page then sets the cookie and drops
+ *      the token from the URL (see `payLinkAccess`).
  *
  * Callers answer "no" with the same 404 as a missing order, so a
  * refusal never confirms that an order number exists.
@@ -33,6 +39,56 @@ import {
 export const ORDER_ACCESS_COOKIE = "khaopad_order_access";
 const MAX_ORDERS = 10;
 const MAX_AGE_SECONDS = 60 * 60 * 24 * 90;
+
+/**
+ * The order's access proof (HMAC of `order-access:<number>`): the value
+ * inside the cookie, and the `access` parameter of a pay link.
+ */
+export async function orderAccessToken(
+  secret: string,
+  orderNumber: string,
+): Promise<string> {
+  return sign(secret, orderNumber);
+}
+
+/** Constant-time comparison of two short ASCII strings. */
+function sameString(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** Is `token` this order's access proof? Never throws. */
+export async function verifyOrderAccessToken(
+  secret: string | undefined,
+  orderNumber: string,
+  token: string | null | undefined,
+): Promise<boolean> {
+  if (!secret || !token || token.length > 64) return false;
+  return sameString(token, await sign(secret, orderNumber));
+}
+
+/** Orders a pay link opens: still awaiting payment. */
+export function payLinkUsable(order: { financialStatus: string }): boolean {
+  return order.financialStatus === "pending";
+}
+
+/**
+ * The pay link for an order: its page with the access proof. Staff send
+ * it (admin "Copy pay link"); the token is the cookie's HMAC.
+ */
+export async function payLinkUrl(input: {
+  origin: string;
+  locale: string;
+  orderNumber: string;
+  secret: string;
+}): Promise<string> {
+  const token = await sign(input.secret, input.orderNumber);
+  return `${input.origin}/${input.locale}/order/${encodeURIComponent(
+    input.orderNumber,
+  )}?access=${token}`;
+}
 
 async function sign(secret: string, orderNumber: string): Promise<string> {
   const key = await crypto.subtle.importKey(
@@ -96,6 +152,36 @@ export async function browserPlacedOrder(
 }
 
 const norm = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
+
+/**
+ * Order page arrival with `?access=`: when the token is right AND the
+ * order still awaits payment, remember this browser (rule 4) and return
+ * the same URL without the token, to redirect to. Otherwise null (the
+ * page then applies the usual rules; a wrong token proves nothing).
+ */
+export async function payLinkAccess(input: {
+  order: { orderNumber: string; financialStatus: string };
+  url: URL;
+  cookies: Cookies;
+  secret: string | undefined;
+}): Promise<string | null> {
+  const token = input.url.searchParams.get("access");
+  if (!token) return null;
+  if (!payLinkUsable(input.order)) return null;
+  if (
+    !(await verifyOrderAccessToken(
+      input.secret,
+      input.order.orderNumber,
+      token,
+    ))
+  ) {
+    return null;
+  }
+  await grantOrderAccess(input.cookies, input.secret, input.order.orderNumber);
+  const clean = new URL(input.url);
+  clean.searchParams.delete("access");
+  return clean.pathname + clean.search;
+}
 
 export async function canViewOrder(input: {
   order: { orderNumber: string; email: string; userId: string | null };

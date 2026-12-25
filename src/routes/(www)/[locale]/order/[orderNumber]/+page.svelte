@@ -11,6 +11,8 @@
 		Truck,
 		Undo2,
 		ArrowRight,
+		Landmark,
+		Banknote,
 	} from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
@@ -19,6 +21,7 @@
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import { purchaseEventId, satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import type { PageData, ActionData } from './$types';
+	import SlipUpload from './SlipUpload.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const order = $derived(data.order);
@@ -215,7 +218,70 @@
 					{/if}
 				</div>
 			</div>
-			{#if order.status === 'pending'}
+			{#if order.status === 'pending' && data.isDirectTransfer}
+				<!-- Direct PromptPay (PR 4): the shop's own QR. No gateway
+				     confirms it; staff record the transfer, so there is no
+				     retry button and nothing to poll. Bank-app QR wording
+				     (never "scan with your camera"). -->
+				<div class="mt-3 space-y-3 border-t border-border pt-3">
+					{#if data.directTransfer}
+						<div class="flex flex-col items-center gap-2 text-center">
+							<p class="flex items-center gap-2 text-sm font-medium">
+								<Landmark class="h-4 w-4" aria-hidden="true" />
+								{m.shop_ppd_scan_title()}
+							</p>
+							<img
+								src={data.directTransfer.image}
+								alt={m.shop_ppd_alt()}
+								width="224"
+								height="224"
+								class="h-56 w-56 rounded-md border border-border bg-white p-2"
+							/>
+							<p class="text-sm">
+								{m.shop_ppd_pay_to({ name: data.directTransfer.accountName })}
+							</p>
+							<p class="text-base font-semibold tabular-nums">
+								{m.shop_ppd_amount({
+									amount: formatSatang(data.directTransfer.amountSatang as Satang, locale),
+								})}
+							</p>
+						</div>
+					{/if}
+					{#if data.slip && (data.slip.canUpload || data.slip.latest)}
+						<!-- PR 6: the customer sends their transfer slip here. -->
+						<SlipUpload
+							canUpload={data.slip.canUpload}
+							latest={data.slip.latest}
+							payBy={data.slip.payBy}
+							accessEmail={data.accessEmail}
+							sent={form && 'slipSent' in form ? form.slipSent : null}
+							error={form && 'slipError' in form ? form.slipError : null}
+						/>
+					{:else}
+						<div class="rounded-md bg-background px-4 py-3" role="status">
+							<p class="text-sm font-medium">{m.shop_ppd_pending()}</p>
+							<p class="text-xs text-muted-foreground">{m.shop_ppd_pending_note()}</p>
+						</div>
+					{/if}
+				</div>
+			{:else if order.status === 'pending' && data.isCod}
+				<!-- PR 7: cash on delivery. Nothing to pay online and no retry:
+				     the courier collects; staff or the back office record it. -->
+				<div class="mt-3 border-t border-border pt-3">
+					<div class="flex gap-3 rounded-md bg-background px-4 py-3" role="status">
+						<Banknote class="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+						<div>
+							<p class="text-sm font-medium">{m.shop_cod_customer_title()}</p>
+							<p class="text-sm">
+								{m.shop_cod_customer_amount({
+									amount: formatSatang(order.totalSatang as Satang, locale),
+								})}
+							</p>
+							<p class="text-xs text-muted-foreground">{m.shop_cod_customer_note()}</p>
+						</div>
+					</div>
+				</div>
+			{:else if order.status === 'pending'}
 				<!-- Pending without an active confirmation poll: offer recovery. -->
 				<div class="mt-3 space-y-2 border-t border-border pt-3">
 					{#if pollTimedOut}
@@ -326,6 +392,13 @@
 				<span>{m.shop_shipping()}</span>
 				<span class="tabular-nums">{formatSatang(order.shippingSatang as Satang)}</span>
 			</div>
+			{#if (order.codFeeSatang ?? 0) > 0}
+				<!-- 0061: shipping above includes the COD fee. -->
+				<div class="flex justify-between pl-3 text-xs text-muted-foreground">
+					<span>{m.shop_cod_fee_included()}</span>
+					<span class="tabular-nums">{formatSatang(order.codFeeSatang as Satang)}</span>
+				</div>
+			{/if}
 		{/if}
 		{#if order.taxSatang > 0}
 			<div class="flex justify-between text-muted-foreground">

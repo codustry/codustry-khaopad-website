@@ -39,6 +39,10 @@ import {
   patchConnector,
 } from "./service";
 import type { ConnectorRecord } from "./types";
+import {
+  loadProductSyncSettings,
+  productSyncEnabled,
+} from "./product-sync/engine";
 
 export const TONBAB_KIND = "tonbab";
 export const API_VERSION = "2026-12-25";
@@ -64,7 +68,9 @@ export const TONBAB_EVENTS: WebhookEvent[] = [
   "order.delivered",
   "order.tax_invoice_requested",
   "inventory.adjusted",
+  "product.created",
   "product.updated",
+  "product.deleted",
 ] as WebhookEvent[];
 
 /** Placeholder until Tonbab registers its URL; the subscription is disabled. */
@@ -173,7 +179,19 @@ export async function createTonbabPairing(
 
   const connector = await createConnector(
     d1,
-    { kind: TONBAB_KIND, actorId: input.actorId, status: "pending" },
+    {
+      kind: TONBAB_KIND,
+      actorId: input.actorId,
+      status: "pending",
+      // Product sync starts off: an admin reviews the price-owner and
+      // title settings, then turns it on (it can relink existing SKUs).
+      capabilities: [
+        "orders.export",
+        "orders.import",
+        "inventory.sync",
+        "accounting.post",
+      ],
+    },
     now,
   );
   const createdAt = now.toISOString();
@@ -255,6 +273,16 @@ async function ownConnector(
   return connector;
 }
 
+function productUrlTemplate(v: unknown): string | null {
+  const raw = cleanString(v, 500);
+  if (!raw || !raw.includes("{id}")) return null;
+  try {
+    return new URL(raw.replace("{id}", "x")).protocol === "https:" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
 function cleanString(v: unknown, max: number): string | null {
   return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
 }
@@ -300,6 +328,9 @@ export async function activateConnector(
     tenant_id: cleanString(t.tenant_id, 200),
     company_name: cleanString(t.company_name, 200),
     channel_store_id: cleanString(t.channel_store_id, 200),
+    // Product sync: where "Edit in Tonbab" links go, e.g.
+    // https://app.tonbab.com/products/{id}/edit. https only.
+    product_url_template: productUrlTemplate(t.product_url_template),
   };
 
   await drizzle(d1)
@@ -393,6 +424,13 @@ export async function connectorHealthReport(
     last_outbound_at: lastOut?.at ?? connector.lastOutboundAt,
     errors_24h: health.errors24h,
     api_version: API_VERSION,
+    // Product sync (contracts/connectors/product-sync.md §2): whether
+    // pushes are accepted and who owns which field.
+    product_sync: {
+      enabled: productSyncEnabled(connector),
+      push_path: "/api/connectors/tonbab/products",
+      ...(await loadProductSyncSettings(d1)),
+    },
   };
 }
 

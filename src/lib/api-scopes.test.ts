@@ -37,6 +37,7 @@ describe("api scopes", () => {
         "orders:write",
         "pages:read",
         "pages:write",
+        "payments:write",
         "products:read",
         "products:write",
         "tags:read",

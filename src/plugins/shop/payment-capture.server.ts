@@ -27,6 +27,7 @@ import { checkSettlement } from "./beam-settle.server";
 import { orderHasBeenPaid } from "./order-service";
 import { hasCapture, recordUnapplied } from "./payment-ledger";
 import type { shopOrders } from "./schema-cart";
+import { unappliedNote } from "./unapplied-reason";
 
 type ShopOrderRow = typeof shopOrders.$inferSelect;
 
@@ -80,7 +81,9 @@ export async function applyCapture(opts: {
     };
   }
 
-  const record = async (reason: string, amount: number) => {
+  // `detail` is the English diagnostic for the event log; `note` is the
+  // code stored on the ledger row and rendered in the admin's language.
+  const record = async (reason: string, note: string, amount: number) => {
     if (!captureId) {
       // No key to dedupe on: recording would double-count replays.
       return {
@@ -95,7 +98,7 @@ export async function applyCapture(opts: {
       captureId,
       amountSatang: amount,
       method: opts.method ?? null,
-      reason,
+      reason: note,
     });
     return {
       outcome: txId ? ("recorded" as const) : ("duplicate" as const),
@@ -108,7 +111,14 @@ export async function applyCapture(opts: {
   // 2. Wrong amount: the money is real but does not pay this order.
   const amountCheck = checkSettlement(order, { amount: reported.amount });
   if (!amountCheck.ok) {
-    return record(`unapplied: ${amountCheck.reason}`, reported.amount ?? 0);
+    return record(
+      `unapplied: ${amountCheck.reason}`,
+      unappliedNote("amount_mismatch", {
+        reported: reported.amount ?? 0,
+        total: order.totalSatang,
+      }),
+      reported.amount ?? 0,
+    );
   }
 
   const amount = reported.amount ?? order.totalSatang;
@@ -121,6 +131,7 @@ export async function applyCapture(opts: {
   if (!orderHasBeenPaid(paid)) {
     const r = await record(
       `unapplied: paid after the order was ${paid.financialStatus}`,
+      unappliedNote("not_payable", { status: paid.financialStatus }),
       amount,
     );
     return { ...r, orderStatus: paid.status };
@@ -161,6 +172,7 @@ export async function applyCapture(opts: {
   }
   const r = await record(
     "unapplied: second payment on an already-paid order",
+    unappliedNote("second_payment"),
     amount,
   );
   return { ...r, orderStatus: paid.status };

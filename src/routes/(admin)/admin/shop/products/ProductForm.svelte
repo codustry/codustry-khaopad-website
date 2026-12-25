@@ -130,12 +130,14 @@
 		productTypes = [],
 		bundleCandidates = [],
 		stockOwner = null,
+		sync = null,
 		formState = null,
 		gallery = [],
 		variantExtras = {},
 		extraSnapshot,
 		onDiscard,
-		seo
+		seo,
+		syncCard
 	}: {
 		mode: 'new' | 'edit';
 		product?: ShopProductWithGraph | null;
@@ -145,6 +147,12 @@
 		productTypes?: string[];
 		bundleCandidates?: BundleCandidate[];
 		stockOwner?: string | null;
+		/**
+		 * Product sync: fields Tonbab owns for this product and the variants
+		 * it feeds. Those inputs are read-only; the server keeps their
+		 * stored values whatever is posted.
+		 */
+		sync?: { lockedFields: string[]; linkedVariantIds: string[] } | null;
 		formState?: ProductFormState;
 		/** The product's gallery in order (first = featured). */
 		gallery?: GalleryImage[];
@@ -162,6 +170,8 @@
 		 * a SERP preview). Rendered after the variants when provided.
 		 */
 		seo?: Snippet<[SeoSlotContext]>;
+		/** Product sync status card, shown above the form (its own forms). */
+		syncCard?: Snippet;
 	} = $props();
 
 	const FORM_ID = 'product-form';
@@ -372,6 +382,13 @@
 		return Number.isInteger(n) ? n : 0;
 	};
 	const managedElsewhere = (v: Variant | null) => Boolean(stockOwner && v?.sku);
+	/** True when Tonbab owns `field` (for a variant field: on a linked variant). */
+	const locked = (field: string, variantId?: string) =>
+		Boolean(
+			sync?.lockedFields.includes(field) &&
+				(variantId === undefined || sync.linkedVariantIds.includes(variantId))
+		);
+	const lockedClass = 'bg-muted text-muted-foreground cursor-not-allowed';
 
 	// ── Images ──────────────────────────────────────────────────────
 	let pickerOpen = $state(false);
@@ -702,15 +719,25 @@
 			{m.shop_admin_title()}{#if en}<span class="text-destructive" aria-hidden="true">*</span>{/if}
 		</span>
 		{#if en}
-			<input name="title_en" bind:value={titleEn} required maxlength={200} class="mt-1 {inputClass}" />
+			<input name="title_en" bind:value={titleEn} required maxlength={200} readonly={locked('title')} aria-describedby={locked('title') ? 'tonbab-lock-note' : undefined} class="mt-1 {inputClass} {locked('title') ? lockedClass : ''}" />
 		{:else}
-			<input name="title_th" bind:value={titleTh} maxlength={200} lang="th" class="mt-1 {inputClass}" />
+			<input name="title_th" bind:value={titleTh} maxlength={200} lang="th" readonly={locked('title')} aria-describedby={locked('title') ? 'tonbab-lock-note' : undefined} class="mt-1 {inputClass} {locked('title') ? lockedClass : ''}" />
 		{/if}
 	</label>
 	<div>
 		<label for={`description_${code}`} class="text-sm font-medium">{m.shop_prod_description()}</label>
 		<div class="mt-1">
-			{#if en}
+			{#if locked('description')}
+				<textarea
+					id={`description_${code}`}
+					name={`description_${code}`}
+					readonly
+					rows={8}
+					aria-describedby="tonbab-lock-note"
+					class="{inputClass} {lockedClass} min-h-40"
+					value={en ? descEn : descTh}
+				></textarea>
+			{:else if en}
 				<MarkdownEditor id="description_en" name="description_en" bind:value={descEn} rows={8} />
 			{:else}
 				<MarkdownEditor id="description_th" name="description_th" bind:value={descTh} rows={8} />
@@ -788,7 +815,9 @@
 				pattern={'[0-9]+(\\.[0-9]{1,3})?'}
 				bind:value={f.weight}
 				placeholder="0"
-				class="mt-1 {cellInput}"
+				readonly={locked('weight', row.key)}
+				aria-describedby={locked('weight', row.key) ? 'tonbab-lock-note' : undefined}
+				class="mt-1 {cellInput} {locked('weight', row.key) ? lockedClass : ''}"
 			/>
 		</label>
 		<label class="block w-24">
@@ -944,7 +973,10 @@
 >
 	{#snippet titleMeta()}
 		{#if product}<StatusBadge domain="product" status={product.status} />{/if}
+		{#if sync}<span class="inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 text-xs font-medium">{m.psync_badge()}</span>{/if}
 	{/snippet}
+
+	{#if syncCard && sync}<div class="mb-4">{@render syncCard()}</div>{/if}
 
 	<form
 		id={FORM_ID}
@@ -1139,7 +1171,9 @@
 										required
 										bind:value={f.price}
 										placeholder="0.00"
-										class="mt-1 {cellInput}"
+										readonly={locked('price', row.key)}
+										aria-describedby={locked('price', row.key) ? 'tonbab-lock-note' : undefined}
+										class="mt-1 {cellInput} {locked('price', row.key) ? lockedClass : ''}"
 									/>
 								</label>
 								<label class="block">
@@ -1163,8 +1197,9 @@
 										pattern={'[0-9]+(\\.[0-9]{1,2})?'}
 										bind:value={f.cost}
 										placeholder="0.00"
-										aria-describedby="cost-help"
-										class="mt-1 {cellInput}"
+										readonly={locked('cost', row.key)}
+										aria-describedby={locked('cost', row.key) ? 'cost-help tonbab-lock-note' : 'cost-help'}
+										class="mt-1 {cellInput} {locked('cost', row.key) ? lockedClass : ''}"
 									/>
 								</label>
 								{@render marginFigures(row.key)}
@@ -1175,11 +1210,11 @@
 							<div class="grid gap-4 sm:grid-cols-2">
 								<label class="block">
 									<span class="text-sm font-medium">{m.shop_admin_col_sku()}</span>
-									<Input name={`${row.prefix}_sku`} bind:value={f.sku} maxlength={64} class="mt-1 font-mono {cellInput}" />
+									<Input name={`${row.prefix}_sku`} bind:value={f.sku} maxlength={64} readonly={locked('sku', row.key)} aria-describedby={locked('sku', row.key) ? 'tonbab-lock-note' : undefined} class="mt-1 font-mono {cellInput} {locked('sku', row.key) ? lockedClass : ''}" />
 								</label>
 								<label class="block">
 									<span class="text-sm font-medium">{m.shop_prod_barcode()}</span>
-									<Input name={`${row.prefix}_barcode`} bind:value={f.barcode} maxlength={64} class="mt-1 font-mono {cellInput}" />
+									<Input name={`${row.prefix}_barcode`} bind:value={f.barcode} maxlength={64} readonly={locked('barcode', row.key)} aria-describedby={locked('barcode', row.key) ? 'tonbab-lock-note' : undefined} class="mt-1 font-mono {cellInput} {locked('barcode', row.key) ? lockedClass : ''}" />
 								</label>
 							</div>
 							{#if isNew}
@@ -1503,8 +1538,10 @@
 															pattern={'[0-9]+(\\.[0-9]{1,2})?'}
 															required
 															bind:value={f.price}
+															readonly={locked('price', row.key)}
+															aria-describedby={locked('price', row.key) ? 'tonbab-lock-note' : undefined}
 															aria-label={m.shop_admin_variant_price_label({ variant: row.title })}
-															class="{cellInput} text-right md:w-24"
+															class="{cellInput} text-right md:w-24 {locked('price', row.key) ? lockedClass : ''}"
 														/>
 													</label>
 												</td>
@@ -1532,8 +1569,10 @@
 															bind:value={f.sku}
 															maxlength={64}
 															placeholder={m.shop_admin_col_sku()}
+															readonly={locked('sku', row.key)}
+															aria-describedby={locked('sku', row.key) ? 'tonbab-lock-note' : undefined}
 															aria-label={m.shop_admin_variant_sku_label({ variant: row.title })}
-															class="{cellInput} font-mono md:w-[12.5rem]"
+															class="{cellInput} font-mono md:w-[12.5rem] {locked('sku', row.key) ? lockedClass : ''}"
 														/>
 													</label>
 													<label class="block">
@@ -1543,8 +1582,10 @@
 															bind:value={f.barcode}
 															maxlength={64}
 															placeholder={m.shop_prod_barcode()}
+															readonly={locked('barcode', row.key)}
+															aria-describedby={locked('barcode', row.key) ? 'tonbab-lock-note' : undefined}
 															aria-label={m.shop_prod_variant_barcode_label({ variant: row.title })}
-															class="{cellInput} font-mono md:w-[12.5rem]"
+															class="{cellInput} font-mono md:w-[12.5rem] {locked('barcode', row.key) ? lockedClass : ''}"
 														/>
 													</label>
 												</td>
@@ -1649,6 +1690,9 @@
 					{#key resetKey}
 						<div class="space-y-1.5">
 							<label for="product-vendor" class="block text-sm font-medium">{m.shop_admin_vendor()}</label>
+							{#if locked('vendor')}
+								<input id="product-vendor" name="vendor" value={vendor} readonly aria-describedby="tonbab-lock-note" class="{inputClass} {lockedClass}" />
+							{:else}
 							<div class="flex items-center gap-1">
 								<Combobox
 									id="product-vendor"
@@ -1664,6 +1708,7 @@
 									</Button>
 								{/if}
 							</div>
+							{/if}
 						</div>
 						<div class="space-y-1.5">
 							<label for="product-type" class="block text-sm font-medium">{m.shop_admin_product_type()}</label>

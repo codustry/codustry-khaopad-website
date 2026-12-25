@@ -3,7 +3,8 @@ import { dbErrorMessage } from "$lib/db-error";
  * POST /api/shop/checkout/pay — create a payment charge for a pending order.
  *
  * Body: { orderId?: string, orderNumber?: string, email?: string,
- *         method?: "promptpay" | "card", attempt?: string }
+ *         method?: "promptpay" | "card" | "promptpay_direct" | "cod",
+ *         attempt?: string }
  *
  * `attempt` asks for a NEW charge on the same order — a fresh QR after
  * the last expired, a retry after a decline — rather than a replay of
@@ -11,6 +12,14 @@ import { dbErrorMessage } from "$lib/db-error";
  * Returns (hosted link): { ok, providerChargeId, paymentUrl, extra }
  * Returns (in-page QR):  { ok, providerChargeId, orderNumber,
  *                          qr: { image, expiresAt } }
+ * Returns (direct PromptPay): { ok, providerChargeId, orderNumber,
+ *                          qr: { image }, direct: { accountName,
+ *                          amountSatang } } — the order stays pending
+ *                          until staff record the transfer.
+ * Returns (cash on delivery): { ok, orderNumber, cod: { amountSatang } }
+ *                          — only for an order placed as COD at
+ *                          checkout/start; it stays pending until the
+ *                          cash is collected.
  *
  * Two-step separation from /checkout/start lets the storefront show
  * a summary + address review before locking in the payment.
@@ -52,6 +61,17 @@ import {
 } from "$lib/server/shop/rate-limit";
 import { cookieName } from "$lib/paraglide/runtime";
 import { DEFAULT_LOCALE, localePath, toLocale } from "$lib/i18n";
+import {
+  PROMPTPAY_DIRECT,
+  PromptpayDirectProvider,
+} from "$plugins/shop/promptpay-direct";
+import {
+  COD_HOLD_MS,
+  COD_METHOD,
+  COD_PROVIDER,
+  CodPaymentProvider,
+  codRef,
+} from "$plugins/shop/cod";
 import type { RequestHandler } from "./$types";
 
 /** How long a created charge stays payable (Beam: QR 30 min, link 60). */
@@ -131,6 +151,33 @@ export const POST: RequestHandler = async ({
     );
   }
 
+  // PR 7: cash on delivery is decided at checkout/start, because its fee
+  // is part of the total. A COD order cannot switch to another method
+  // here (the total would carry a fee for nothing), and another order
+  // cannot switch to COD (it would skip the fee and the COD checks).
+  const isCod = order.providerName === COD_PROVIDER;
+  if (body.method === COD_METHOD && !isCod) {
+    return json(
+      {
+        ok: false,
+        code: "COD_NOT_SELECTED",
+        message: "Cash on delivery is chosen when the order is placed.",
+      },
+      { status: 409 },
+    );
+  }
+  if (isCod && body.method && body.method !== COD_METHOD) {
+    return json(
+      {
+        ok: false,
+        code: "COD_ORDER",
+        message:
+          "This order was placed as cash on delivery: pay the courier when it arrives.",
+      },
+      { status: 409 },
+    );
+  }
+
   // Per-METHOD provider routing (#160 E-3): the customer's chosen
   // method picks the provider — 'promptpay' → Beam, 'card' → Stripe
   // when configured (Beam hosted link otherwise, preserving the
@@ -140,6 +187,18 @@ export const POST: RequestHandler = async ({
   const provider = body.method
     ? await resolveProviderForMethod(env, body.method)
     : await resolveProviderForRequest(env, order.providerName ?? "beam");
+  if (!provider && body.method === PROMPTPAY_DIRECT) {
+    // Switched off, or no valid PromptPay ID / account name. Never fall
+    // back to a gateway: the buyer chose a direct bank transfer.
+    return json(
+      {
+        ok: false,
+        code: "PROMPTPAY_DIRECT_UNAVAILABLE",
+        message: "Direct PromptPay transfer is not available right now.",
+      },
+      { status: 503 },
+    );
+  }
   if (!provider) {
     // AUDIT F12: the message used to interpolate order.providerName
     // unconditionally, so a method-routed request (where the order's
@@ -302,6 +361,48 @@ export const POST: RequestHandler = async ({
       ? { attempt: body.attempt }
       : {}),
   };
+
+  // Cash on delivery: no charge to create. (Re)open the COD attempt and
+  // keep the stock held until the cash is collected. Idempotent: the
+  // attempt reference is stable per order.
+  if (provider instanceof CodPaymentProvider) {
+    if (!(await attachCharge(codRef(order.orderNumber), COD_METHOD))) {
+      return settledMeanwhile();
+    }
+    await holdUntil(COD_HOLD_MS);
+    return json({
+      ok: true,
+      orderNumber: order.orderNumber,
+      cod: { amountSatang: order.totalSatang },
+    });
+  }
+
+  // Direct PromptPay: the shop's own QR, no gateway. Nothing settles
+  // this automatically; the order stays pending until staff record the
+  // transfer (admin "Record payment"). No hosted-page fallback.
+  if (provider instanceof PromptpayDirectProvider) {
+    const qr = await provider.createQrCharge(chargeInput);
+    if (!qr.ok) {
+      return json(
+        { ok: false, code: qr.code, message: qr.message },
+        { status: 503 },
+      );
+    }
+    if (!(await attachCharge(qr.providerChargeId, "promptpay"))) {
+      return settledMeanwhile();
+    }
+    await holdUntil(provider.holdMs);
+    return json({
+      ok: true,
+      providerChargeId: qr.providerChargeId,
+      orderNumber: order.orderNumber,
+      qr: { image: qr.qrImage },
+      direct: {
+        accountName: provider.accountName,
+        amountSatang: order.totalSatang,
+      },
+    });
+  }
 
   // In-page PromptPay QR (#156) — duck-typed: only when the storefront
   // asked for it AND the provider implements it. ANY failure (throw,
