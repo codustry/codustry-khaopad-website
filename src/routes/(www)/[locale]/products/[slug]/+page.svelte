@@ -3,10 +3,12 @@
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
 	import { track } from '$lib/analytics/track';
+	import { satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import { localePath } from '$lib/i18n';
 	import * as m from '$lib/paraglide/messages';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import RecentlyViewed from '$lib/components/shop/RecentlyViewed.svelte';
+	import ShopImage from '$lib/components/shop/ShopImage.svelte';
 	import ReviewsSection from '$plugins/reviews/ReviewsSection.svelte';
 	import type { PageData } from './$types';
 
@@ -52,6 +54,8 @@
 			variantId: selectedVariant.id,
 			priceSatang: selectedVariant.priceSatang,
 		});
+		// Consent-gated pixels (no-op without consent).
+		trackPixel('view_item', pixelPayload(selectedVariant));
 		try {
 			const referrer = document.referrer;
 			if (!referrer) return;
@@ -142,6 +146,15 @@
 		}
 	}
 
+	function pixelPayload(v: { id: string; priceSatang: number }) {
+		const price = satangToMajor(v.priceSatang);
+		return {
+			currency: 'THB',
+			value: price,
+			items: [{ id: v.id, name: localization.title, price, quantity: 1 }],
+		};
+	}
+
 	async function addToCart() {
 		if (!selectedVariant || adding) return;
 		adding = true;
@@ -177,6 +190,7 @@
 				return;
 			}
 			added = true;
+			trackPixel('add_to_cart', pixelPayload(selectedVariant));
 			// Refresh the layout's cart badge — the layout load `depends`
 			// on this key, so the header count updates without a reload.
 			await invalidate('/api/shop/cart');
@@ -215,11 +229,14 @@
 	</header>
 
 	{#if product.featuredMediaId}
-		<img
-			src={`/api/media/${product.featuredMediaId}`}
+		<!-- The LCP element: loaded eagerly with high fetch priority. -->
+		<ShopImage
+			mediaId={product.featuredMediaId}
 			alt={localization.title}
-			width="640"
-			height="640"
+			sizes="(min-width: 480px) 448px, 100vw"
+			width={640}
+			height={640}
+			priority
 			class="mb-8 aspect-square w-full max-w-md rounded-lg border border-border object-cover"
 		/>
 	{/if}

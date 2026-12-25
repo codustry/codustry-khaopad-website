@@ -214,6 +214,7 @@ export class CartService {
       checkoutStartedAt: null,
       discountCode: null,
       recoveryEmailSentAt: null,
+      attributionJson: null,
       createdAt: now,
       updatedAt: now,
     };

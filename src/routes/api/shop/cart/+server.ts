@@ -16,6 +16,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import { CartService, CartError } from "$plugins/shop/cart-service";
 import { ensureCartSession, readCartSession } from "$plugins/shop/cart-cookie";
+import { syncCartAttribution } from "$lib/server/shop/cart-attribution";
 import { ShopValidationError } from "$plugins/shop/service";
 import { shopProductVariants } from "$plugins/shop/schema";
 import { track, buildEventContext } from "$lib/server/analytics/track";
@@ -108,6 +109,8 @@ export const POST: RequestHandler = async ({
       variantId: body.variantId,
       quantity,
     });
+    // 0053: the cart carries the visitor's consent-gated attribution.
+    background(platform, syncCartAttribution(env.DB, cart, cookies));
     // Fire add_to_cart tagged with the canonical productId (not the
     // variantId — that broke the per-product dashboard's join).
     // Resolve productId via a single-row select — cheap; fire-and-forget.

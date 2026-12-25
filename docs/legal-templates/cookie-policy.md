@@ -44,8 +44,9 @@ Set only if you check **Marketing** in the banner.
 ## Changing your choices
 
 Use the cookie banner that appears the first time you visit the site,
-or clear the `khaopad_consent` cookie in your browser to see the
-banner again. You can also browse-settings → site data and remove
+or the "Privacy settings" link at the bottom of every page, to change
+or withdraw your choices at any time. Clearing the `khaopad_consent`
+cookie in your browser also shows the banner again. You can also browse-settings → site data and remove
 the cookies entirely; the site will keep working but your language
 preference and login session will need to be re-established.
 

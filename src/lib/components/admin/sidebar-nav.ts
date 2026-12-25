@@ -12,6 +12,8 @@ import {
   Users,
   Settings,
   ScrollText,
+  ShieldCheck,
+  Radar,
   Puzzle,
   Inbox,
   Mail,
@@ -23,7 +25,10 @@ import {
   Blocks,
   UserCircle,
   TrendingUp,
+  Search,
   Package,
+  Bot,
+  Signpost,
 } from "@lucide/svelte";
 import * as m from "$lib/paraglide/messages";
 import { isPluginEnabled } from "$lib/plugins/optional";
@@ -536,6 +541,12 @@ registerNavGroup({
       roles: ["super_admin", "admin", "editor"],
     },
     {
+      href: "/admin/redirects",
+      label: m.cms_redirects,
+      icon: Signpost,
+      roles: ["super_admin", "admin", "editor"],
+    },
+    {
       href: "/admin/subscribers",
       label: m.cms_subscribers,
       icon: Mail,
@@ -589,6 +600,14 @@ registerNavGroup({
       roles: ["super_admin", "admin"],
     },
     {
+      // Search synonyms (0050): term groups that widen storefront
+      // product and article search. Same gate as site settings.
+      href: "/admin/settings/search",
+      label: m.admin_synonyms_title,
+      icon: Search,
+      roles: ["super_admin", "admin"],
+    },
+    {
       // Secret VALUES are super_admin only; admins see the Connections
       // status page instead.
       href: "/admin/settings/secrets",
@@ -614,9 +633,31 @@ registerNavGroup({
       roles: ["super_admin", "admin"],
     },
     {
+      // robots.txt AI-crawler rules and the /agents.md + /llms.txt text.
+      href: "/admin/settings/seo",
+      label: m.seo_settings_title,
+      icon: Bot,
+      roles: ["super_admin", "admin"],
+    },
+    {
       href: "/admin/audit",
       label: m.cms_audit,
       icon: ScrollText,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // PDPA consent v2: consent records, policy version, data-subject
+      // requests.
+      href: "/admin/privacy",
+      label: m.cms_privacy,
+      icon: ShieldCheck,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // Consent-gated marketing pixels + server-side conversions.
+      href: "/admin/settings/pixels",
+      label: m.admin_pixels_title,
+      icon: Radar,
       roles: ["super_admin", "admin"],
     },
     // Pinned to the sidebar footer (isPinnedNavHref); listed for ⌘K.
@@ -682,7 +723,7 @@ export function settingsHubSection(href: string): SettingsHubSection {
   ) {
     return "integrations";
   }
-  if (href === "/admin/audit") return "security";
+  if (href === "/admin/audit" || href === "/admin/privacy") return "security";
   return "more";
 }
 
