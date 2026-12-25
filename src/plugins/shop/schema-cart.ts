@@ -255,6 +255,11 @@ export const shopOrders = sqliteTable(
     deliveredAt: text("delivered_at"),
     refundedAt: text("refunded_at"),
     cancelledAt: text("cancelled_at"),
+    // PDPA consent v2 (0054): the buyer's consent at checkout — cookie
+    // purposes plus marketing channels from the opt-in (JSON,
+    // OrderConsentSnapshot in $lib/server/consent/order). NULL on older
+    // and external orders.
+    marketingConsentJson: text("marketing_consent_json"),
     // ── External identity (0030, #160 Phase E) ──
     // Set only on orders pushed in by an external system (Tonbab POS,
     // marketplaces). `externalSource` names the origin ('tonbab'),

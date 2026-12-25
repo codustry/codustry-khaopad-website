@@ -12,6 +12,7 @@ import {
   Users,
   Settings,
   ScrollText,
+  ShieldCheck,
   Puzzle,
   Inbox,
   Mail,
@@ -643,6 +644,14 @@ registerNavGroup({
       icon: ScrollText,
       roles: ["super_admin", "admin"],
     },
+    {
+      // PDPA consent v2: consent records, policy version, data-subject
+      // requests.
+      href: "/admin/privacy",
+      label: m.cms_privacy,
+      icon: ShieldCheck,
+      roles: ["super_admin", "admin"],
+    },
     // Pinned to the sidebar footer (isPinnedNavHref); listed for ⌘K.
     {
       href: "/admin/settings",
@@ -706,7 +715,7 @@ export function settingsHubSection(href: string): SettingsHubSection {
   ) {
     return "integrations";
   }
-  if (href === "/admin/audit") return "security";
+  if (href === "/admin/audit" || href === "/admin/privacy") return "security";
   return "more";
 }
 

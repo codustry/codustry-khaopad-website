@@ -27,6 +27,9 @@ export const PUBLIC_SETTING_KEYS = [
   "themeRadius",
   "themeFontDisplay",
   "themeLogoMediaId",
+  // PDPA consent v2: the banner re-asks when this changes. Public by
+  // nature (it is the version of the published policy).
+  "consentPolicyVersion",
 ] as const;
 
 export type PublicSettingKey = (typeof PUBLIC_SETTING_KEYS)[number];

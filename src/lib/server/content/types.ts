@@ -259,6 +259,13 @@ export interface SiteSettings {
   seoTitleTemplate?: string;
   homepageHeroTitle?: Partial<Record<Locale, string>>;
   homepageHeroSubtitle?: Partial<Record<Locale, string>>;
+  /**
+   * PDPA consent v2 (/admin/privacy): the published privacy-policy
+   * version. Changing it makes the cookie banner ask again. Default "1".
+   */
+  consentPolicyVersion?: string;
+  /** Days to keep superseded consent records (default 1095). */
+  consentRetentionDays?: number;
   [key: string]: unknown;
 }
 
