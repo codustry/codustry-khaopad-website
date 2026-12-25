@@ -24,6 +24,7 @@ import {
   UserCircle,
   TrendingUp,
   Package,
+  Signpost,
 } from "@lucide/svelte";
 import * as m from "$lib/paraglide/messages";
 import { isPluginEnabled } from "$lib/plugins/optional";
@@ -533,6 +534,12 @@ registerNavGroup({
       href: "/admin/blocks",
       label: m.cms_blocks,
       icon: Puzzle,
+      roles: ["super_admin", "admin", "editor"],
+    },
+    {
+      href: "/admin/redirects",
+      label: m.cms_redirects,
+      icon: Signpost,
       roles: ["super_admin", "admin", "editor"],
     },
     {

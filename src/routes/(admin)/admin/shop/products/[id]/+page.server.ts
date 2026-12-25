@@ -13,6 +13,7 @@ import { hasRole } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
 import { ShopService, ShopValidationError } from "$plugins/shop/service";
 import { notifyBackInStock } from "$plugins/shop/back-in-stock";
+import { renameProductSlug } from "$plugins/shop/product-slug";
 import { parseBahtToSatang } from "$plugins/shop/money";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { stockOwner } from "$lib/server/connectors/tonbab";
@@ -56,6 +57,8 @@ export const actions: Actions = {
     const descTh = String(fd.get("description_th") ?? "").trim();
     const vendor = String(fd.get("vendor") ?? "").trim();
     const productType = String(fd.get("product_type") ?? "").trim();
+    // Optional: absent (older clients) or blank means "keep the slug".
+    const slugInput = String(fd.get("slug") ?? "").trim();
 
     if (!titleEn) {
       return fail(400, {
@@ -140,7 +143,12 @@ export const actions: Actions = {
     const svc = new ShopService(env.DB);
     const product = await svc.getProduct(params.id);
     if (!product) return fail(404, { error: "Product not found" });
+    let renamed: { from: string; to: string } | null = null;
     try {
+      // First, so a slug clash fails the save before anything is written.
+      if (slugInput) {
+        renamed = await renameProductSlug(env.DB, params.id, slugInput);
+      }
       await svc.updateProduct(params.id, {
         vendor: vendor || null,
         productType: productType || null,
@@ -191,6 +199,7 @@ export const actions: Actions = {
       change: "content",
       title: titleEn,
       variantCount: variantUpdates.length,
+      ...(renamed ? { slugFrom: renamed.from, slugTo: renamed.to } : {}),
     });
     background(
       platform,

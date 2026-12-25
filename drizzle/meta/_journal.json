@@ -316,6 +316,13 @@
       "when": 1798140652959,
       "tag": "0046_connector_webhooks",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1798164412736,
+      "tag": "0048_redirects",
+      "breakpoints": true
     }
   ]
 }

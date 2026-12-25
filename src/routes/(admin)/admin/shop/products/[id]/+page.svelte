@@ -39,6 +39,7 @@
 		descTh: data.product.localizations['th']?.descriptionMarkdown ?? '',
 		vendor: data.product.vendor ?? '',
 		productType: data.product.productType ?? '',
+		slug: data.product.slug,
 		// Per-variant editable fields, keyed by variant id. Money is
 		// edited as baht strings (what the input shows), converted
 		// server-side by parseBahtToSatang.
@@ -70,6 +71,7 @@
 	let descTh = $state(seed.descTh);
 	let vendor = $state(seed.vendor);
 	let productType = $state(seed.productType);
+	let slug = $state(seed.slug);
 	let variantFields = $state(seed.variantFields);
 	let isBundle = $state(seed.isBundle);
 	let bundleComponents = $state(seed.bundleComponents);
@@ -121,6 +123,7 @@
 			descTh,
 			vendor,
 			productType,
+			slug,
 			Object.entries(variantFields).map(([id, f]) => [id, f.price, f.compareAt, f.sku]),
 			isBundle,
 			bundleComponents.map((c) => [c.variantId, c.quantity])
@@ -137,6 +140,7 @@
 		descTh = fresh.descTh;
 		vendor = fresh.vendor;
 		productType = fresh.productType;
+		slug = fresh.slug;
 		variantFields = fresh.variantFields;
 		isBundle = fresh.isBundle;
 		bundleComponents = fresh.bundleComponents;
@@ -299,6 +303,8 @@
 					await update({ reset: false });
 					saving = false;
 					if (result.type === 'success') {
+						// Show the slug as stored (normalized by the server).
+						slug = data.product.slug;
 						dirty.commit(snapshot());
 					} else {
 						dirty.abortSave();
@@ -383,6 +389,21 @@
 							bind:value={productType}
 							disabled={saving}
 						/>
+					</div>
+					<div class="space-y-2 sm:col-span-2">
+						<Label for="slug">{m.shop_admin_slug()}</Label>
+						<Input
+							id="slug"
+							name="slug"
+							maxlength={200}
+							class="font-mono"
+							bind:value={slug}
+							disabled={saving}
+							aria-describedby="slug-help"
+						/>
+						<p id="slug-help" class="text-xs text-muted-foreground">
+							{m.seo_slug_rename_help()}
+						</p>
 					</div>
 				</div>
 			</section>

@@ -18,6 +18,7 @@ import {
 import { createContentProvider } from "$lib/server/content";
 import { QueryCache } from "$lib/server/content/query/cache";
 import { localeFromPathname } from "$lib/i18n";
+import { redirectsHook } from "$lib/server/seo/redirects-hook";
 import { R2MediaService } from "$lib/server/media";
 import { initPlugins } from "$lib/plugins";
 import { injectAppHead } from "$lib/server/app-head";
@@ -521,5 +522,7 @@ export const handle = sequence(
   cacheHook,
   securityHeadersHook,
   adminWriteGuardHook,
+  // Acts only on a public 404: redirect rows, else the 404 log.
+  redirectsHook,
   analyticsPageViewHook,
 );
