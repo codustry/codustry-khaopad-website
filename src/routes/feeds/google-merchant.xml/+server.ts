@@ -16,8 +16,13 @@
  * (when featured media exists) / availability / price / brand.
  * v3.4+ additions: gtin/mpn, additional_image_link, shipping,
  * item_group_id for variants.
+ *
+ * `?utm_source=<name>` tags every product link with that source and
+ * `utm_medium=product_feed` (see $lib/server/seo/feed-utm.ts), for
+ * feeds submitted to AI shopping surfaces.
  */
 import { error } from "@sveltejs/kit";
+import { feedUtmSource, tagFeedLink } from "$lib/server/seo/feed-utm";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, inArray } from "drizzle-orm";
 import { resolveOrigin } from "$lib/seo";
@@ -45,6 +50,7 @@ export const GET: RequestHandler = async ({ platform, url }) => {
   const db = drizzle(env.DB);
 
   const origin = resolveOrigin(url, env.PUBLIC_SITE_URL);
+  const utmSource = feedUtmSource(url);
 
   // Every active product with at least one active variant + inventory > 0.
   const products = await db
@@ -141,7 +147,11 @@ export const GET: RequestHandler = async ({ platform, url }) => {
     const loc = enByProduct.get(product.id);
     const title = loc?.title ?? product.slug;
     const description = loc?.descriptionMarkdown ?? title;
-    const link = `${origin}/en/products/${product.slug}`;
+    const link = tagFeedLink(
+      `${origin}/en/products/${product.slug}`,
+      utmSource,
+      "product_feed",
+    );
     const priceStr = `${(minPriceSatang / 100).toFixed(2)} THB`;
     const availability = "in_stock";
 
