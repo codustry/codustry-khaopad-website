@@ -191,6 +191,7 @@
 		name={`variant_${variant.id}_sku`}
 		form="product-save-form"
 		bind:value={variantFields[variant.id].sku}
+		aria-label={m.shop_admin_variant_sku_label({ variant: variant.titleCached || m.shop_admin_default_variant() })}
 		placeholder="—"
 		class="h-8 w-28 font-mono text-xs"
 	/>
@@ -204,6 +205,7 @@
 		pattern={'[0-9]+(\\.[0-9]{1,2})?'}
 		required
 		bind:value={variantFields[variant.id].price}
+		aria-label={m.shop_admin_variant_price_label({ variant: variant.titleCached || m.shop_admin_default_variant() })}
 		class="h-8 w-24 text-right text-xs tabular-nums"
 	/>
 {/snippet}
@@ -215,6 +217,7 @@
 		inputmode="decimal"
 		pattern={'[0-9]+(\\.[0-9]{1,2})?'}
 		bind:value={variantFields[variant.id].compareAt}
+		aria-label={m.shop_admin_variant_compare_at_label({ variant: variant.titleCached || m.shop_admin_default_variant() })}
 		placeholder="—"
 		class="h-8 w-24 text-right text-xs tabular-nums"
 	/>
@@ -250,11 +253,21 @@
 	{:else}
 		<form method="POST" action="?/adjustInventory" use:enhance class="flex gap-1">
 			<input type="hidden" name="variantId" value={variant.id} />
-			<Input type="number" name="delta" placeholder="±N" class="h-8 w-20 text-xs" />
+			<Input
+				type="number"
+				name="delta"
+				placeholder="±N"
+				aria-label={m.shop_admin_variant_adjust_label({ variant: variant.titleCached || m.shop_admin_default_variant() })}
+				class="h-8 w-20 text-xs"
+			/>
 			<Button type="submit" size="sm" variant="outline">{m.shop_admin_apply()}</Button>
 		</form>
 	{/if}
 {/snippet}
+
+<svelte:head>
+	<title>{enTitle} — {m.shop_admin_products()} — {m.cms_app_name()}</title>
+</svelte:head>
 
 <PageShell>
 	<PageHeader
@@ -524,7 +537,7 @@
 		</section>
 
 		<section class="space-y-4 rounded-lg border border-destructive/30 bg-destructive/5 p-4">
-			<h2 class="text-sm font-semibold uppercase tracking-wider text-destructive">
+			<h2 class="text-sm font-semibold uppercase tracking-wider text-[color:var(--admin-critical-text)]">
 				{m.shop_admin_danger_zone()}
 			</h2>
 			<div class="flex items-start justify-between gap-4">

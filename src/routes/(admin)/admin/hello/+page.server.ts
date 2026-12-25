@@ -13,11 +13,15 @@ import { desc } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { logAudit } from "$lib/server/audit";
 import { requireAuthor } from "$lib/server/auth/require";
+import { requirePluginEnabled } from "$lib/server/plugins/enabled";
 import { helloPings } from "$plugins/hello/schema";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, platform }) => {
   requireAuthor(locals);
+  // Opt-in (#193): the reference plugin is off until an operator
+  // enables it in Settings → Features, so it stays out of real admins.
+  await requirePluginEnabled(locals.content, "hello");
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   const db = drizzle(env.DB);
@@ -33,6 +37,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 export const actions: Actions = {
   ping: async ({ request, locals, platform }) => {
     const user = requireAuthor(locals);
+    await requirePluginEnabled(locals.content, "hello");
     const env = platform?.env;
     if (!env) return fail(503, { error: "Platform not ready" });
 

@@ -15,7 +15,8 @@
 		type SortDirection
 	} from '$lib/components/admin';
 	import * as m from '$lib/paraglide/messages';
-	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatMoney } from '$lib/i18n/format';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -96,7 +97,7 @@
 {/snippet}
 
 {#snippet priceCell(product: Product)}
-	{product.priceFromSatang != null ? formatSatang(product.priceFromSatang as Satang) : '—'}
+	{formatMoney(product.priceFromSatang, getLocale())}
 {/snippet}
 
 {#snippet stockCell(product: Product)}
@@ -133,6 +134,10 @@
 		</form>
 	</div>
 {/snippet}
+
+<svelte:head>
+	<title>{m.shop_admin_products()} — {m.cms_app_name()}</title>
+</svelte:head>
 
 <PageShell width="wide">
 	<PageHeader title={m.shop_admin_products()} icon={Package}>

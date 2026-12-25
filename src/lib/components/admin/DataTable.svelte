@@ -67,6 +67,7 @@
 		onSelectionChange,
 		rowHref,
 		bare = false,
+		scrollLabel,
 		class: className = ''
 	}: {
 		columns: Column<T>[];
@@ -87,6 +88,12 @@
 		rowHref?: (row: T) => string;
 		/** No border, radius or shadow: the table sits inside a Card (IndexTable). */
 		bare?: boolean;
+		/**
+		 * For tables with no links or controls inside: makes the scroll
+		 * container a labelled, focusable region so keyboard users can
+		 * scroll it on a phone (axe `scrollable-region-focusable`).
+		 */
+		scrollLabel?: string;
 		class?: string;
 	} = $props();
 
@@ -127,9 +134,13 @@
 		tables on a phone instead of letting them scroll, which is the
 		exact defect fixed across 13 files in v3.8.0.
 	-->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
+		role={scrollLabel ? 'region' : undefined}
+		aria-label={scrollLabel}
+		tabindex={scrollLabel ? 0 : undefined}
 		class={cn(
-			'overflow-x-auto bg-card',
+			'overflow-x-auto bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
 			// Inside an IndexTable the row ⋯ menus would be clipped by the
 			// scroll container; from lg up the table fits, so let them out.
 			bare

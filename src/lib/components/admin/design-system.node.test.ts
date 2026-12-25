@@ -155,6 +155,22 @@ function adminSources(): string[] {
   return acc;
 }
 
+describe("document titles", () => {
+  it("every admin page sets a <title> (axe document-title)", () => {
+    // Without one the browser tab shows the URL, and screen readers
+    // announce nothing on navigation. Every shop page shipped without.
+    const offenders = pages
+      .filter(
+        (p) =>
+          !/<svelte:head>[\s\S]*?<title>[\s\S]*?<\/title>[\s\S]*?<\/svelte:head>/.test(
+            read(p),
+          ),
+      )
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe("admin type floor", () => {
   it("never sets text below 12px", () => {
     // 10px Thai loses its tone marks (AUDIT S9); 12px is the admin floor.
@@ -219,9 +235,6 @@ const RAW_STATUS_ALLOWED = new Set([
   "/admin/forms/+page.svelte",
   "/admin/settings/connections/+page.svelte",
   "/admin/settings/secrets/+page.svelte",
-  "/admin/shop/discounts/+page.svelte",
-  "/admin/shop/orders/+page.svelte",
-  "/admin/shop/orders/[id]/+page.svelte",
   "/admin/subscribers/+page.svelte",
   "/admin/webhooks/+page.svelte",
 ]);
