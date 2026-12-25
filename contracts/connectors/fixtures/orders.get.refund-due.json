@@ -26,13 +26,15 @@
     "refunded_satang": 0,
     "net_paid_satang": 0,
     "paid_satang": 0,
-    "unapplied_satang": 202100
+    "unapplied_satang": 202100,
+    "cod_fee_satang": 0
   },
   "discount": {
     "code": "XMAS10",
     "kind": "percentage",
     "value": 10
   },
+  "attribution": null,
   "lines": [
     {
       "id": "oli_1",

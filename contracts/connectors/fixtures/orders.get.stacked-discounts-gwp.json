@@ -27,7 +27,8 @@
     "refunded_satang": 0,
     "net_paid_satang": 197100,
     "paid_satang": 197100,
-    "unapplied_satang": 0
+    "unapplied_satang": 0,
+    "cod_fee_satang": 0
   },
   "discount": {
     "code": "NY-7KQ2M9TA",

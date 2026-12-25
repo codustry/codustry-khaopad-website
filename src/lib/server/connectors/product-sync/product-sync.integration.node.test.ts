@@ -5,6 +5,7 @@
  * write to a Khao Pad-owned field is ignored), lifecycle flags, and the
  * `source` block on GET /products.
  */
+import { readFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { D1ContentProvider } from "$lib/server/content/providers/d1";
@@ -522,6 +523,66 @@ describe("existing products: link by SKU and ownership", () => {
     ]);
     const p = (await new ShopService(d1).getProduct(pid))!;
     expect(p.variants.map((v) => v.sku)).toEqual(["EX-1-NEW"]);
+  });
+});
+
+describe("push response matches the contract fixtures", () => {
+  const FIXTURES = new URL(
+    "../../../../../contracts/connectors/fixtures/",
+    import.meta.url,
+  ).pathname;
+  const fixture = (n: string) =>
+    JSON.parse(readFileSync(FIXTURES + n, "utf8")) as Json;
+  const keys = (o: Json) => Object.keys(o).sort();
+
+  it("updated, hidden, queued and item-error results carry the documented fields", async () => {
+    const fx = fixture("inbound.products-push.response.json").results as Json[];
+    const [fxUpdated, fxQueued, fxHidden] = fx;
+    const fxError = fixture("inbound.products-push.item-error.response.json");
+    await enableSync();
+
+    await seedProduct("EX-1");
+    await push([item()]);
+    const updated = (await push([item({ revision: 2 })])).body.results[0];
+    expect(updated.result).toBe("updated");
+    expect(keys(updated)).toEqual(keys(fxUpdated));
+
+    const hidden = (await push([item({ revision: 3, status: "archived" })]))
+      .body.results[0];
+    expect(hidden).toMatchObject({
+      result: "updated",
+      reason: "hidden_on_web",
+    });
+    expect(keys(hidden)).toEqual(keys(fxHidden));
+    expect(hidden.warnings).toEqual(fxHidden.warnings);
+
+    const queued = (
+      await push([
+        item({
+          tonbab_product_id: "tp-new",
+          variants: [variant({ tonbab_variant_id: "tvn", sku: "NEW-1" })],
+        }),
+      ])
+    ).body.results[0];
+    expect(queued.result).toBe("queued");
+    expect(keys(queued)).toEqual(keys(fxQueued));
+
+    await seedProduct("A-1");
+    await seedProduct("B-1");
+    const conflict = (
+      await push([
+        item({
+          tonbab_product_id: "tp-conflict",
+          variants: [
+            variant({ tonbab_variant_id: "ta", sku: "A-1" }),
+            variant({ tonbab_variant_id: "tb", sku: "B-1" }),
+          ],
+        }),
+      ])
+    ).body.results[0];
+    expect(conflict.code).toBe("SKU_CONFLICT");
+    expect(keys(conflict)).toEqual(keys(fxError));
+    await drain();
   });
 });
 

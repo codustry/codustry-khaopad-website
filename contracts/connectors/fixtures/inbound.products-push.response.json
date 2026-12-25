@@ -15,7 +15,7 @@
       "revision": 3,
       "result": "queued",
       "product_id": null,
-      "warnings": []
+      "ignored_fields": []
     },
     {
       "tonbab_product_id": "8b1d2c3e-0000-4000-8000-000000000099",
@@ -23,7 +23,10 @@
       "result": "updated",
       "product_id": "prd_candle",
       "reason": "hidden_on_web",
-      "warnings": []
+      "ignored_fields": [],
+      "warnings": [
+        "hidden_on_web"
+      ]
     }
   ]
 }

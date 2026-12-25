@@ -608,6 +608,7 @@ export function buildPromotionFixtures(
       net_paid_satang: total,
       paid_satang: total,
       unapplied_satang: 0,
+      cod_fee_satang: 0,
     },
     discount: { code: "NY-7KQ2M9TA", kind: "gift_with_purchase", value: null },
     discounts: [

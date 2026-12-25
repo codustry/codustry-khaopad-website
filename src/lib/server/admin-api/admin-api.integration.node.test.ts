@@ -209,11 +209,22 @@ async function call(
   };
 }
 
-/** Every key in the fixture appears in the actual object (recursively). */
+/**
+ * The fixture and the actual object have the same keys (recursively),
+ * in BOTH directions: a fixture key the API no longer returns fails, and
+ * so does a new output field nobody added to the contract fixtures, so
+ * connector builders see every field the API really sends.
+ */
 function expectSameKeys(actual: unknown, expected: unknown, path = "$") {
   if (expected && typeof expected === "object" && !Array.isArray(expected)) {
     expect(actual, path).toBeTypeOf("object");
     expect(actual, path).not.toBeNull();
+    for (const k of Object.keys(actual as object)) {
+      expect(
+        Object.keys(expected as object),
+        `${path}.${k} is returned by the API but missing from the contract fixture`,
+      ).toContain(k);
+    }
     for (const k of Object.keys(expected as object)) {
       expect(Object.keys(actual as object), `${path} missing ${k}`).toContain(
         k,
