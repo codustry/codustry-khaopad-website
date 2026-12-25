@@ -1459,6 +1459,9 @@ lines.push(
   `DELETE FROM shop_order_adjustments WHERE order_id IN (${inList(orders.map((o) => o.id))});`,
 );
 lines.push(
+  `DELETE FROM shop_payment_transactions WHERE order_id IN (${inList(orders.map((o) => o.id))});`,
+);
+lines.push(
   `DELETE FROM shop_order_items WHERE order_id IN (${inList(orders.map((o) => o.id))});`,
 );
 lines.push(
@@ -1679,6 +1682,19 @@ for (const o of orders) {
       `${nul(o.financial === "cancelled" ? daysAgo(Math.max(0, o.daysAgo - 1)) : null)}, ` +
       `${nul(isPos ? "tonbab" : null)}, ${nul(isPos ? `TB-${o.number.slice(-5)}` : null)});`,
   );
+
+  // Payment ledger (0058): one succeeded row per paid order, as markPaid
+  // (or a POS import) would have written it.
+  if (paid) {
+    lines.push(
+      `INSERT OR REPLACE INTO shop_payment_transactions (id, order_id, kind, provider, method, provider_ref, provider_charge_id, reference, status, amount_satang, currency, created_at, processed_at, updated_at) VALUES (` +
+        `${q(`seed_ptx_${o.id}`)}, ${q(o.id)}, ${q(isPos ? "external" : "charge")}, ` +
+        `${q(isPos ? "external" : (o.providerName ?? "beam"))}, NULL, ` +
+        `${nul(isPos ? null : `seed_charge_${o.id}`)}, ${nul(isPos ? null : `seed_charge_${o.id}`)}, ` +
+        `${q(isPos ? `tonbab:TB-${o.number.slice(-5)}` : o.number)}, 'succeeded', ${total}, 'THB', ` +
+        `${q(placedAt)}, ${q(placedAt)}, ${q(placedAt)});`,
+    );
+  }
 
   // Line items — discount allocated proportionally to line subtotal,
   // with the rounding remainder pushed onto the last line so the

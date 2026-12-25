@@ -386,6 +386,13 @@
       "when": 1798210000000,
       "tag": "0057_shop_product_media",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1798210001000,
+      "tag": "0058_shop_payment_transactions",
+      "breakpoints": true
     }
   ]
 }

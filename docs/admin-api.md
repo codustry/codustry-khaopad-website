@@ -91,6 +91,45 @@ satang, copied from the order as it was charged. Refund amounts are
 positive. `tax_invoice_request` is present when the buyer gave a tax ID at
 checkout.
 
+Payment fields (additive, `api_version` unchanged):
+
+- `payment` — `{ provider, charge_id, method, paid_at }`, or `null` when no
+  provider was ever attached. `method` is how the order was paid
+  (`promptpay`, `card`, `truemoney`, `linepay`, `shopeepay`,
+  `mobile_banking`, `bank_transfer`, `cash`, `other`), or `null` when the
+  gateway did not say (a hosted page where the buyer picked the method).
+- `payments[]` — the money that arrived, one entry per captured payment
+  (succeeded rows of the payment ledger; pending and failed attempts are
+  left out):
+
+  ```json
+  {
+    "id": "ptx_…",
+    "kind": "charge",
+    "provider": "beam",
+    "method": "promptpay",
+    "status": "succeeded",
+    "amount_satang": 202100,
+    "currency": "THB",
+    "fee_satang": null,
+    "provider_charge_id": "chg_…",
+    "reference": "KHP-2026-00042",
+    "settlement_ref": null,
+    "captured_at": "2026-12-25T04:12:09Z",
+    "created_at": "2026-12-25T04:10:00Z"
+  }
+  ```
+
+  `kind` is `charge` (a gateway payment), `manual` (recorded by staff) or
+  `external` (paid in another system, for example a POS sale pushed in).
+  `fee_satang` is `null` when the fee is unknown; Khao Pad never computes
+  gateway fees. Orders paid before the ledger existed have one entry
+  built from the order itself.
+
+- `amounts.paid_satang` — the sum of `payments[].amount_satang`. It equals
+  `total_satang` for an order paid once. `net_paid_satang` keeps its
+  meaning (`total_satang − refunded_satang` once paid).
+
 `attribution` (added without an api_version change; treat it as optional)
 is the web order's marketing source, or `null`. It is `null` when the
 shopper didn't accept analytics cookies, and on POS, marketplace and older

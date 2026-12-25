@@ -278,6 +278,12 @@ export const shopOrders = sqliteTable(
     // against it when the order is created and finalised at payment —
     // the same way for every payment provider. NULL = no discount.
     discountId: text("discount_id"),
+    // ── Payment method (0058) ──
+    // How the order was paid (promptpay | card | truemoney | linepay |
+    // bank_transfer | cash | other), copied from the succeeded payment
+    // row by markPaid. NULL while unpaid, and when the gateway did not
+    // say (a hosted page where the customer picked the method).
+    paymentMethod: text("payment_method"),
     // ── Attribution (0053) ──
     // Snapshot of the cart's attribution at checkout, plus the discount
     // code used (JSON, OrderAttribution shape). NULL when the visitor
@@ -387,6 +393,72 @@ export const shopOrderAdjustments = sqliteTable("shop_order_adjustments", {
   idempotencyKey: text("idempotency_key"),
 });
 
+// ─── Payment transactions ledger (0058) ─────────────────────
+
+/**
+ * One row per attempt to take money for an order. The order row's
+ * provider_name / provider_charge_id stay the projection every reader
+ * uses; markPaid stays the decision-maker and writes this ledger in the
+ * same D1 batch as the order flip (see payment-ledger.ts).
+ */
+export const PAYMENT_TX_STATUSES = [
+  "pending",
+  "succeeded",
+  "failed",
+  "cancelled",
+  "unapplied",
+] as const;
+export type PaymentTxStatus = (typeof PAYMENT_TX_STATUSES)[number];
+
+export const PAYMENT_TX_KINDS = ["charge", "manual", "external"] as const;
+export type PaymentTxKind = (typeof PAYMENT_TX_KINDS)[number];
+
+export const shopPaymentTransactions = sqliteTable(
+  "shop_payment_transactions",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id")
+      .notNull()
+      .references(() => shopOrders.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: PAYMENT_TX_KINDS }).notNull().default("charge"),
+    // beam | stripe | promptpay_direct | manual | external | unknown
+    provider: text("provider").notNull(),
+    method: text("method"),
+    // The id the attempt was created with (payment-link id, charge id,
+    // Stripe session id).
+    providerRef: text("provider_ref"),
+    // The captured charge's id, set when the attempt succeeds.
+    providerChargeId: text("provider_charge_id"),
+    // Order number sent to the gateway, or a staff reference.
+    reference: text("reference"),
+    status: text("status", { enum: PAYMENT_TX_STATUSES }).notNull(),
+    amountSatang: integer("amount_satang").notNull(),
+    currency: text("currency").notNull().default("THB"),
+    // Gateway fee when known; NULL = unknown (never computed here).
+    feeSatang: integer("fee_satang"),
+    settlementRef: text("settlement_ref"),
+    attempt: text("attempt"),
+    createdBy: text("created_by"),
+    note: text("note"),
+    createdAt: text("created_at").notNull(),
+    // When the row reached a final state (succeeded / failed / …).
+    processedAt: text("processed_at"),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => ({
+    orderIdx: index("shop_payment_tx_order_idx").on(t.orderId, t.createdAt),
+    refIdx: index("shop_payment_tx_ref_idx").on(t.providerRef),
+    chargeUq: uniqueIndex("shop_payment_tx_charge_uq")
+      .on(t.provider, t.providerChargeId)
+      .where(
+        sql`${t.providerChargeId} IS NOT NULL AND ${t.status} IN ('succeeded','unapplied')`,
+      ),
+    onePendingUq: uniqueIndex("shop_payment_tx_one_pending_uq")
+      .on(t.orderId)
+      .where(sql`${t.status} = 'pending'`),
+  }),
+);
+
 // ─── Type exports ───────────────────────────────────────────
 
 export type ShopCart = typeof shopCarts.$inferSelect;
@@ -396,6 +468,8 @@ export type ShopInventoryReservation =
 export type ShopOrder = typeof shopOrders.$inferSelect;
 export type ShopOrderItem = typeof shopOrderItems.$inferSelect;
 export type ShopOrderAdjustment = typeof shopOrderAdjustments.$inferSelect;
+export type ShopPaymentTransaction =
+  typeof shopPaymentTransactions.$inferSelect;
 
 /** Cart items with variant + product context for rendering. */
 export type ShopCartItemWithContext = ShopCartItem & {

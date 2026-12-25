@@ -24,7 +24,8 @@
     "tax_included_satang": 13221,
     "total_satang": 202100,
     "refunded_satang": 0,
-    "net_paid_satang": 0
+    "net_paid_satang": 0,
+    "paid_satang": 0
   },
   "discount": {
     "code": "XMAS10",
@@ -86,6 +87,7 @@
   "billing_address": null,
   "tax_invoice_request": null,
   "payment": null,
+  "payments": [],
   "fulfillments": [],
   "refunds": [],
   "created_at": "2026-12-25T04:10:00Z",

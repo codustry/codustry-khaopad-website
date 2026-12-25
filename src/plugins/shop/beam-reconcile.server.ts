@@ -27,6 +27,7 @@ import {
   type SettleContext,
 } from "./beam-settle.server";
 import type { ChargeStatusResult } from "./payment";
+import { markAttemptFailed } from "./payment-ledger";
 import { shopOrders } from "./schema-cart";
 import { canViewOrder } from "$lib/server/shop/order-access";
 import { orderEmailThrottle } from "$lib/server/shop/rate-limit";
@@ -102,6 +103,15 @@ export async function reconcileBeamOrder(
     const result = await provider.getChargeStatus(order.providerChargeId);
     const decision = decideReconcile(order, result);
     if (decision.action === "report") {
+      if (decision.charge === "failed") {
+        // 0058: the attempt is dead; its ledger row says so. The order
+        // stays payable (a fresh attempt can still be made).
+        await markAttemptFailed(ctx.env.DB, {
+          orderId: order.id,
+          ref: order.providerChargeId,
+          provider: "beam",
+        });
+      }
       return { status: order.status, charge: decision.charge };
     }
     if (decision.action === "refuse") {

@@ -50,6 +50,10 @@ import { shopOrderAdjustments, shopOrders } from "$plugins/shop/schema-cart";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { ShopValidationError } from "$plugins/shop/service";
 import { recordWebhookReceived } from "$plugins/shop/payment-health.server";
+import {
+  markAttemptFailed,
+  methodFromBeamPayload,
+} from "$plugins/shop/payment-ledger";
 import { findOrderForWebhook } from "./lookup";
 import type { RequestHandler } from "./$types";
 
@@ -328,10 +332,23 @@ export const POST: RequestHandler = async ({
         { env, content: locals.content, url, request, platform },
         order,
         verified.providerChargeId,
+        { method: methodFromBeamPayload(verified.raw) },
       );
       break;
     }
-    case "failed":
+    case "failed": {
+      // 0058: the attempt's ledger row (if still pending) becomes
+      // `failed`. A link event carries the link id instead of a charge
+      // id. Out of order (failed after succeeded) this is a no-op.
+      const linkId = (verified.raw as { paymentLinkId?: unknown } | undefined)
+        ?.paymentLinkId;
+      await markAttemptFailed(env.DB, {
+        orderId: order.id,
+        ref:
+          verified.providerChargeId ||
+          (typeof linkId === "string" ? linkId : ""),
+        provider: "beam",
+      });
       // A failed charge does NOT cancel the order (v4.6.0). The customer
       // can still pay it — a declined card retried on the hosted page,
       // a fresh QR after the first expired — and markPaid ignores money
@@ -342,6 +359,7 @@ export const POST: RequestHandler = async ({
         `[shop.webhook] beam '${verified.eventType}' failed for ${order.orderNumber} — left pending for retry`,
       );
       break;
+    }
     case "refunded": {
       // DEFENSIVE ONLY: per the official event list
       // (https://docs.beamcheckout.com/webhook-event-types) a charge
