@@ -40,6 +40,7 @@
 		descTh: data.product.localizations['th']?.descriptionMarkdown ?? '',
 		vendor: data.product.vendor ?? '',
 		productType: data.product.productType ?? '',
+		slug: data.product.slug,
 		// Search listing (0051). English also picks up the legacy
 		// product-level value it replaces; Thai never inherits it.
 		seoTitleEn:
@@ -80,6 +81,7 @@
 	let descTh = $state(seed.descTh);
 	let vendor = $state(seed.vendor);
 	let productType = $state(seed.productType);
+	let slug = $state(seed.slug);
 	let seoTitleEn = $state(seed.seoTitleEn);
 	let seoDescEn = $state(seed.seoDescEn);
 	let seoTitleTh = $state(seed.seoTitleTh);
@@ -136,6 +138,7 @@
 			descTh,
 			vendor,
 			productType,
+			slug,
 			seoTitleEn,
 			seoDescEn,
 			seoTitleTh,
@@ -157,6 +160,7 @@
 		descTh = fresh.descTh;
 		vendor = fresh.vendor;
 		productType = fresh.productType;
+		slug = fresh.slug;
 		seoTitleEn = fresh.seoTitleEn;
 		seoDescEn = fresh.seoDescEn;
 		seoTitleTh = fresh.seoTitleTh;
@@ -324,6 +328,8 @@
 					await update({ reset: false });
 					saving = false;
 					if (result.type === 'success') {
+						// Show the slug as stored (normalized by the server).
+						slug = data.product.slug;
 						dirty.commit(snapshot());
 					} else {
 						dirty.abortSave();
@@ -408,6 +414,21 @@
 							bind:value={productType}
 							disabled={saving}
 						/>
+					</div>
+					<div class="space-y-2 sm:col-span-2">
+						<Label for="slug">{m.shop_admin_slug()}</Label>
+						<Input
+							id="slug"
+							name="slug"
+							maxlength={200}
+							class="font-mono"
+							bind:value={slug}
+							disabled={saving}
+							aria-describedby="slug-help"
+						/>
+						<p id="slug-help" class="text-xs text-muted-foreground">
+							{m.seo_slug_rename_help()}
+						</p>
 					</div>
 				</div>
 			</section>
