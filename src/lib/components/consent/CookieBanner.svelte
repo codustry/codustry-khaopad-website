@@ -32,6 +32,10 @@
 				if (acceptAnalytics) body.append('analytics', '1');
 				if (acceptMarketing) body.append('marketing', '1');
 			}
+			// Lets the server attribute this first visit (it was rendered
+			// before consent existed). Ignored unless analytics is granted.
+			body.append('landing', location.pathname + location.search);
+			body.append('referrer', document.referrer);
 			const res = await fetch('/api/consent', { method: 'POST', body });
 			const saved = res.ok
 				? ((await res.json().catch(() => null)) as { consent?: ConsentRecord } | null)

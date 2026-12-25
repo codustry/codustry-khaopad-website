@@ -31,9 +31,11 @@ export { default as IndexTable } from "./IndexTable.svelte";
 export { default as LocaleTabs } from "./LocaleTabs.svelte";
 export { default as MediaField } from "./MediaField.svelte";
 export { default as SkeletonRows } from "./SkeletonRows.svelte";
+export { default as ResourcePicker } from "./ResourcePicker.svelte";
 export type { Filter, FilterOption } from "./TableToolbar.svelte";
 export type { IndexView } from "./IndexTable.svelte";
 export type { LocaleTab, LocaleTabState } from "./LocaleTabs.svelte";
+export type { PickerItem } from "./resource-picker";
 
 // CommandPalette is deliberately NOT exported here.
 //

@@ -37,7 +37,7 @@
  * and from the client bundle without Svelte-aware resolution.
  * `optional-plugins.node.test.ts` pins the two in sync.
  */
-export const OPTIONAL_PLUGIN_SLUGS = ["shop"] as const;
+export const OPTIONAL_PLUGIN_SLUGS = ["shop", "hello"] as const;
 
 export type OptionalPluginSlug = (typeof OPTIONAL_PLUGIN_SLUGS)[number];
 

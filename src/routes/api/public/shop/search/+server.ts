@@ -22,6 +22,7 @@ import { json, error } from "@sveltejs/kit";
 import { toLocale } from "$lib/i18n";
 import { drizzle } from "drizzle-orm/d1";
 import { searchProducts, MIN_QUERY_LENGTH } from "$plugins/shop/search";
+import { storefrontQueryExpansions } from "$lib/server/search/synonyms";
 import type { RequestHandler } from "./$types";
 
 const RESULT_CAP = 8;
@@ -33,12 +34,15 @@ export const GET: RequestHandler = async ({ platform, url }) => {
   const locale = toLocale(url.searchParams.get("locale") ?? "en");
   const q = (url.searchParams.get("q") ?? "").trim();
 
+  const db = drizzle(env.DB);
+  // Admin-managed synonyms widen the query; the lookup never throws.
   const results =
     q.length >= MIN_QUERY_LENGTH
-      ? await searchProducts(drizzle(env.DB), {
+      ? await searchProducts(db, {
           query: q,
           locale,
           limit: RESULT_CAP,
+          expansions: await storefrontQueryExpansions(db, q),
         })
       : [];
 

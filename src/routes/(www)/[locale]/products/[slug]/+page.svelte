@@ -7,6 +7,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import RecentlyViewed from '$lib/components/shop/RecentlyViewed.svelte';
+	import ShopImage from '$lib/components/shop/ShopImage.svelte';
 	import ReviewsSection from '$plugins/reviews/ReviewsSection.svelte';
 	import type { PageData } from './$types';
 
@@ -215,11 +216,14 @@
 	</header>
 
 	{#if product.featuredMediaId}
-		<img
-			src={`/api/media/${product.featuredMediaId}`}
+		<!-- The LCP element: loaded eagerly with high fetch priority. -->
+		<ShopImage
+			mediaId={product.featuredMediaId}
 			alt={localization.title}
-			width="640"
-			height="640"
+			sizes="(min-width: 480px) 448px, 100vw"
+			width={640}
+			height={640}
+			priority
 			class="mb-8 aspect-square w-full max-w-md rounded-lg border border-border object-cover"
 		/>
 	{/if}

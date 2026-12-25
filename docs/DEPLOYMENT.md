@@ -134,6 +134,24 @@ Example: `MEDIA_PUBLIC_BASE_URL=https://cdn.example.com` + `MEDIA_KEY_PREFIX=web
 
 Both are unset by default and behaviour is then unchanged. Existing media rows keep working: serve and delete always use the `r2_key` stored on the row, never a recomputed key, so changing the prefix later does not orphan old files. `/api/media/<id>` keeps working regardless, so old links never break.
 
+## Resized shop images (optional)
+
+Product cards, the product page and cart thumbnails can serve resized images through Cloudflare's URL transformations (`/cdn-cgi/image/width=…,format=auto/…`), so a phone downloads a 320 px tile instead of the original upload.
+
+This needs Image Transformations enabled for the zone (Cloudflare dashboard → Images → Transformations). Those URLs fail on a zone without it, so resizing is off by default. Turn it on per environment with a variable:
+
+```toml
+[env.production.vars]
+IMAGE_TRANSFORMS = "true"
+```
+
+Without it, the original image is served, still with width/height, `sizes`, lazy loading, and a high fetch priority on the product-page hero.
+
+## Monitoring
+
+- **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails.
+- **Logs:** `wrangler.toml` enables Workers Logs (`[observability]`), so request logs and `console` output are searchable in the Cloudflare dashboard under Workers → Logs. Lower `head_sampling_rate` to keep a fraction of requests on busy sites.
+
 ## Environments (prod/staging/dev)
 
 Cloudflare Workers supports `[env.staging]` / `[env.production]` blocks in `wrangler.toml`, and Khao Pad now ships with both. Each env gets its own D1 database, R2 bucket, and KV namespace — **never share state across envs** or a destructive migration run against staging will wipe prod.
@@ -185,6 +203,16 @@ The Worker built by adapter-cloudflare has no `scheduled` handler, so a `[trigge
 ```bash
 curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" https://example.com/api/shop/cron/sweep
 ```
+
+### IndexNow (optional)
+
+Set `INDEXNOW_KEY` in the environment's `[vars]` (8–128 characters of `a-z A-Z 0-9 -`; not a secret, it is served at `/indexnow-key.txt`) and call the sweep from the same scheduler every 10 to 60 minutes:
+
+```bash
+curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" https://example.com/api/seo/cron/indexnow
+```
+
+Each run submits every live article, page, product and collection whose `updated_at` changed since the previous successful run (the first run looks back 24 hours), one URL per locale that has the content, up to 10,000 URLs. It covers every way content changes (admin, API, imports, scheduled publishing). Without the key the endpoint does nothing.
 
 ### Webhook delivery and retries
 

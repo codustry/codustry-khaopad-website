@@ -6,6 +6,8 @@
  *     searchProducts() — active products only.
  *   - Articles: articles_fts via locals.content.searchArticles(),
  *     hydrated to ArticleRecord the same way /blog?q= does.
+ * Both halves are widened by the admin synonym list
+ * ($lib/server/search/synonyms).
  */
 import { background } from "$lib/server/background";
 import { toLocale } from "$lib/i18n";
@@ -13,6 +15,7 @@ import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
 import { logSearch } from "$lib/server/analytics";
 import { drizzle } from "drizzle-orm/d1";
 import { searchProducts, MIN_QUERY_LENGTH } from "$plugins/shop/search";
+import { storefrontQueryExpansions } from "$lib/server/search/synonyms";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -36,12 +39,19 @@ export const load: PageServerLoad = async ({
     // the demo when its nightly reset wrote article rows without the FTS
     // sync). One broken index must degrade its own section to empty, not
     // 500 the whole search page.
+    //
+    // Admin-managed synonyms ("น้ำหอม" ↔ "perfume") widen both halves;
+    // the lookup never throws (no table / no rows = nothing added).
+    const expansions = platform?.env?.DB
+      ? await storefrontQueryExpansions(drizzle(platform.env.DB), q)
+      : [];
     const [productHits, articleHits] = await Promise.all([
       (platform?.env?.DB
         ? searchProducts(drizzle(platform.env.DB), {
             query: q,
             locale,
             limit: 12,
+            expansions,
           })
         : Promise.resolve([])
       ).catch((err) => {
@@ -54,6 +64,7 @@ export const load: PageServerLoad = async ({
           onlyPublished: true,
           onlyPublishedStatus: true,
           limit: 10,
+          expansions,
         })
         .catch((err) => {
           console.error("search: articles index failed", err);

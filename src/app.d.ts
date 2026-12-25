@@ -100,6 +100,12 @@ declare global {
          */
         CRON_SECRET?: string;
         /**
+         * IndexNow key (8–128 of a-z A-Z 0-9 -). Not a secret: it is
+         * served at /indexnow-key.txt. Set = /api/seo/cron/indexnow
+         * submits changed URLs; absent = IndexNow off.
+         */
+        INDEXNOW_KEY?: string;
+        /**
          * Resend API key + verified sender for order receipt emails.
          * Absent = checkout still succeeds, customer just doesn't
          * receive a receipt (they can lookup via /order/[number]).
@@ -113,6 +119,8 @@ declare global {
          * address is required whenever a line ships.
          */
         SHOP_SHIPPING_ADDRESS_OPTIONAL?: string;
+        /** "true" when the zone has Cloudflare Image Transformations (resized shop images). */
+        IMAGE_TRANSFORMS?: string;
         /**
          * Shop: hours an unpaid order may sit with no activity (creation
          * or the last charge) before the sweep cancels it, releasing its

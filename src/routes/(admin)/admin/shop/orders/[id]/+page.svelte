@@ -4,11 +4,15 @@
 	import { Package, RefreshCw, Truck, Undo2 } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
-	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatDate, formatDateTime, formatMoney } from '$lib/i18n/format';
 	import { CARRIERS, carrierLabel, trackingUrl } from '$plugins/shop/carriers';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+	const locale = getLocale();
+	const money = (satang: number) => formatMoney(satang, locale);
 	const order = $derived(data.order);
 	const shippingAddress = $derived(
 		order.shippingAddressJson ? JSON.parse(order.shippingAddressJson) : null,
@@ -47,31 +51,10 @@
 	const adjustmentLabel = (kind: string) => ADJUSTMENT_LABELS[kind] ?? kind;
 
 	// ── Status axes (#109) ──────────────────────────────────
-	// The three axes are orthogonal, so a single collapsed status cannot
-	// express "delivered but partially refunded". Showing all three
-	// unconditionally is badge soup, so the secondary axes render only
-	// when they carry information the headline status does not.
-	const FINANCIAL_LABELS: Record<string, string> = {
-		pending: 'Payment pending',
-		paid: 'Paid',
-		partially_refunded: 'Partially refunded',
-		refunded: 'Refunded',
-		cancelled: 'Payment cancelled',
-	};
-	const FULFILLMENT_LABELS: Record<string, string> = {
-		unfulfilled: 'Unfulfilled',
-		fulfilled: 'Fulfilled',
-		delivered: 'Delivered',
-	};
-	const RETURN_LABELS: Record<string, string> = {
-		requested: 'Return requested',
-		approved: 'Return approved',
-		received: 'Return received',
-		resolved: 'Return resolved',
-	};
-	/** True when the axis says something `order.status` already says. */
-	const redundant = (axis: string | null | undefined) =>
-		!axis || axis === order.status;
+	// Payment and fulfilment are orthogonal, so the header shows one
+	// badge per axis (labels from the status map), plus the return axis
+	// when a return exists. Pre-#109 orders without a financial status
+	// fall back to the legacy single status.
 
 	const refundedSatang = $derived(data.refundedSatang);
 	const refundableSatang = $derived(data.refundableSatang);
@@ -86,39 +69,34 @@
 	});
 </script>
 
+<svelte:head>
+	<title>{order.orderNumber} — {m.shop_admin_orders()} — {m.cms_app_name()}</title>
+</svelte:head>
+
 <PageShell>
 	<PageHeader
 		title={order.orderNumber}
 		icon={Package}
 		breadcrumbs={[
-			{ label: 'Orders', href: resolve('/(admin)/admin/shop/orders') },
+			{ label: m.shop_admin_orders(), href: resolve('/(admin)/admin/shop/orders') },
 			{ label: order.orderNumber }
 		]}
 	>
 		{#snippet actions()}
 			<!-- #109: all three axes, but only where they add information. -->
 			<div class="flex flex-wrap items-center justify-end gap-1.5">
-				<StatusBadge
-					status={order.status}
-					tone={order.status === 'delivered' ? 'success' : undefined}
-				/>
-				{#if !redundant(order.financialStatus)}
-					<StatusBadge
-						status={order.financialStatus}
-						label={FINANCIAL_LABELS[order.financialStatus] ?? order.financialStatus}
-					/>
+				{#if order.financialStatus}
+					<StatusBadge domain="payment" status={order.financialStatus} />
+				{:else}
+					<StatusBadge domain="order" status={order.status} />
 				{/if}
-				{#if !redundant(order.fulfillmentStatus)}
-					<StatusBadge
-						status={order.fulfillmentStatus}
-						label={FULFILLMENT_LABELS[order.fulfillmentStatus] ?? order.fulfillmentStatus}
-					/>
+				{#if order.status === 'cancelled' && order.financialStatus}
+					<StatusBadge domain="order" status="cancelled" />
+				{:else if order.fulfillmentStatus}
+					<StatusBadge domain="fulfillment" status={order.fulfillmentStatus} />
 				{/if}
 				{#if order.returnStatus}
-					<StatusBadge
-						status={order.returnStatus}
-						label={RETURN_LABELS[order.returnStatus] ?? order.returnStatus}
-					/>
+					<StatusBadge domain="return" status={order.returnStatus} />
 				{/if}
 			</div>
 		{/snippet}
@@ -142,7 +120,7 @@
 			All orders from this customer
 		</a>
 		<span>·</span>
-		<span>{new Date(order.createdAt).toLocaleString()}</span>
+		<span>{formatDateTime(order.createdAt, locale)}</span>
 	</p>
 
 	<div class="space-y-6">
@@ -175,17 +153,20 @@
 							product is this?" stops being a SKU-copy-and-search task.
 						-->
 						{#if linked}
+							<!--
+								The live title used to print as a second "Now titled …"
+								line on every row; it is the tooltip now, and only when
+								it actually differs.
+							-->
 							<a
 								href={resolve('/(admin)/admin/shop/products/[id]', { id: linked.productId })}
+								title={linked.title && linked.title !== item.titleSnapshot
+									? m.shop_admin_item_now_titled({ title: linked.title })
+									: undefined}
 								class="rounded-sm font-medium underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
 							>
 								{item.titleSnapshot}
 							</a>
-							{#if linked.title && linked.title !== item.titleSnapshot}
-								<div class="text-xs text-muted-foreground">
-									Now titled “{linked.title}”
-								</div>
-							{/if}
 						{:else}
 							<div class="font-medium">{item.titleSnapshot}</div>
 						{/if}
@@ -193,11 +174,11 @@
 							<div class="text-xs text-muted-foreground">SKU: {item.skuSnapshot}</div>
 						{/if}
 						<div class="text-xs text-muted-foreground">
-							Qty {item.quantity} × {formatSatang(item.priceSnapshotSatang as Satang)}
+							Qty {item.quantity} × {money(item.priceSnapshotSatang)}
 						</div>
 					</div>
 					<div class="text-right tabular-nums">
-						{formatSatang(item.lineSubtotalSatang as Satang)}
+						{money(item.lineSubtotalSatang)}
 					</div>
 				</li>
 			{/each}
@@ -207,23 +188,23 @@
 	<section class="space-y-1 rounded-lg border border-border p-4 text-sm">
 		<div class="flex justify-between text-muted-foreground">
 			<span>Subtotal</span>
-			<span class="tabular-nums">{formatSatang(order.subtotalSatang as Satang)}</span>
+			<span class="tabular-nums">{money(order.subtotalSatang)}</span>
 		</div>
 		{#if order.shippingSatang > 0}
 			<div class="flex justify-between text-muted-foreground">
 				<span>Shipping</span>
-				<span class="tabular-nums">{formatSatang(order.shippingSatang as Satang)}</span>
+				<span class="tabular-nums">{money(order.shippingSatang)}</span>
 			</div>
 		{/if}
 		{#if order.taxSatang > 0}
 			<div class="flex justify-between text-muted-foreground">
 				<span>Tax</span>
-				<span class="tabular-nums">{formatSatang(order.taxSatang as Satang)}</span>
+				<span class="tabular-nums">{money(order.taxSatang)}</span>
 			</div>
 		{/if}
 		<div class="flex justify-between border-t border-border pt-2 font-semibold">
 			<span>Total</span>
-			<span class="tabular-nums">{formatSatang(order.totalSatang as Satang)}</span>
+			<span class="tabular-nums">{money(order.totalSatang)}</span>
 		</div>
 		{#if order.adjustments.length > 0 || refundedSatang > 0}
 			<div class="mt-3 border-t border-border pt-3 space-y-1">
@@ -236,11 +217,11 @@
 							<!-- MEDIUM 9: human label, not the raw ledger enum. -->
 							{adjustmentLabel(adj.kind)}{adj.reason ? ` — ${adj.reason}` : ''}
 							<span class="text-muted-foreground">
-								· {new Date(adj.createdAt).toLocaleDateString()}
+								· {formatDate(adj.createdAt, locale)}
 							</span>
 						</span>
 						<span class="shrink-0 tabular-nums {adj.amountSatang < 0 ? 'text-destructive' : ''}">
-							{formatSatang(adj.amountSatang as Satang)}
+							{money(adj.amountSatang)}
 						</span>
 					</div>
 				{/each}
@@ -253,12 +234,12 @@
 				<div class="mt-2 flex justify-between border-t border-border pt-2 text-xs">
 					<span class="text-muted-foreground">Refunded to date</span>
 					<span class="tabular-nums {refundedSatang > 0 ? 'text-destructive' : ''}">
-						{formatSatang(refundedSatang as Satang)}
+						{money(refundedSatang)}
 					</span>
 				</div>
 				<div class="flex justify-between text-xs font-medium">
 					<span>Remaining refundable</span>
-					<span class="tabular-nums">{formatSatang(refundableSatang as Satang)}</span>
+					<span class="tabular-nums">{money(refundableSatang)}</span>
 				</div>
 			</div>
 		{/if}
@@ -427,12 +408,12 @@
 									placeholder={(refundableSatang / 100).toFixed(2)}
 								/>
 								<p id="amount-help" class="text-xs text-muted-foreground">
-									Up to {formatSatang(refundableSatang as Satang)} remaining
+									Up to {money(refundableSatang)} remaining
 								</p>
 								{#if refundOverflow}
 									<p class="text-xs text-destructive">
 										Exceeds the remaining refundable balance of
-										{formatSatang(refundableSatang as Satang)}.
+										{money(refundableSatang)}.
 									</p>
 								{/if}
 							</div>
@@ -476,10 +457,10 @@
 						<div class="flex items-center justify-between gap-2">
 							<div class="flex items-center gap-2">
 								<Undo2 class="h-4 w-4 text-muted-foreground" />
-								<StatusBadge status={ret.state} />
+								<StatusBadge domain="return" status={ret.state} />
 							</div>
 							<span class="text-xs text-muted-foreground">
-								{new Date(ret.createdAt).toLocaleString()}
+								{formatDateTime(ret.createdAt, locale)}
 							</span>
 						</div>
 						{#if ret.reasonText}
@@ -559,7 +540,7 @@
 							<div class="flex flex-wrap items-baseline gap-x-2">
 								<span class="font-medium">{EVENT_LABELS[event.kind] ?? event.kind}</span>
 								<span class="text-xs text-muted-foreground">
-									{new Date(event.createdAt).toLocaleString()}
+									{formatDateTime(event.createdAt, locale)}
 									{#if event.actorEmail}
 										· {event.actorEmail}
 									{/if}
