@@ -181,7 +181,7 @@ describe("assessSlip", () => {
     expect(
       assessSlip({
         qrRead: true,
-      qrTransRef: "T1",
+        qrTransRef: "T1",
         duplicate: false,
         provider: { kind: "not_configured" },
         orderPlacedAt: PLACED,
