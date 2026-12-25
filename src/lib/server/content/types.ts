@@ -897,10 +897,16 @@ export interface WebhookRecord {
   secret: string;
   events: WebhookEvent[];
   enabled: boolean;
+  /** Body format; absent means `legacy`. See the webhooks schema. */
+  format?: WebhookFormat;
+  /** Owning connector, for connector-managed subscriptions. */
+  connectorId?: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export type WebhookFormat = "legacy" | "event_v1";
 
 export interface WebhookCreateInput {
   label: string;
@@ -908,6 +914,10 @@ export interface WebhookCreateInput {
   events: WebhookEvent[];
   enabled?: boolean;
   createdBy?: string;
+  /** Use this signing secret instead of generating one. */
+  secret?: string;
+  format?: WebhookFormat;
+  connectorId?: string | null;
 }
 
 export interface WebhookUpdateInput {

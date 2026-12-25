@@ -17,10 +17,10 @@
  * ISO-8601 UTC timestamps, opaque ids, cursor pagination.
  */
 import { drizzle } from "drizzle-orm/d1";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { scopeAllows, type ExplicitScope } from "$lib/api-scopes";
-import { apiKeys } from "$lib/server/content/schema";
+import { apiKeys, connectors } from "$lib/server/content/schema";
 import type { ApiKeyRecord, ContentProvider } from "$lib/server/content/types";
 import { withIdempotency } from "./idempotency";
 import { AdminApiError, sha256Hex } from "./errors";
@@ -109,6 +109,23 @@ export async function authenticateAdminKey(
     throw new AdminApiError(401, "key_revoked", "This API key was revoked.");
   }
   if (row.expiresAt && row.expiresAt < now.toISOString()) {
+    // A connector pairing key that was never activated has its own code,
+    // so the remote side can tell the user to generate a new code.
+    const pairing = await drizzle(db)
+      .select({ id: connectors.id })
+      .from(connectors)
+      .where(
+        and(eq(connectors.apiKeyId, row.id), eq(connectors.status, "pending")),
+      )
+      .get()
+      .catch(() => null);
+    if (pairing) {
+      throw new AdminApiError(
+        401,
+        "pairing_expired",
+        "This pairing code has expired. Generate a new one in Khao Pad.",
+      );
+    }
     throw new AdminApiError(401, "key_expired", "This API key has expired.");
   }
   let scopes: string[] = [];
@@ -222,7 +239,11 @@ type HandlerResult = {
 };
 
 export type AdminApiOptions = {
-  scope: ExplicitScope;
+  /**
+   * Required scope. `connectors:self` means "the key a connector was
+   * issued": the handler must check the key owns the connector it acts on.
+   */
+  scope: ExplicitScope | "connectors:self";
   /** Mutations need an Idempotency-Key. Defaults true for POST/PUT. */
   idempotent?: boolean;
   /** Largest accepted body, in bytes. */
@@ -273,7 +294,7 @@ export function adminApi(
         );
       }
 
-      requireScope(key, options.scope);
+      if (options.scope !== "connectors:self") requireScope(key, options.scope);
 
       const method = event.request.method.toUpperCase();
       const mutating = method === "POST" || method === "PUT";
