@@ -318,3 +318,96 @@ describe("the real registry (core + bundled plugins)", async () => {
     expect(hrefs).not.toContain("/admin/reports");
   });
 });
+
+describe("mobile shell and IA helpers", async () => {
+  const mod = await import("./sidebar-nav");
+  await import("$plugins/shop");
+  await import("$plugins/reviews");
+  const {
+    isNavItemActive,
+    mobileTabItems,
+    settingsHubSection,
+    isSettingsHubGroup,
+  } = mod;
+  const visibleFor = (role: string, plugins: string[]) =>
+    mod
+      .listNavGroups(plugins)
+      .filter((g) => !isSettingsHubGroup(g.id))
+      .flatMap((g) => g.items)
+      .filter(
+        (it) => !it.roles || (it.roles as readonly string[]).includes(role),
+      );
+
+  it("lights the combined taxonomy entry on both of its routes", () => {
+    const all = mod.listNavGroups(["shop"]).flatMap((g) => g.items);
+    const tax = all.find((i) => i.href === "/admin/categories")!;
+    expect(tax.aliases).toContain("/admin/tags");
+    expect(isNavItemActive("/admin/tags", tax, all)).toBe(true);
+    expect(isNavItemActive("/admin/categories", tax, all)).toBe(true);
+    expect(isNavItemActive("/admin/articles", tax, all)).toBe(false);
+  });
+
+  it("keeps Tags in the registry for ⌘K but out of the sidebar", () => {
+    const tags = mod
+      .listNavGroups([])
+      .flatMap((g) => g.items)
+      .find((i) => i.href === "/admin/tags")!;
+    expect(tags.inSidebar).toBe(false);
+  });
+
+  it("a more specific item still owns its sub-path", () => {
+    const all = mod.listNavGroups([]).flatMap((g) => g.items);
+    const settings = all.find((i) => i.href === "/admin/settings")!;
+    expect(isNavItemActive("/admin/settings/secrets", settings, all)).toBe(
+      false,
+    );
+  });
+
+  it("tab bar: Home, Orders, Products, Articles with the shop on", () => {
+    expect(
+      mobileTabItems(visibleFor("admin", ["shop"])).map((i) => i.href),
+    ).toEqual([
+      "/admin/dashboard",
+      "/admin/shop/orders",
+      "/admin/shop/products",
+      "/admin/articles",
+    ]);
+  });
+
+  it("tab bar: Home, Articles, Pages, Media with the shop off", () => {
+    expect(mobileTabItems(visibleFor("admin", [])).map((i) => i.href)).toEqual([
+      "/admin/dashboard",
+      "/admin/articles",
+      "/admin/pages",
+      "/admin/media",
+    ]);
+  });
+
+  it("tab bar respects roles: an author never gets Orders or Pages", () => {
+    const hrefs = mobileTabItems(visibleFor("author", ["shop"])).map(
+      (i) => i.href,
+    );
+    expect(hrefs).not.toContain("/admin/shop/orders");
+    expect(hrefs).not.toContain("/admin/pages");
+    expect(hrefs[0]).toBe("/admin/dashboard");
+  });
+
+  it("every Administration item has a Settings hub section", () => {
+    const admin = mod
+      .listNavGroups(["shop"])
+      .find((g) => isSettingsHubGroup(g.id))!;
+    for (const it of admin.items) {
+      if (it.href === "/admin/settings" || it.href === "/admin/profile")
+        continue;
+      expect(settingsHubSection(it.href), it.href).not.toBe("more");
+    }
+  });
+
+  it("quick-create shortcuts point at real create routes", () => {
+    expect(mod.quickCreateItems().map((i) => i.href)).toEqual([
+      "/admin/articles/new",
+      "/admin/pages/new",
+      "/admin/shop/products/new",
+    ]);
+  });
+});

@@ -1,6 +1,7 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import { canManageSettings, hasRole } from "$lib/server/auth/permissions";
 import {
+  ConnectorError,
   connectorHealth,
   disconnectConnector,
   enqueueJob,
@@ -72,6 +73,8 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
       updatedAt: j.updatedAt,
     })),
     canDisconnect: hasRole(locals.user, "super_admin"),
+    canPair:
+      Boolean(manifest.createPairing) && hasRole(locals.user, "super_admin"),
   };
 };
 
@@ -90,6 +93,38 @@ async function loadInstall(
 }
 
 export const actions: Actions = {
+  /**
+   * Generate a pairing code (super admin). The code is returned once in
+   * the action result and never stored; regenerating revokes the last.
+   */
+  pair: async ({ locals, platform, params, url }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "super_admin"))
+      return fail(403, { error: "Super admins only" });
+    const env = platform?.env;
+    if (!env?.DB) throw error(503, "Platform not ready");
+    const manifest = getConnectorManifest(params.kind);
+    if (!manifest?.createPairing)
+      return fail(400, { error: "This connector doesn't pair with a code." });
+    const siteName = (await locals.content.getSettings().catch(() => null))
+      ?.siteName;
+    try {
+      const pairing = await manifest.createPairing(
+        { env, content: locals.content },
+        {
+          siteUrl: url.origin,
+          siteName: siteName || url.host,
+          actorId: locals.user.id,
+        },
+      );
+      return { pairing: { code: pairing.code, expiresAt: pairing.expiresAt } };
+    } catch (err) {
+      if (err instanceof ConnectorError)
+        return fail(409, { error: err.message });
+      throw err;
+    }
+  },
+
   capabilities: async ({ request, locals, platform, params }) => {
     const { env, install, user } = await loadInstall(
       locals,

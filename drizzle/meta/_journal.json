@@ -311,6 +311,20 @@
       "breakpoints": true
     },
     {
+      "idx": 46,
+      "version": "6",
+      "when": 1798140652959,
+      "tag": "0046_connector_webhooks",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1798140752959,
+      "tag": "0047_mcp_oauth",
+      "breakpoints": true
+    },
+    {
       "idx": 52,
       "version": "6",
       "when": 1798160000000,

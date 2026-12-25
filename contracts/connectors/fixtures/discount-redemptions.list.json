@@ -1,0 +1,57 @@
+{
+  "data": [
+    {
+      "id": "rdm_1",
+      "discount_id": "dsc_9f2",
+      "discount_external_id": "prm_01JGWP",
+      "code": "NY-XH3PRW8C",
+      "code_external_ref": "pcd_2",
+      "order_id": "ord_Kc0aa",
+      "order_number": "KHP-2026-00120",
+      "status": "released",
+      "amount_satang": 0,
+      "customer": {
+        "email": "c@example.com",
+        "phone": "+66812345678"
+      },
+      "channel": "online_store",
+      "central_status": "released",
+      "updated_at": "2026-12-25T09:00:00Z"
+    },
+    {
+      "id": "rdm_2",
+      "discount_id": "dsc_9f2",
+      "discount_external_id": "prm_01JGWP",
+      "code": "NY-7KQ2M9TA",
+      "code_external_ref": "pcd_1",
+      "order_id": "ord_Gw7d2",
+      "order_number": "KHP-2026-00123",
+      "status": "redeemed",
+      "amount_satang": 35000,
+      "customer": {
+        "email": "a@example.com",
+        "phone": null
+      },
+      "channel": "online_store",
+      "central_status": "committed",
+      "updated_at": "2026-12-25T10:12:00Z"
+    },
+    {
+      "id": "rdm_3",
+      "discount_id": "dsc_9f2",
+      "discount_external_id": "prm_01JGWP",
+      "code": "NY-4M8RT2WQ",
+      "code_external_ref": "pcd_4",
+      "order_id": "ord_Hm3q1",
+      "order_number": "KHP-2026-00124",
+      "status": "reserved",
+      "amount_satang": 35000,
+      "customer": null,
+      "channel": "online_store",
+      "central_status": "pending",
+      "updated_at": "2026-12-25T11:30:00Z"
+    }
+  ],
+  "has_more": false,
+  "next_cursor": null
+}

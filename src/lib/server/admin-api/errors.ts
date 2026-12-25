@@ -5,6 +5,7 @@ export type AdminApiErrorCode =
   | "invalid_key"
   | "key_revoked"
   | "key_expired"
+  | "pairing_expired"
   | "insufficient_scope"
   | "invalid_request"
   | "not_found"
