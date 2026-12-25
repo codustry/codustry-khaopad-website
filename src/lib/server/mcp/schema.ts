@@ -3,7 +3,7 @@
  *
  * Kept out of content/schema.ts on purpose, like sync/schema.ts: these
  * tables belong to one feature and are created by a hand-written
- * migration (drizzle/0044_mcp_oauth.sql).
+ * migration (drizzle/0047_mcp_oauth.sql).
  *
  * No token, code or client secret is ever stored in clear — only its
  * SHA-256 hex. A leaked database row cannot be replayed.

@@ -12,6 +12,10 @@ import { error, redirect } from "@sveltejs/kit";
 import { localePath, toLocale } from "$lib/i18n";
 import { CartService } from "$plugins/shop/cart-service";
 import { readCartSession } from "$plugins/shop/cart-cookie";
+import {
+  appliedDiscount,
+  applyPendingDiscount,
+} from "$lib/server/shop/discount-link";
 import { listAddresses } from "$lib/server/account";
 import type { PageServerLoad } from "./$types";
 
@@ -38,7 +42,10 @@ export const load: PageServerLoad = async ({
     (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
     0,
   );
+  await applyPendingDiscount(env.DB, cookies, cart, subtotal, locals.user);
+  const discount = await appliedDiscount(env.DB, cart, subtotal, locals.user);
   return {
+    discount,
     cart: {
       id: cart.id,
       status: cart.status,
@@ -50,7 +57,9 @@ export const load: PageServerLoad = async ({
     // for the checkout UI. Shipping + tax sub-PRs (3f-h) wire this up.
     shippingSatang: 0,
     taxSatang: 0,
-    totalSatang: subtotal,
+    // Display only; checkout/start re-validates the code against the real
+    // shipping quote and is the authority on the charged total.
+    totalSatang: subtotal - (discount?.ok ? discount.amountSatang : 0),
     // Physical goods: the address form starts open and cannot be
     // switched off (checkout/start refuses a shipping cart without one,
     // unless the deployment opted out).

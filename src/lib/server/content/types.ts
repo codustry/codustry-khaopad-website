@@ -893,14 +893,20 @@ export interface WebhookRecord {
   id: string;
   label: string;
   url: string;
-  /** HMAC-SHA256 signing key. Sent in `X-Khaopad-Signature` header. */
+  /** HMAC-SHA256 signing key for `Khaopad-Signature` (v2) and `X-Khaopad-Signature` (legacy). */
   secret: string;
   events: WebhookEvent[];
   enabled: boolean;
+  /** Body format; absent means `legacy`. See the webhooks schema. */
+  format?: WebhookFormat;
+  /** Owning connector, for connector-managed subscriptions. */
+  connectorId?: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export type WebhookFormat = "legacy" | "event_v1";
 
 export interface WebhookCreateInput {
   label: string;
@@ -908,6 +914,10 @@ export interface WebhookCreateInput {
   events: WebhookEvent[];
   enabled?: boolean;
   createdBy?: string;
+  /** Use this signing secret instead of generating one. */
+  secret?: string;
+  format?: WebhookFormat;
+  connectorId?: string | null;
 }
 
 export interface WebhookUpdateInput {
@@ -946,8 +956,8 @@ export interface WebhookDeliveryRecord {
  * the v2.0 default; finer-grained scopes can grow without a schema
  * change because we store them as JSON.
  */
-export type ApiKeyScope =
-  "articles:read" | "categories:read" | "tags:read" | "pages:read" | "*:read";
+export type { ApiKeyScope } from "$lib/api-scopes";
+import type { ApiKeyScope } from "$lib/api-scopes";
 
 export interface ApiKeyRecord {
   id: string;

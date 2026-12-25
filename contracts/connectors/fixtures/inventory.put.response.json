@@ -1,0 +1,11 @@
+{
+  "sku": "BT-TEE-M-BLK",
+  "variant_id": "var_a1",
+  "tracked": true,
+  "on_hand": 40,
+  "reserved": 2,
+  "available": 38,
+  "previous_on_hand": 37,
+  "applied": true,
+  "updated_at": "2026-12-25T06:00:01Z"
+}
