@@ -123,6 +123,13 @@ library's) and `url`, a path on the site's origin
 image alone; a product with no images has `[]`. Added in 0057; clients
 that ignore unknown fields are unaffected.
 
+`source` is `null` unless the product is fed by a connector's product
+sync (0061). For Tonbab it is
+`{ kind: "tonbab", tonbab_product_ids, synced_at, hidden_by_source,
+price_owner, sync_title_description }`, and each variant carries
+`tonbab_variant_id` (or `null`). See
+`contracts/connectors/product-sync.md`.
+
 ### `GET /inventory`
 
 Stock per SKU at the default location. Filters: `updated_since`, `sku`

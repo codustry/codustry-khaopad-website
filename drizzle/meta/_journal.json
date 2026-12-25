@@ -358,6 +358,13 @@
       "when": 1798210000000,
       "tag": "0057_shop_product_media",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1798240000000,
+      "tag": "0061_connector_product_sync",
+      "breakpoints": true
     }
   ]
 }
