@@ -202,7 +202,7 @@
 							type="button"
 							onclick={() => updateQty(item.id, item.quantity - 1)}
 							disabled={busy || item.quantity <= 1}
-							class="h-8 w-8 rounded-md border border-input hover:bg-muted disabled:opacity-50"
+							class="h-11 w-11 rounded-md border border-input hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:h-8 sm:w-8"
 							aria-label={m.shop_decrease_qty()}
 						>
 							−
@@ -212,7 +212,7 @@
 							type="button"
 							onclick={() => updateQty(item.id, item.quantity + 1)}
 							disabled={busy || item.quantity >= item.availableStock}
-							class="h-8 w-8 rounded-md border border-input hover:bg-muted disabled:opacity-50"
+							class="h-11 w-11 rounded-md border border-input hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:h-8 sm:w-8"
 							aria-label={m.shop_increase_qty()}
 						>
 							+
