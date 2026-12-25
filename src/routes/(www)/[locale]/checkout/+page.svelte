@@ -48,7 +48,7 @@
 	// it's the dominant local rail — card/hosted for everyone else. The
 	// hosted link still offers every method, so this is a soft default,
 	// not a gate.
-	let method = $state<'promptpay' | 'card'>(
+	let method = $state<'promptpay' | 'card' | 'promptpay_direct'>(
 		toLocale(page.params.locale ?? 'en') === 'th' ? 'promptpay' : 'card',
 	);
 
@@ -322,6 +322,8 @@
 				paymentUrl?: string;
 				orderNumber?: string;
 				qr?: { image: string; expiresAt?: string };
+				/** Direct PromptPay: the order page shows the QR until staff confirm. */
+				direct?: { accountName: string; amountSatang: number };
 				message?: string;
 			};
 			// Step 1: reserve inventory + create pending order — ONCE (#217).
@@ -385,7 +387,7 @@
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({
 					orderId: order.id,
-					...(method === 'promptpay' ? { method: 'promptpay' } : {}),
+					...(method === 'promptpay' || method === 'promptpay_direct' ? { method } : {}),
 					...(retrying ? { attempt: crypto.randomUUID().slice(0, 8) } : {}),
 				}),
 			});
@@ -393,6 +395,16 @@
 			if (!payJson.ok) {
 				errorMessage = payJson.message ?? m.shop_err_payment_provider();
 				submitting = false;
+				return;
+			}
+			if (payJson.direct) {
+				// No gateway confirms a direct transfer, so there is nothing to
+				// poll for here: the order page shows the QR and stays the
+				// place to come back to.
+				window.location.href = localePath(
+					locale,
+					`/order/${payJson.orderNumber ?? order.number}`,
+				);
 				return;
 			}
 			if (payJson.qr && (payJson.orderNumber ?? order.number)) {
@@ -696,7 +708,24 @@
 							/>
 							{m.shop_method_card()}
 						</label>
+						{#if data.promptpayDirect}
+							<label class="flex items-center gap-2 text-sm">
+								<input
+									type="radio"
+									name="payment-method"
+									value="promptpay_direct"
+									bind:group={method}
+									class="accent-primary"
+								/>
+								{m.shop_method_promptpay_direct()}
+							</label>
+						{/if}
 					</fieldset>
+					{#if method === 'promptpay_direct'}
+						<p class="text-sm text-muted-foreground">
+							{m.shop_method_promptpay_direct_note()}
+						</p>
+					{/if}
 					{#if method === 'card'}
 						<p class="text-sm text-muted-foreground">
 							{m.shop_payment_redirect_note()}

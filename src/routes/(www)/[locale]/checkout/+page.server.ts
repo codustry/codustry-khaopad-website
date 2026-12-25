@@ -17,6 +17,8 @@ import {
   applyPendingDiscount,
 } from "$lib/server/shop/discount-link";
 import { listAddresses } from "$lib/server/account";
+import { promptpayDirectProblem } from "$plugins/shop/promptpay-direct";
+import { readPromptpayDirectSettings } from "$plugins/shop/promptpay-direct.server";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -44,6 +46,7 @@ export const load: PageServerLoad = async ({
   );
   await applyPendingDiscount(env.DB, cookies, cart, subtotal, locals.user);
   const discount = await appliedDiscount(env.DB, cart, subtotal, locals.user);
+  const ppd = await readPromptpayDirectSettings(env.DB);
   return {
     discount,
     cart: {
@@ -67,6 +70,12 @@ export const load: PageServerLoad = async ({
     shippingAddressRequired:
       needsShipping && env.SHOP_SHIPPING_ADDRESS_OPTIONAL !== "true",
     userEmail: locals.user?.email ?? null,
+    // PR 4: offered only when the owner switched it on with a valid
+    // PromptPay ID and account name.
+    promptpayDirect:
+      promptpayDirectProblem(ppd) === null
+        ? { accountName: ppd.accountName }
+        : null,
     // v3.17 D1: saved addresses prefill for signed-in customers.
     // Default-first ordering (listAddresses) — [0] is the prefill.
     savedAddresses: locals.user

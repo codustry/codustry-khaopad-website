@@ -11,6 +11,7 @@
 		Truck,
 		Undo2,
 		ArrowRight,
+		Landmark,
 	} from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
@@ -215,7 +216,41 @@
 					{/if}
 				</div>
 			</div>
-			{#if order.status === 'pending'}
+			{#if order.status === 'pending' && data.isDirectTransfer}
+				<!-- Direct PromptPay (PR 4): the shop's own QR. No gateway
+				     confirms it; staff record the transfer, so there is no
+				     retry button and nothing to poll. Bank-app QR wording
+				     (never "scan with your camera"). -->
+				<div class="mt-3 space-y-3 border-t border-border pt-3">
+					{#if data.directTransfer}
+						<div class="flex flex-col items-center gap-2 text-center">
+							<p class="flex items-center gap-2 text-sm font-medium">
+								<Landmark class="h-4 w-4" aria-hidden="true" />
+								{m.shop_ppd_scan_title()}
+							</p>
+							<img
+								src={data.directTransfer.image}
+								alt={m.shop_ppd_alt()}
+								width="224"
+								height="224"
+								class="h-56 w-56 rounded-md border border-border bg-white p-2"
+							/>
+							<p class="text-sm">
+								{m.shop_ppd_pay_to({ name: data.directTransfer.accountName })}
+							</p>
+							<p class="text-base font-semibold tabular-nums">
+								{m.shop_ppd_amount({
+									amount: formatSatang(data.directTransfer.amountSatang as Satang, locale),
+								})}
+							</p>
+						</div>
+					{/if}
+					<div class="rounded-md bg-background px-4 py-3" role="status">
+						<p class="text-sm font-medium">{m.shop_ppd_pending()}</p>
+						<p class="text-xs text-muted-foreground">{m.shop_ppd_pending_note()}</p>
+					</div>
+				</div>
+			{:else if order.status === 'pending'}
 				<!-- Pending without an active confirmation poll: offer recovery. -->
 				<div class="mt-3 space-y-2 border-t border-border pt-3">
 					{#if pollTimedOut}

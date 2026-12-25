@@ -5,6 +5,7 @@
 	 * that arrived, and money that arrived but was NOT applied (refund
 	 * due). Self-contained so the order page only mounts it.
 	 */
+	import type { Snippet } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { AlertTriangle } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
@@ -45,11 +46,14 @@
 		events,
 		unappliedSatang,
 		error = null,
+		children,
 	}: {
 		payments: PaymentRow[];
 		events: EventRow[];
 		unappliedSatang: number;
 		error?: string | null;
+		/** Actions for the order's payment (PR 4: "Record payment"). */
+		children?: Snippet;
 	} = $props();
 
 	const STATUS_LABEL: Record<string, () => string> = {
@@ -80,8 +84,8 @@
 	const PROVIDER_LABEL: Record<string, string> = {
 		beam: 'Beam',
 		stripe: 'Stripe',
-		promptpay_direct: 'PromptPay',
 		manual: m.shop_pay_kind_manual(),
+		promptpay_direct: m.shop_method_promptpay_direct(),
 		external: m.shop_pay_kind_external(),
 	};
 
@@ -138,7 +142,7 @@
 							</div>
 							<div class="text-xs text-muted-foreground">
 								{when(row.processedAt ?? row.createdAt)}
-								{#if row.providerChargeId ?? row.providerRef}
+								{#if row.kind === 'charge' && (row.providerChargeId ?? row.providerRef)}
 									·
 									<span class="break-all font-mono"
 										>{row.providerChargeId ?? row.providerRef}</span
@@ -152,6 +156,8 @@
 							{/if}
 							{#if row.note && row.status === 'unapplied'}
 								<div class="text-xs text-destructive">{row.note}</div>
+							{:else if row.note && row.kind === 'manual'}
+								<div class="text-xs text-muted-foreground">{row.note}</div>
 							{/if}
 							{#if row.resolvedAt && row.resolutionNote}
 								<div class="text-xs text-muted-foreground">
@@ -198,6 +204,8 @@
 			{/each}
 		</ul>
 	{/if}
+
+	{@render children?.()}
 
 	<details class="text-xs">
 		<summary

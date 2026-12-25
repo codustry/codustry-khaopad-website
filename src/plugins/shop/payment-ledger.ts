@@ -189,6 +189,20 @@ const FLIPPED_GUARD = `EXISTS (SELECT 1 FROM shop_orders
  *   C. close any other pending attempt (`cancelled`);
  *   D. copy the succeeded row's method onto the order.
  */
+/** What staff typed in "Record payment". Integer satang only. */
+export type ManualPaymentInput = {
+  txId: string;
+  amountSatang: number;
+  reference: string | null;
+  note: string | null;
+  createdBy: string;
+};
+
+/** The order's provider_charge_id for a manual payment. */
+export function manualChargeId(txId: string): string {
+  return `manual:${txId}`;
+}
+
 export function settleStatements(
   d1: D1Database,
   input: {
@@ -200,10 +214,43 @@ export function settleStatements(
     provider: string | null;
     method: string | null;
     now: string;
+    /**
+     * A payment staff recorded by hand (PR 4 "Record payment"). B then
+     * inserts this `manual` row instead of a gateway `charge` row.
+     */
+    manual?: ManualPaymentInput | null;
   },
 ): D1PreparedStatement[] {
   const { orderId, providerChargeId, previousRef, provider, method, now } =
     input;
+  const manual = input.manual ?? null;
+  const insertManual = manual
+    ? d1
+        .prepare(
+          `INSERT INTO shop_payment_transactions
+             (id, order_id, kind, provider, method, provider_ref,
+              provider_charge_id, reference, status, amount_satang, currency,
+              created_by, note, created_at, processed_at, updated_at)
+           SELECT ?4, o.id, 'manual', 'manual', ?5, NULL, ?2, ?6,
+                  'succeeded', ?7, 'THB', ?8, ?9, ?3, ?3, ?3
+             FROM shop_orders o
+            WHERE o.id = ?1
+              AND ${FLIPPED_GUARD}
+              AND NOT EXISTS (SELECT 1 FROM shop_payment_transactions
+                               WHERE order_id = ?1 AND status = 'succeeded')`,
+        )
+        .bind(
+          orderId,
+          providerChargeId,
+          now,
+          manual.txId,
+          method,
+          manual.reference,
+          manual.amountSatang,
+          manual.createdBy,
+          manual.note,
+        )
+    : null;
   return [
     d1
       .prepare(
@@ -225,9 +272,10 @@ export function settleStatements(
             AND ${FLIPPED_GUARD}`,
       )
       .bind(orderId, providerChargeId, now, previousRef, provider, method),
-    d1
-      .prepare(
-        `INSERT INTO shop_payment_transactions
+    insertManual ??
+      d1
+        .prepare(
+          `INSERT INTO shop_payment_transactions
            (id, order_id, kind, provider, method, provider_ref,
             provider_charge_id, reference, status, amount_satang, currency,
             created_at, processed_at, updated_at)
@@ -239,15 +287,15 @@ export function settleStatements(
             AND ${FLIPPED_GUARD}
             AND NOT EXISTS (SELECT 1 FROM shop_payment_transactions
                              WHERE order_id = ?1 AND status = 'succeeded')`,
-      )
-      .bind(
-        orderId,
-        providerChargeId,
-        now,
-        `ptx_${nanoid()}`,
-        provider,
-        method,
-      ),
+        )
+        .bind(
+          orderId,
+          providerChargeId,
+          now,
+          `ptx_${nanoid()}`,
+          provider,
+          method,
+        ),
     d1
       .prepare(
         `UPDATE shop_payment_transactions

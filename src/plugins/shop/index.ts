@@ -32,6 +32,7 @@ import {
   Package,
   Boxes,
   Ticket,
+  Wallet,
   BarChart3,
   Megaphone,
 } from "@lucide/svelte";
@@ -99,6 +100,13 @@ registerNavGroup({
       href: "/admin/shop/discounts",
       label: m.shop_report_discounts,
       icon: Ticket,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // PR 4: direct PromptPay (merchant ID, account name, hold).
+      href: "/admin/shop/payments",
+      label: m.shop_admin_payments,
+      icon: Wallet,
       roles: ["super_admin", "admin"],
     },
     {

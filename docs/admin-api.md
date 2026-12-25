@@ -94,7 +94,10 @@ checkout.
 Payment fields (additive, `api_version` unchanged):
 
 - `payment` — `{ provider, charge_id, method, paid_at }`, or `null` when no
-  provider was ever attached. `method` is how the order was paid
+  provider was ever attached. `provider` is `beam`, `stripe`,
+  `promptpay_direct` (the shop's own PromptPay QR, still awaiting staff
+  confirmation), `manual` (staff recorded the payment; `charge_id` is
+  `manual:<payments[].id>`) or `external`. `method` is how the order was paid
   (`promptpay`, `card`, `truemoney`, `linepay`, `shopeepay`,
   `mobile_banking`, `bank_transfer`, `cash`, `other`), or `null` when the
   gateway did not say (a hosted page where the buyer picked the method).

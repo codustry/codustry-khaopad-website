@@ -51,6 +51,7 @@
 	import { CARRIERS, carrierLabel, trackingUrl } from '$plugins/shop/carriers';
 	import type { PageData, ActionData } from './$types';
 	import PaymentsCard from './PaymentsCard.svelte';
+	import RecordPaymentForm from './RecordPaymentForm.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const locale = getLocale();
@@ -537,7 +538,17 @@
 				events={data.paymentEvents}
 				unappliedSatang={data.unappliedSatang}
 				error={form && 'paymentError' in form ? (form.paymentError as string) : null}
-			/>
+			>
+				{#if order.financialStatus === 'pending' && order.status === 'pending'}
+					<RecordPaymentForm
+						orderNumber={order.orderNumber}
+						totalSatang={order.totalSatang}
+						nonce={data.recordPaymentNonce}
+						defaultMethod={order.providerName === 'promptpay_direct' ? 'promptpay' : 'bank_transfer'}
+						error={form && 'recordError' in form ? (form.recordError as string) : null}
+					/>
+				{/if}
+			</PaymentsCard>
 
 			{#if data.returns.length > 0}
 				<Card title={m.shop_order_returns()}>
@@ -804,6 +815,9 @@
 			<Dialog.Body class="space-y-4">
 				<!-- #110: dedupe key minted per render: a double submit replays one refund. -->
 				<input type="hidden" name="idempotencyKey" value={data.refundIdempotencyKey} />
+				{#if data.offlineRefund}
+					<p class="text-xs text-muted-foreground">{m.shop_refund_offline_note()}</p>
+				{/if}
 				<fieldset class="space-y-2">
 					<legend class="mb-1 text-sm font-medium">{m.shop_order_refund_kind()}</legend>
 					<label class="flex min-h-10 items-center gap-2 text-sm">

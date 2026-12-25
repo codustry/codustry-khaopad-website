@@ -30,6 +30,12 @@ import { clearCartSession } from "$plugins/shop/cart-cookie";
 import { carrierLabel, trackingUrl } from "$plugins/shop/carriers";
 import { canViewOrder } from "$lib/server/shop/order-access";
 import { orderEmailThrottle } from "$lib/server/shop/rate-limit";
+import {
+  PROMPTPAY_DIRECT,
+  promptpayDirectProblem,
+  promptpayDirectQr,
+} from "$plugins/shop/promptpay-direct";
+import { readPromptpayDirectSettings } from "$plugins/shop/promptpay-direct.server";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -73,6 +79,16 @@ export const load: PageServerLoad = async ({
   }
 
   // Parse shipping address JSON for the template.
+  const direct =
+    order.status === "pending" && order.providerName === PROMPTPAY_DIRECT;
+  const directSettings = direct
+    ? await readPromptpayDirectSettings(env.DB)
+    : null;
+  const directQr =
+    directSettings && !promptpayDirectProblem(directSettings)
+      ? promptpayDirectQr(directSettings, order.totalSatang)
+      : null;
+
   const shippingAddress = order.shippingAddressJson
     ? (JSON.parse(order.shippingAddressJson) as {
         name: string;
@@ -201,6 +217,17 @@ export const load: PageServerLoad = async ({
       })),
     },
     shippingAddress,
+    // PR 4: a direct-PromptPay order waits for staff to confirm the
+    // transfer. Show the QR (current settings, exact amount) instead of
+    // a gateway retry; null when the method has since been switched off.
+    directTransfer: directQr
+      ? {
+          image: directQr.image,
+          accountName: directQr.accountName,
+          amountSatang: directQr.amountSatang,
+        }
+      : null,
+    isDirectTransfer: direct,
   };
 };
 
