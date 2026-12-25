@@ -23,6 +23,7 @@
           "url": "/api/media/med_tee_back"
         }
       ],
+      "source": null,
       "variants": [
         {
           "id": "var_a1",
@@ -40,7 +41,8 @@
             "on_hand": 37,
             "reserved": 2,
             "available": 35
-          }
+          },
+          "tonbab_variant_id": null
         },
         {
           "id": "var_a2",
@@ -58,7 +60,8 @@
             "on_hand": 0,
             "reserved": 0,
             "available": 0
-          }
+          },
+          "tonbab_variant_id": null
         }
       ]
     }

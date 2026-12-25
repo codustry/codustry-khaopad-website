@@ -360,9 +360,18 @@ describe("handshake", () => {
         "errors_24h",
         "last_inbound_at",
         "last_outbound_at",
+        "product_sync",
         "status",
       ].sort(),
     );
+    expect(health.body.product_sync).toEqual({
+      enabled: false,
+      push_path: "/api/connectors/tonbab/products",
+      priceOwner: "tonbab",
+      syncTitleDescription: false,
+      hideWhenArchivedInTonbab: true,
+      autoCreateDrafts: true,
+    });
     expect(health.body.last_outbound_at).not.toBeNull(); // the ping succeeded
     const on = await call(activateRoute, {
       key,
