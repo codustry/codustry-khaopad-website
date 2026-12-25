@@ -191,7 +191,7 @@ A refused parcel: **Parcel refused or not collected** on the order cancels it an
 
 ## Pay links
 
-On an order still awaiting payment, **Copy pay link** (admin) copies the customer's order page with a signed `access` parameter. Opened before the order is paid, it lets the customer pay or upload a slip without typing their email; the browser is remembered and the parameter leaves the address bar. Once the order is paid the link proves nothing (the customer uses the receipt link or their email). It uses the same secret as the "placed in this browser" cookie (`BETTER_AUTH_SECRET`), so rotating that secret invalidates every pay link already sent. Each link made is audit-logged.
+On an order still awaiting payment, **Copy pay link** (admin) copies the customer's order page with a signed `access` parameter. Opened before the order is paid, it lets the customer pay or upload a slip without typing their email; the browser is remembered and the parameter leaves the address bar. Once the order is paid the link proves nothing (the customer uses the receipt link or their email). The token is signed with the same secret as the "placed in this browser" cookie (`BETTER_AUTH_SECRET`) but is a different value from the cookie's proof, so an old link cannot be turned into the cookie after payment. Rotating that secret invalidates every pay link already sent. Each link made is audit-logged.
 
 ## Monitoring
 
