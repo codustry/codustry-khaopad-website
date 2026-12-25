@@ -134,6 +134,7 @@ export const POST: RequestHandler = async ({
     content: locals.content,
     d1: env.DB,
     origin: url.origin,
+    platform: platform ?? undefined,
     shopEnabled: async () => {
       if (shopCache === null)
         shopCache = (await getEnabledPlugins(locals.content)).includes("shop");

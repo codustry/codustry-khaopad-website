@@ -33,6 +33,7 @@ import {
   ToolInputError,
 } from "./args";
 import { keyAllows, principalHasRole, type McpPrincipal } from "./principal";
+import { WRITE_TOOLS } from "./write-tools";
 
 export interface ToolContext {
   principal: McpPrincipal;
@@ -41,6 +42,12 @@ export interface ToolContext {
   origin: string;
   /** Lazily evaluated: whether the shop plugin is enabled. */
   shopEnabled: () => Promise<boolean>;
+  /**
+   * The Worker platform, for write tools with side effects that need
+   * env bindings or waitUntil (shipping email, webhooks, restock
+   * notices). Absent in tests: those side effects are then skipped.
+   */
+  platform?: App.Platform;
 }
 
 export interface ToolResult {
@@ -936,7 +943,7 @@ export const READ_TOOLS: McpTool[] = [
 ];
 
 /** All tools, extended by later modules (write tools). */
-export const TOOLS: McpTool[] = [...READ_TOOLS];
+export const TOOLS: McpTool[] = [...READ_TOOLS, ...WRITE_TOOLS];
 
 /** May this principal see/call this tool? (Shop enablement is checked separately.) */
 export function toolAllowed(p: McpPrincipal, t: McpTool): boolean {
