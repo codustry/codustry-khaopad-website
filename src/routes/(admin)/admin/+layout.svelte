@@ -12,6 +12,7 @@
 	import CommandPalette from '$lib/components/admin/CommandPalette.svelte';
 	import Toaster from '$lib/components/admin/Toaster.svelte';
 	import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
+	import NavigationProgress from '$lib/components/admin/NavigationProgress.svelte';
 	import { openCommandPalette } from '$lib/components/admin/palette-event';
 	import { theme } from '$lib/components/admin/theme.svelte';
 	import { onMount } from 'svelte';
@@ -260,7 +261,8 @@
 			</div>
 		</div>
 
-		<!-- Feedback layers, mounted once: toasts and confirm dialogs. -->
+		<!-- Feedback layers, mounted once: navigation progress, toasts, confirm dialogs. -->
+		<NavigationProgress />
 		<Toaster />
 		<ConfirmHost />
 	</div>

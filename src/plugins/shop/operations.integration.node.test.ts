@@ -495,6 +495,7 @@ function fakeOrder(): OrderWithItems {
     externalId: null,
     cartId: null,
     discountId: null,
+    attributionJson: null,
     items: [
       {
         id: "li-1",

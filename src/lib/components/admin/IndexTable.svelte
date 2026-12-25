@@ -24,7 +24,10 @@
 	 *   the first column, then the `secondary` columns on a second line,
 	 *   with `end` columns (the row menu) on the right.
 	 */
-	import { page as pageState } from '$app/state';
+	import { navigating, page as pageState } from '$app/state';
+	import { onDestroy } from 'svelte';
+	import { createDelayedFlag } from './delayed-flag';
+	import SkeletonRows from './SkeletonRows.svelte';
 	import * as m from '$lib/paraglide/messages';
 	import { pageHref } from '$lib/pagination';
 	import { cn } from '$lib/utils';
@@ -56,7 +59,8 @@
 		pageSize = 50,
 		total,
 		empty,
-		toolbarExtra
+		toolbarExtra,
+		loading = false
 	}: {
 		columns: Column<T>[];
 		rows: T[];
@@ -84,7 +88,30 @@
 		/** "No records yet" state, shown only when nothing is filtered. */
 		empty?: Snippet;
 		toolbarExtra?: Snippet;
+		/**
+		 * Data is loading outside a navigation (client-side fetch). With no
+		 * rows yet this shows skeleton rows; with rows it dims them.
+		 * Same-route navigations (search, tabs, sort, paging) are detected
+		 * on their own.
+		 */
+		loading?: boolean;
 	} = $props();
+
+	// ── Reload feedback (§3.4 rule 4a) ──────────────────────────────
+	// A search, tab, sort or page change is a same-path navigation: the
+	// old rows stay until the new data arrives. If that takes > 300 ms the
+	// rows dim and the card reports aria-busy; nothing is swapped out, so
+	// there is no layout shift.
+	const RELOAD_FEEDBACK_MS = 300;
+	let busy = $state(false);
+	const busyFlag = createDelayedFlag(RELOAD_FEEDBACK_MS, (on) => (busy = on));
+	const reloading = $derived(
+		navigating.to !== null && navigating.to?.url.pathname === pageState.url.pathname
+	);
+	$effect(() => {
+		busyFlag.set(loading || reloading);
+	});
+	onDestroy(() => busyFlag.dispose());
 
 	const params = $derived(pageState.url.searchParams);
 	const activeView = $derived(params.get(viewParam) ?? '');
@@ -189,7 +216,9 @@
 		</div>
 	{/if}
 
-	{#if rows.length === 0}
+	{#if rows.length === 0 && loading}
+		<SkeletonRows class="border-t border-border" columns={Math.min(columns.length, 4)} />
+	{:else if rows.length === 0}
 		<div class="border-t border-border px-4 py-10 text-center">
 			{#if filtered || !empty}
 				<p class="text-sm text-muted-foreground">{m.admin_no_results()}</p>
@@ -204,53 +233,62 @@
 			{/if}
 		</div>
 	{:else}
-		<div class="hidden border-t border-border sm:block">
-			<DataTable
-				bare
-				{columns}
-				{rows}
-				{getKey}
-				{rowHref}
-				{caption}
-				{sortKey}
-				{sortDir}
-				{onSort}
-				{selectable}
-				{selected}
-				{onSelectionChange}
-			/>
-		</div>
+		<div
+			class={cn(
+				'transition-opacity duration-150 motion-reduce:transition-none',
+				busy && 'pointer-events-none opacity-60'
+			)}
+			aria-busy={busy}
+			data-index-busy={busy || undefined}
+		>
+			<div class="hidden border-t border-border sm:block">
+				<DataTable
+					bare
+					{columns}
+					{rows}
+					{getKey}
+					{rowHref}
+					{caption}
+					{sortKey}
+					{sortDir}
+					{onSort}
+					{selectable}
+					{selected}
+					{onSelectionChange}
+				/>
+			</div>
 
-		<ul class="divide-y divide-border border-t border-border sm:hidden" aria-label={caption}>
-			{#each rows as row (getKey(row))}
-				<li class="flex items-start gap-3 px-4 py-3">
-					<div class="min-w-0 flex-1">
-						<div class="min-w-0 text-sm">
-							{#if rowHref}
-								<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- caller passes a resolved href -->
-								<a href={rowHref(row)} class="font-medium hover:underline">
+			<ul class="divide-y divide-border border-t border-border sm:hidden" aria-label={caption}>
+				{#each rows as row (getKey(row))}
+					<li class="flex items-start gap-3 px-4 py-3">
+						<div class="min-w-0 flex-1">
+							<div class="min-w-0 text-sm">
+								{#if rowHref}
+									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- caller passes a resolved href -->
+									<a href={rowHref(row)} class="font-medium hover:underline">
+										{@render cellContent(firstCol, row)}
+									</a>
+								{:else}
 									{@render cellContent(firstCol, row)}
-								</a>
-							{:else}
-								{@render cellContent(firstCol, row)}
+								{/if}
+							</div>
+							{#if secondaryCols.length > 0}
+								<div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+									{#each secondaryCols as col (col.key)}
+										<span class={cn('min-w-0', col.numeric && 'tabular-nums')}>
+											{@render cellContent(col, row)}
+										</span>
+									{/each}
+								</div>
 							{/if}
 						</div>
-						{#if secondaryCols.length > 0}
-							<div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-								{#each secondaryCols as col (col.key)}
-									<span class={cn('min-w-0', col.numeric && 'tabular-nums')}>
-										{@render cellContent(col, row)}
-									</span>
-								{/each}
-							</div>
-						{/if}
-					</div>
-					{#each endCols as col (col.key)}
-						<div class="shrink-0">{@render cellContent(col, row)}</div>
-					{/each}
-				</li>
-			{/each}
-		</ul>
+						{#each endCols as col (col.key)}
+							<div class="shrink-0">{@render cellContent(col, row)}</div>
+						{/each}
+					</li>
+				{/each}
+			</ul>
+		</div>
 	{/if}
 
 	{#if total !== undefined && total > 0}

@@ -13,7 +13,8 @@
 		type SortDirection
 	} from '$lib/components/admin';
 	import * as m from '$lib/paraglide/messages';
-	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatAdminDate, formatMoney } from '$lib/i18n/format';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -35,27 +36,18 @@
 		}
 	];
 
-	// Axis labels. Admin is English-only this phase (the Paraglide
-	// catalogue has no keys for the axis values yet), matching the
-	// order-detail page.
-	const FINANCIAL_LABELS: Record<string, string> = {
-		pending: 'Payment pending',
-		paid: 'Paid',
-		partially_refunded: 'Partially refunded',
-		refunded: 'Refunded',
-		cancelled: 'Payment cancelled'
-	};
-	const FULFILLMENT_LABELS: Record<string, string> = {
-		unfulfilled: 'Unfulfilled',
-		fulfilled: 'Fulfilled',
-		delivered: 'Delivered'
-	};
-	const RETURN_LABELS: Record<string, string> = {
-		requested: 'Return requested',
-		approved: 'Return approved',
-		received: 'Return received',
-		resolved: 'Return resolved'
-	};
+	const locale = getLocale();
+
+	/**
+	 * Payment axis for a row. Orders written before #109 have no
+	 * financial status, so fall back to the legacy single status, which
+	 * the `order` domain still labels.
+	 */
+	function paymentBadge(order: Order): { domain: 'payment' | 'order'; status: string } {
+		return order.financialStatus
+			? { domain: 'payment', status: order.financialStatus }
+			: { domain: 'order', status: order.status };
+	}
 
 	function onSort(key: string, dir: SortDirection) {
 		const url = new URL(page.url);
@@ -71,7 +63,8 @@
 		{ key: 'order', header: m.shop_admin_col_order(), cell: orderCell },
 		{ key: 'email', header: m.shop_admin_col_customer(), cell: emailCell },
 		{ key: 'placed', header: m.shop_admin_col_placed(), sortable: true, cell: placedCell },
-		{ key: 'status', header: m.cms_filter_status(), cell: statusCell },
+		{ key: 'payment', header: m.shop_admin_col_payment(), cell: paymentCell },
+		{ key: 'fulfillment', header: m.shop_admin_col_fulfillment(), cell: fulfillmentCell },
 		{ key: 'total', header: m.shop_admin_col_total(), align: 'right', numeric: true, sortable: true, cell: totalCell }
 	];
 </script>
@@ -79,7 +72,7 @@
 {#snippet orderCell(order: Order)}
 	<a
 		href={resolve('/(admin)/admin/shop/orders/[id]', { id: order.id })}
-		class="rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+		class="whitespace-nowrap rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
 	>
 		{order.orderNumber}
 	</a>
@@ -90,42 +83,39 @@
 {/snippet}
 
 {#snippet placedCell(order: Order)}
-	<span class="text-xs text-muted-foreground">{new Date(order.createdAt).toLocaleString()}</span>
+	<span class="whitespace-nowrap text-xs text-muted-foreground">{formatAdminDate(order.createdAt, locale)}</span>
 {/snippet}
 
-{#snippet statusCell(order: Order)}
+{#snippet paymentCell(order: Order)}
 	<!--
-		#109: three orthogonal axes are stored; collapsing them to one
-		hides exactly the cases the model exists for ("delivered but
-		partially refunded"). Secondary axes render only when they differ
-		from the headline status, so the common row stays a single badge.
+		#109: payment and fulfilment are independent state machines, so
+		each gets its own labelled column (Polaris) instead of a pile of
+		badges under one "Status" header.
 	-->
+	{@const pay = paymentBadge(order)}
+	<StatusBadge domain={pay.domain} status={pay.status} />
+{/snippet}
+
+{#snippet fulfillmentCell(order: Order)}
 	<div class="flex flex-wrap items-center gap-1">
-		<StatusBadge status={order.status} tone={order.status === 'delivered' ? 'success' : undefined} />
-		{#if order.financialStatus && order.financialStatus !== order.status}
-			<StatusBadge
-				status={order.financialStatus}
-				label={FINANCIAL_LABELS[order.financialStatus] ?? order.financialStatus}
-			/>
-		{/if}
-		{#if order.fulfillmentStatus && order.fulfillmentStatus !== order.status}
-			<StatusBadge
-				status={order.fulfillmentStatus}
-				label={FULFILLMENT_LABELS[order.fulfillmentStatus] ?? order.fulfillmentStatus}
-			/>
+		{#if order.status === 'cancelled'}
+			<StatusBadge domain="order" status="cancelled" />
+		{:else if order.fulfillmentStatus}
+			<StatusBadge domain="fulfillment" status={order.fulfillmentStatus} />
 		{/if}
 		{#if order.returnStatus}
-			<StatusBadge
-				status={order.returnStatus}
-				label={RETURN_LABELS[order.returnStatus] ?? order.returnStatus}
-			/>
+			<StatusBadge domain="return" status={order.returnStatus} />
 		{/if}
 	</div>
 {/snippet}
 
 {#snippet totalCell(order: Order)}
-	{formatSatang(order.totalSatang as Satang)}
+	<span class="whitespace-nowrap">{formatMoney(order.totalSatang, locale)}</span>
 {/snippet}
+
+<svelte:head>
+	<title>{m.shop_admin_orders()} — {m.cms_app_name()}</title>
+</svelte:head>
 
 <PageShell width="wide">
 	<PageHeader title={m.shop_admin_orders()} icon={ShoppingCart} />

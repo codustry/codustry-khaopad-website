@@ -12,6 +12,10 @@
 	let submitting = $state(false);
 </script>
 
+<svelte:head>
+	<title>{m.shop_admin_new_product()} — {m.cms_app_name()}</title>
+</svelte:head>
+
 <PageShell width="form">
 	<PageHeader
 		title={m.shop_admin_new_product()}
