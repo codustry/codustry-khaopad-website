@@ -25,7 +25,13 @@ import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { shopOrders } from "$plugins/shop/schema-cart";
 
 /** Status tabs. "" (All) is the default and has no value. */
-export const ORDER_VIEWS = ["unfulfilled", "unpaid", "open", "closed"] as const;
+export const ORDER_VIEWS = [
+  "unfulfilled",
+  "unpaid",
+  "open",
+  "closed",
+  "refund_due",
+] as const;
 export type OrderView = (typeof ORDER_VIEWS)[number];
 
 export const PAYMENT_VALUES = [
@@ -153,6 +159,15 @@ function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
+/**
+ * Money owed back to the customer (0059): an `unapplied` payment row
+ * nobody has resolved yet — a capture that landed on a cancelled order,
+ * a wrong amount or a second payment. The order's own status does not
+ * change, so without this the order looks like any other cancelled one.
+ * Same rule as `unappliedSatang()` in the payment ledger.
+ */
+export const REFUND_DUE_SQL = sql`EXISTS (SELECT 1 FROM shop_payment_transactions pt WHERE pt.order_id = ${shopOrders.id} AND pt.status = 'unapplied' AND pt.resolved_at IS NULL)`;
+
 /** Tab definitions as SQL, shared by the WHERE clause and the counts. */
 function viewCondition(view: OrderView): SQL {
   switch (view) {
@@ -173,6 +188,8 @@ function viewCondition(view: OrderView): SQL {
       ]);
     case "closed":
       return inArray(shopOrders.status, ["delivered", "refunded", "cancelled"]);
+    case "refund_due":
+      return REFUND_DUE_SQL;
   }
 }
 
@@ -216,6 +233,8 @@ export type OrderListRow = {
   /** From the shipping address, when there is one. */
   customerName: string | null;
   itemCount: number;
+  /** Unresolved unapplied money, in satang; > 0 = refund due. */
+  refundDueSatang: number;
 };
 
 const listColumns = {
@@ -235,6 +254,7 @@ const listColumns = {
   // Qualified by table name: inside the subquery a bare `id` would bind
   // to shop_order_items.id.
   itemCount: sql<number>`coalesce((SELECT sum(oi.quantity) FROM shop_order_items oi WHERE oi.order_id = shop_orders.id), 0)`,
+  refundDueSatang: sql<number>`coalesce((SELECT sum(pt.amount_satang) FROM shop_payment_transactions pt WHERE pt.order_id = shop_orders.id AND pt.status = 'unapplied' AND pt.resolved_at IS NULL), 0)`,
 };
 
 type Db = DrizzleD1Database<Record<string, unknown>>;
@@ -277,6 +297,7 @@ export async function countOrderViews(
       unpaid: sum(viewCondition("unpaid")),
       open: sum(viewCondition("open")),
       closed: sum(viewCondition("closed")),
+      refund_due: sum(viewCondition("refund_due")),
     })
     .from(shopOrders)
     .all();
@@ -286,6 +307,7 @@ export async function countOrderViews(
     unpaid: Number(row?.unpaid ?? 0),
     open: Number(row?.open ?? 0),
     closed: Number(row?.closed ?? 0),
+    refund_due: Number(row?.refund_due ?? 0),
   };
 }
 

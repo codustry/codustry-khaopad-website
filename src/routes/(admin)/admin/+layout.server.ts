@@ -70,7 +70,8 @@ export const load: LayoutServerLoad = async ({ locals, url, platform }) => {
   // (getShellSettings applies getEnabledPlugins' rules and fallback.)
   const { enabledPlugins, siteName } = await getShellSettings(locals.content);
 
-  // Sidebar count badges (pending comments / reviews, orders to fulfil).
+  // Sidebar count badges (pending comments / reviews, orders to fulfil
+  // or owing a refund).
   // Cached and time-boxed inside; never throws.
   const navCounts = await loadNavCounts(platform?.env?.DB, locals.user, {
     shop: isPluginEnabled("shop", enabledPlugins),

@@ -20,6 +20,7 @@ import {
   productSyncEnabled,
 } from "$lib/server/connectors/product-sync/engine";
 import type { Actions, PageServerLoad } from "./$types";
+import * as m from "$lib/paraglide/messages";
 
 export const load: PageServerLoad = async ({ locals, platform, url }) => {
   if (!locals.user) throw redirect(302, "/admin/login");
@@ -67,14 +68,14 @@ export const actions: Actions = {
       () => null,
     );
     if (!connector || !productSyncEnabled(connector)) {
-      return fail(409, { error: "Product sync with Tonbab is off." });
+      return fail(409, { error: m.shop_admin_err_sync_off() });
     }
     const ids = (await request.formData())
       .getAll("ids")
       .map((v) => String(v).trim())
       .filter(Boolean);
     if (ids.length === 0)
-      return fail(400, { error: "Pick at least one product." });
+      return fail(400, { error: m.shop_admin_err_pick_product() });
     const jobIds = await importStagedProducts(env.DB, connector.id, ids);
     await logAudit(env.DB, locals.user.id, "product.import", connector.id, {
       source: "tonbab",

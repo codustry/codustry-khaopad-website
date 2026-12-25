@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadNavCounts, resetNavCountCache } from "./nav-counts";
+import { d1Shim, migratedDatabase } from "$lib/server/testing/sqlite-d1";
 
 type Row = { n: number };
 
@@ -100,5 +101,44 @@ describe("loadNavCounts", () => {
     ).toEqual({});
     const { db } = fakeDb([1]);
     expect(await loadNavCounts(db, null, { shop: true })).toEqual({});
+  });
+});
+
+describe("loadNavCounts against real SQLite", () => {
+  beforeEach(() => resetNavCountCache());
+
+  it("counts orders that owe a refund in the Orders badge, once each", async () => {
+    const sqlite = migratedDatabase();
+    const now = "2026-12-20T03:00:00.000Z";
+    const order = (id: string, status: string, financial: string) =>
+      sqlite
+        .prepare(
+          `INSERT INTO shop_orders (id, order_number, email, status, financial_status, channel,
+             subtotal_satang, shipping_satang, total_satang, tax_mode, created_at, updated_at)
+           VALUES (?, ?, 'b@example.com', ?, ?, 'online_store', 100, 0, 100, 'inclusive', ?, ?)`,
+        )
+        .run(id, `KHP-${id}`, status, financial, now, now);
+    const tx = (id: string, orderId: string, resolvedAt: string | null) =>
+      sqlite
+        .prepare(
+          `INSERT INTO shop_payment_transactions (id, order_id, kind, provider, status,
+             amount_satang, currency, created_at, updated_at, resolved_at)
+           VALUES (?, ?, 'charge', 'beam', 'unapplied', 100, 'THB', ?, ?, ?)`,
+        )
+        .run(id, orderId, now, now, resolvedAt);
+    order("to_fulfil", "paid", "paid");
+    order("cancelled_due", "cancelled", "cancelled");
+    tx("t1", "cancelled_due", null);
+    order("cancelled_resolved", "cancelled", "cancelled");
+    tx("t2", "cancelled_resolved", now);
+    // Paid, unfulfilled and a second capture to refund: still one order.
+    order("paid_due", "paid", "paid");
+    tx("t3", "paid_due", null);
+
+    const counts = await loadNavCounts(d1Shim(sqlite), user("admin"), {
+      shop: true,
+      now: 0,
+    });
+    expect(counts["/admin/shop/orders"]).toBe(3);
   });
 });
