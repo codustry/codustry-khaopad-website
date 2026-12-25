@@ -9,11 +9,8 @@ import { error, fail, redirect } from "@sveltejs/kit";
 import { CartService } from "$plugins/shop/cart-service";
 import { ensureCartSession, readCartSession } from "$plugins/shop/cart-cookie";
 import { verifyRestoreToken } from "$plugins/shop/abandoned-cart-email";
-import {
-  appliedDiscount,
-  applyPendingDiscount,
-  winningAutomaticDiscount,
-} from "$lib/server/shop/discount-link";
+import { applyPendingDiscount } from "$lib/server/shop/discount-link";
+import { quoteCart } from "$lib/server/shop/storefront-pricing";
 import { discountThrottle } from "$lib/server/shop/rate-limit";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -60,40 +57,49 @@ export const load: PageServerLoad = async ({
   const cart = sessionId
     ? await svc.findCart({ sessionId, userId: locals.user?.id ?? null })
     : null;
-  const items = cart ? await svc.listCartItems(cart.id) : [];
-  const subtotal = items.reduce(
-    (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
-    0,
-  );
-  const priceChanges = items.filter(
-    (i) => i.priceSatangAtAdd !== i.currentPriceSatang,
-  );
+  let items = cart ? await svc.listCartItems(cart.id) : [];
   // A code from a shared link waits in a cookie until there is a cart.
   if (cart && items.length > 0) {
     await applyPendingDiscount(
       env.DB,
       cookies,
       cart,
-      subtotal,
       locals.user,
       discountThrottle(env, request),
     );
   }
-  const discount = cart
-    ? await appliedDiscount(env.DB, cart, subtotal, locals.user)
-    : null;
-  // The automatic discount checkout/start will apply when it beats the code.
-  const automaticDiscount =
-    items.length > 0
-      ? await winningAutomaticDiscount(env.DB, discount, subtotal, locals.user)
+  // The promotions engine prices the cart (and adds or removes free-gift
+  // lines on an open cart) with the same run checkout/start charges.
+  const quote =
+    cart && items.length > 0
+      ? await quoteCart(env.DB, {
+          cartId: cart.id,
+          user: locals.user,
+          reconcileGifts: cart.status === "open",
+        })
       : null;
+  // Gift lines added or removed: list the cart again.
+  const ids = (xs: Array<{ id: string }>) =>
+    xs
+      .map((x) => x.id)
+      .sort()
+      .join(",");
+  if (cart && quote && ids(quote.priced.lines) !== ids(items)) {
+    items = await svc.listCartItems(cart.id);
+  }
+  const subtotal = items.reduce(
+    (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
+    0,
+  );
+  const priceChanges = items.filter(
+    (i) => !i.isGift && i.priceSatangAtAdd !== i.currentPriceSatang,
+  );
   return {
-    discount,
-    automaticDiscount,
+    summary: quote?.summary ?? null,
     cart: cart ? { id: cart.id, status: cart.status } : null,
     items,
     subtotalSatang: subtotal,
-    itemCount: items.reduce((sum, i) => sum + i.quantity, 0),
+    itemCount: items.reduce((sum, i) => sum + (i.isGift ? 0 : i.quantity), 0),
     priceChanges,
     restoreOffer,
   };

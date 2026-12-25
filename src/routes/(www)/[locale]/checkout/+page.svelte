@@ -18,7 +18,7 @@
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import { catalogItemId, satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
-	import { discountErrorMessage } from '$lib/shop/discount';
+	import { discountErrorMessage, type CartSummary } from '$lib/shop/discount';
 	import {
 		getCheckoutSlots,
 		type CheckoutContribution,
@@ -156,18 +156,63 @@
 	}
 
 	const chosenQuote = $derived(quotes.find((q) => q.methodId === shippingMethod) ?? null);
-	// Display-only: the server recomputes the authoritative total in
-	// checkout/start from its own quote of the same method id.
-	// The order gets one discount: an automatic one when it beats the code.
-	const freeShipping = $derived(
-		data.automaticDiscount
-			? data.automaticDiscount.freeShipping
-			: data.discount?.ok === true && data.discount.freeShipping,
-	);
-	const goodsAndShippingSatang = $derived(
-		data.totalSatang +
-			(shipToAddress && chosenQuote && !freeShipping ? chosenQuote.amountSatang : 0),
-	);
+	// Every amount on this page comes from the server: the loader's opening
+	// price, then /api/shop/checkout/summary for the address, shipping
+	// method, payment method and email chosen. It is the same quoteCart run
+	// checkout/start charges with, so the Pay button says what the order
+	// charges (stacked discounts, free gifts, shipping discount, COD, tax).
+	let summary = $state<CartSummary>(data.summary);
+	let summarySeq = 0;
+	async function reprice() {
+		const seq = ++summarySeq;
+		try {
+			const res = await fetch('/api/shop/checkout/summary', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					address: shipToAddress
+						? {
+								countryCode: addr.countryCode,
+								region: addr.region,
+								postalCode: addr.postalCode,
+								phone: addr.phone,
+							}
+						: null,
+					shippingMethod: shipToAddress ? shippingMethod : null,
+					paymentMethod: method,
+					email: email.trim() || null,
+				}),
+			});
+			const body = (await res.json().catch(() => null)) as {
+				ok?: boolean;
+				summary?: CartSummary;
+			} | null;
+			if (seq === summarySeq && body?.ok && body.summary) summary = body.summary;
+		} catch {
+			/* keep the last price; checkout/start re-prices anyway */
+		}
+	}
+	let repriceTimer: ReturnType<typeof setTimeout> | null = null;
+	$effect(() => {
+		// Re-price when anything that moves money changes.
+		void [
+			shipToAddress,
+			shippingMethod,
+			method,
+			addr.countryCode,
+			addr.region,
+			addr.postalCode,
+			addr.phone,
+			email,
+			data.summary,
+		];
+		if (repriceTimer) clearTimeout(repriceTimer);
+		repriceTimer = setTimeout(() => void reprice(), 250);
+		return () => {
+			if (repriceTimer) clearTimeout(repriceTimer);
+		};
+	});
+	const goodsAndShippingSatang = $derived(summary.totalSatang - summary.codFeeSatang);
 	// PR 7: cash on delivery, offered only where the owner allows it.
 	// Display-only, like the total: checkout/start decides for real.
 	const codFeeSatang = $derived(data.cod?.feeSatang ?? 0);
@@ -189,9 +234,7 @@
 		// The address or cart changed and COD no longer applies.
 		if (method === 'cod' && (!codOffered || codOverMax)) method = 'promptpay';
 	});
-	const displayTotalSatang = $derived(
-		goodsAndShippingSatang + (method === 'cod' ? codFeeSatang : 0),
-	);
+	const displayTotalSatang = $derived(summary.totalSatang);
 
 	// Everything a slot component receives. Declared here rather than beside
 	// the other slot state because it reads shipToAddress and the total,
@@ -866,7 +909,14 @@
 							</div>
 						</div>
 						<div class="text-right tabular-nums">
-							{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
+							{#if item.isGift}
+								<span class="block text-xs text-muted-foreground line-through">
+									{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
+								</span>
+								<span class="text-xs font-medium text-primary" data-testid="gift-badge">{m.shop_free_gift()}</span>
+							{:else}
+								{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
+							{/if}
 						</div>
 					</li>
 				{/each}
@@ -878,23 +928,27 @@
 						{formatSatang(data.subtotalSatang as Satang, locale)}
 					</span>
 				</div>
-				<DiscountCodeField
-					discount={data.discount}
-					automatic={data.automaticDiscount}
-					{locale}
-				/>
+				<DiscountCodeField summary={summary} {locale} onchange={reprice} />
 				<div class="flex justify-between text-muted-foreground">
 					<span>{m.shop_shipping()}</span>
-					<span class="tabular-nums">
-						{#if shipToAddress && chosenQuote}
+					<span class="tabular-nums" data-testid="checkout-shipping">
+						{#if summary.shippingSatang !== null && (shipToAddress || summary.shippingSatang > 0)}
+							{formatSatang(summary.shippingSatang as Satang, locale)}
+						{:else if shipToAddress && chosenQuote}
 							{formatSatang(chosenQuote.amountSatang as Satang, locale)}
-						{:else if data.shippingSatang > 0}
-							{formatSatang(data.shippingSatang as Satang, locale)}
 						{:else}
 							{m.shop_shipping_calculated_next()}
 						{/if}
 					</span>
 				</div>
+				{#if summary.shippingDiscountSatang > 0}
+					<div class="flex justify-between text-muted-foreground" data-testid="checkout-shipping-discount">
+						<span>{m.shop_discount_shipping()}</span>
+						<span class="tabular-nums">
+							−{formatSatang(summary.shippingDiscountSatang as Satang, locale)}
+						</span>
+					</div>
+				{/if}
 				{#if method === 'cod' && codFeeSatang > 0}
 					<div class="flex justify-between text-muted-foreground">
 						<span>{m.shop_cod_fee_line()}</span>
@@ -904,7 +958,7 @@
 				<div class="flex justify-between text-muted-foreground">
 					<span>{m.shop_tax()}</span>
 					<span class="tabular-nums">
-						{data.taxSatang > 0 ? formatSatang(data.taxSatang as Satang, locale) : '—'}
+						{summary.taxSatang > 0 ? formatSatang(summary.taxSatang as Satang, locale) : '—'}
 					</span>
 				</div>
 				<div class="flex justify-between border-t border-border pt-2 font-semibold">

@@ -229,22 +229,22 @@ describe("cart and checkout pages show the automatic discount start applies", ()
 
   it("the checkout total includes the automatic discount and matches the order", async () => {
     seedCart(3, null);
-    const page = (await checkoutLoad(loadEvent())) as {
-      totalSatang: number;
-      automaticDiscount: unknown;
+    type Page = {
+      totalSatang?: number;
+      summary: {
+        totalSatang: number;
+        discounts: Array<{ automatic: boolean; amountSatang: number }>;
+      };
     };
-    expect(page.automaticDiscount).toEqual({
-      amountSatang: 17250,
-      freeShipping: false,
-    });
+    const page = (await checkoutLoad(loadEvent())) as Page;
+    expect(page.summary.discounts).toMatchObject([
+      { automatic: true, amountSatang: 17250 },
+    ]);
     expect(page.totalSatang).toBe(327750);
-    const cart = (await cartLoad(loadEvent())) as {
-      automaticDiscount: unknown;
-    };
-    expect(cart.automaticDiscount).toEqual({
-      amountSatang: 17250,
-      freeShipping: false,
-    });
+    const cart = (await cartLoad(loadEvent())) as Page;
+    expect(cart.summary.discounts).toMatchObject([
+      { automatic: true, amountSatang: 17250 },
+    ]);
     expect((await start("buyer@example.com")).status).toBe(200);
     expect(orders()[0].total_satang).toBe(page.totalSatang);
   });

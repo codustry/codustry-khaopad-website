@@ -4,14 +4,12 @@ import type Database from "better-sqlite3";
 import { d1Shim, migratedDatabase } from "$lib/server/testing/sqlite-d1";
 import {
   DISCOUNT_COOKIE,
-  appliedDiscount,
   applyPendingDiscount,
   discountLinkHook,
-  discountedSubtotal,
   normalizeDiscountCode,
   safeRedirectPath,
-  winningAutomaticDiscount,
 } from "./discount-link";
+import { quoteCart } from "./storefront-pricing";
 import { addRedeemCodes, createDiscount } from "$plugins/shop/discount-service";
 import { SHOP_RATE_LIMITS, isRateLimited, rateLimitStore } from "./rate-limit";
 import { GET as discountRouteGET } from "../../../routes/(www)/discount/[code]/+server";
@@ -156,7 +154,35 @@ describe("applying a pending code to the cart", () => {
         `INSERT INTO shop_carts (id, session_id, status, created_at, updated_at) VALUES ('c1', 's1', 'open', ?, ?)`,
       )
       .run(now, now);
+    basket(20000);
   });
+
+  /** Replace cart c1's contents with one line worth `satang`. */
+  const basket = (satang: number) => {
+    const v = `v_${satang}`;
+    sqlite.prepare("DELETE FROM shop_cart_items WHERE cart_id='c1'").run();
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO shop_products (id, slug, status, created_at, updated_at)
+         VALUES (?, ?, 'active', ?, ?)`,
+      )
+      .run(`p_${v}`, `p-${v}`.replace("_", "-"), now, now);
+    sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO shop_product_variants (id, product_id, sku, status, title_cached, price_satang)
+         VALUES (?, ?, ?, 'active', ?, ?)`,
+      )
+      .run(v, `p_${v}`, v.toUpperCase(), v, satang);
+    sqlite
+      .prepare(
+        `INSERT INTO shop_cart_items (id, cart_id, variant_id, quantity, price_satang_at_add, added_at)
+         VALUES (?, 'c1', ?, 1, ?, ?)`,
+      )
+      .run(`ci_${satang}`, v, satang, now);
+  };
+  /** The page summary for cart c1 with `codes` (default: the cart's own). */
+  const summary = async (codes?: string[]) =>
+    (await quoteCart(db, { cartId: "c1", user: null, codes })).summary;
 
   const cartCode = () =>
     (
@@ -170,16 +196,19 @@ describe("applying a pending code to the cart", () => {
   it("moves a valid cookie code onto the cart and clears the cookie", async () => {
     const { cookies, jar } = fakeCookies({ [DISCOUNT_COOKIE]: "SALE10" });
     const cart = { id: "c1", discountCode: null as string | null };
-    await applyPendingDiscount(db, cookies, cart, 20000, null);
+    await applyPendingDiscount(db, cookies, cart, null);
     expect(cartCode()).toBe("SALE10");
     expect(cart.discountCode).toBe("SALE10");
     expect(jar.has(DISCOUNT_COOKIE)).toBe(false);
-    expect(await appliedDiscount(db, cart, 20000, null)).toEqual({
-      code: "SALE10",
-      ok: true,
-      amountSatang: 1000,
-      freeShipping: false,
-    });
+    expect((await summary()).codes).toEqual([
+      {
+        code: "SALE10",
+        ok: true,
+        amountSatang: 1000,
+        freeShipping: false,
+        gift: false,
+      },
+    ]);
   });
 
   it("keeps a code waiting while the basket is under the minimum", async () => {
@@ -188,7 +217,6 @@ describe("applying a pending code to the cart", () => {
       db,
       cookies,
       { id: "c1", discountCode: null },
-      20000,
       null,
     );
     expect(cartCode()).toBeNull();
@@ -201,7 +229,6 @@ describe("applying a pending code to the cart", () => {
       db,
       cookies,
       { id: "c1", discountCode: null },
-      20000,
       null,
     );
     expect(cartCode()).toBeNull();
@@ -217,33 +244,21 @@ describe("applying a pending code to the cart", () => {
       db,
       cookies,
       { id: "c1", discountCode: "BIG500" },
-      20000,
       null,
     );
     expect(cartCode()).toBe("BIG500");
   });
 
   it("reports a stored code that no longer qualifies, and ignores attribution stashes", async () => {
-    expect(
-      await appliedDiscount(
-        db,
-        { id: "c1", discountCode: "BIG500" },
-        20000,
-        null,
-      ),
-    ).toEqual({
-      code: "BIG500",
-      ok: false,
-      reason: "SUBTOTAL_TOO_LOW",
-    });
-    expect(
-      await appliedDiscount(
-        db,
-        { id: "c1", discountCode: "attribution:a1" },
-        20000,
-        null,
-      ),
-    ).toBeNull();
+    expect((await summary(["BIG500"])).codes).toEqual([
+      { code: "BIG500", ok: false, reason: "SUBTOTAL_TOO_LOW" },
+    ]);
+    sqlite
+      .prepare(
+        "UPDATE shop_carts SET discount_code='attribution:a1' WHERE id='c1'",
+      )
+      .run();
+    expect((await summary()).codes).toEqual([]);
   });
 
   it("a personal code from a link stays the code the shopper was sent", async () => {
@@ -257,18 +272,21 @@ describe("applying a pending code to the cart", () => {
     await addRedeemCodes(db, promo, [{ code: "VIP-ALICE", maxUses: 1 }]);
     const { cookies, jar } = fakeCookies({ [DISCOUNT_COOKIE]: "VIP-ALICE" });
     const cart = { id: "c1", discountCode: null as string | null };
-    await applyPendingDiscount(db, cookies, cart, 20000, null);
+    await applyPendingDiscount(db, cookies, cart, null);
     expect(cartCode()).toBe("VIP-ALICE");
     expect(cart.discountCode).toBe("VIP-ALICE");
     expect(jar.has(DISCOUNT_COOKIE)).toBe(false);
     // The summary shows the typed code, not the sentinel, and it still
     // validates on the next load.
-    expect(await appliedDiscount(db, cart, 20000, null)).toEqual({
-      code: "VIP-ALICE",
-      ok: true,
-      amountSatang: 2000,
-      freeShipping: false,
-    });
+    expect((await summary()).codes).toEqual([
+      {
+        code: "VIP-ALICE",
+        ok: true,
+        amountSatang: 2000,
+        freeShipping: false,
+        gift: false,
+      },
+    ]);
   });
 
   describe("the cookie shares the discount-failure rate limit", () => {
@@ -278,7 +296,7 @@ describe("applying a pending code to the cart", () => {
     const tryCookie = async (code: string) => {
       const { cookies, jar } = fakeCookies({ [DISCOUNT_COOKIE]: code });
       const cart = { id: "c1", discountCode: null as string | null };
-      await applyPendingDiscount(db, cookies, cart, 20000, null, throttle());
+      await applyPendingDiscount(db, cookies, cart, null, throttle());
       return { cart, jar };
     };
 
@@ -304,7 +322,6 @@ describe("applying a pending code to the cart", () => {
         db,
         other.cookies,
         { id: "c1", discountCode: null },
-        20000,
         null,
         { store: store(), ip: "198.51.100.1" },
       );
@@ -338,38 +355,29 @@ describe("applying a pending code to the cart", () => {
     });
 
     it("shows the automatic discount checkout/start will apply when there is no code", async () => {
-      const auto = await winningAutomaticDiscount(db, null, 345000, null);
-      expect(auto).toEqual({ amountSatang: 17250, freeShipping: false });
-      expect(discountedSubtotal(345000, null, auto)).toBe(327750);
+      basket(345000);
+      const s = await summary();
+      expect(s.discounts).toMatchObject([
+        { automatic: true, amountSatang: 17250, freeShipping: false },
+      ]);
+      expect(s.totalSatang).toBe(327750);
     });
 
-    it("the better of code and automatic wins, ties to the code", async () => {
+    it("v1 rows stay one discount per order: the better of code and automatic wins", async () => {
       // SALE10 is THB 10 off; 5% of THB 3,450 is THB 172.50.
-      const code = await appliedDiscount(
-        db,
-        { id: "c1", discountCode: "SALE10" },
-        345000,
-        null,
-      );
-      const auto = await winningAutomaticDiscount(db, code, 345000, null);
-      expect(auto).toEqual({ amountSatang: 17250, freeShipping: false });
-      expect(discountedSubtotal(345000, code, auto)).toBe(327750);
+      basket(345000);
+      let s = await summary(["SALE10"]);
+      expect(s.codes).toEqual([
+        { code: "SALE10", ok: false, reason: "BETTER_DISCOUNT_APPLIED" },
+      ]);
+      expect(s.totalSatang).toBe(327750);
       // At THB 200 the automatic's minimum is not met: the code applies.
-      const small = await appliedDiscount(
-        db,
-        { id: "c1", discountCode: "SALE10" },
-        20000,
-        null,
-      );
-      expect(await winningAutomaticDiscount(db, small, 20000, null)).toBeNull();
-      expect(discountedSubtotal(20000, small, null)).toBe(19000);
-      const tie = {
-        code: "X",
-        ok: true as const,
-        amountSatang: 1500,
-        freeShipping: false,
-      };
-      expect(await winningAutomaticDiscount(db, tie, 30000, null)).toBeNull();
+      basket(20000);
+      s = await summary(["SALE10"]);
+      expect(s.discounts).toMatchObject([
+        { code: "SALE10", automatic: false, amountSatang: 1000 },
+      ]);
+      expect(s.totalSatang).toBe(19000);
     });
   });
 });

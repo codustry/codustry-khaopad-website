@@ -292,3 +292,47 @@ export type ShopDiscountRedemption =
   typeof shopDiscountRedemptions.$inferSelect;
 export type ShopDiscountRedeemCode =
   typeof shopDiscountRedeemCodes.$inferSelect;
+
+/**
+ * 0072: one row per discount applied to an order (the promotions engine
+ * can apply several). Application order is `position`: product, order,
+ * shipping. shop_orders.discount_id stays the primary discount.
+ */
+export const shopOrderDiscounts = sqliteTable(
+  "shop_order_discounts",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id").notNull(),
+    discountId: text("discount_id").notNull(),
+    redeemCodeId: text("redeem_code_id"),
+    code: text("code").notNull(),
+    title: text("title"),
+    type: text("type").notNull(),
+    discountClass: text("discount_class").notNull(),
+    method: text("method").notNull(),
+    valueJson: text("value_json"),
+    amountSatang: integer("amount_satang").notNull(),
+    shippingSatang: integer("shipping_satang").notNull().default(0),
+    position: integer("position").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => ({
+    orderDiscountIdx: uniqueIndex("shop_order_discounts_order_discount_idx").on(
+      t.orderId,
+      t.discountId,
+    ),
+  }),
+);
+
+/** 0072: per order line, per order discount. */
+export const shopOrderItemDiscounts = sqliteTable(
+  "shop_order_item_discounts",
+  {
+    orderItemId: text("order_item_id").notNull(),
+    orderDiscountId: text("order_discount_id").notNull(),
+    amountSatang: integer("amount_satang").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.orderItemId, t.orderDiscountId] }),
+  }),
+);

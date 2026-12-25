@@ -334,14 +334,18 @@ describe("checkout/start endpoint glue (source-level, D3/D5)", () => {
     "utf8",
   );
 
-  it("evaluates automatic discounts and arbitrates via chooseBestDiscount", () => {
-    expect(src).toContain("evaluateAutomaticDiscounts(");
-    expect(src).toContain("chooseBestDiscount(");
+  it("prices through the promotions engine (codes + automatics), refusing a code it would drop", () => {
+    // quoteCart → priceCart → evaluatePromotions; v1 rows keep best-of-one
+    // inside the engine (engine-parity tests).
+    expect(src).toContain("quoteCart(");
+    expect(src).toContain("blockingCode(");
+    expect(src).toContain("DISCOUNT_INVALID");
   });
 
   it("persists the D5 tax fields and the free-shipping flag on the order", () => {
     expect(src).toContain("taxIncludedSatang: totals.taxIncludedSatang");
     expect(src).toMatch(/taxMode:.*"inclusive".*"exclusive"/s);
-    expect(src).toContain("discountIsFreeShipping,");
+    // The engine's discounts (with their shipping parts) replace the flag.
+    expect(src).toContain("discounts: orderDiscounts,");
   });
 });

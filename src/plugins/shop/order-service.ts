@@ -79,6 +79,8 @@ import {
   releaseRedemption,
   reserveRedemption,
 } from "./discount-service";
+import { shopOrderDiscounts, shopOrderItemDiscounts } from "./schema-discount";
+import type { OrderDiscountInput } from "./pricing";
 import { CartError } from "./cart-service";
 // Bundle-aware commit/release (#165). A bundle order line carries the
 // BUNDLE's variant id; the components are what actually move, so both
@@ -236,6 +238,15 @@ export type CreateOrderFromCartInput = {
   discountRedeemCodeId?: string | null;
   /** 0052: checkout phone, for phone-bound codes and per-customer caps. */
   userPhone?: string | null;
+  /**
+   * Promotions engine (0072): every discount applied, from
+   * `orderDiscountsFrom(priceCart(...))`. When set it replaces
+   * discountId / discountRedeemCodeId / discountIsFreeShipping: each
+   * discount is reserved atomically (any full one aborts the order and
+   * releases the others), its per-line allocations are written as they
+   * are, and `discountSatang` must equal their sum.
+   */
+  discounts?: OrderDiscountInput[];
   /**
    * The signed-in customer placing the order, from the request — NOT
    * from the cart, which may still be bound to whoever used the browser
@@ -639,7 +650,25 @@ export class OrderService {
     );
     const shippingSatang = input.shippingSatang ?? 0;
     const taxSatang = input.taxSatang ?? 0;
-    const discountSatang = input.discountSatang ?? 0;
+    const engineDiscounts = input.discounts?.length ? input.discounts : null;
+    const discountSatang = engineDiscounts
+      ? engineDiscounts.reduce((sum, d) => sum + d.amountSatang, 0)
+      : (input.discountSatang ?? 0);
+    if (
+      engineDiscounts &&
+      input.discountSatang != null &&
+      input.discountSatang !== discountSatang
+    ) {
+      throw new ShopValidationError(
+        `discountSatang ${input.discountSatang} != Σ discounts ${discountSatang}`,
+        "discountSatang",
+      );
+    }
+    const shippingDiscountSatang = engineDiscounts
+      ? engineDiscounts.reduce((sum, d) => sum + d.shippingSatang, 0)
+      : input.discountIsFreeShipping
+        ? discountSatang
+        : 0;
     const totalSatang = Math.max(
       0,
       subtotalSatang + shippingSatang + taxSatang - discountSatang,
@@ -654,22 +683,63 @@ export class OrderService {
     // statement that also checks the caps (reserveRedemption). A
     // zero-value discount (free shipping on a free-shipping cart) takes
     // nothing and is not counted — the same rule the payment path used.
-    const discountId =
-      input.discountId && discountSatang > 0 ? input.discountId : null;
-    if (discountId) {
+    // Promotions engine: every discount with money off is reserved; the
+    // primary one (first typed code, else the largest) goes on the order
+    // row for the v1 readers.
+    const claims = engineDiscounts
+      ? engineDiscounts
+          .filter((d) => d.amountSatang > 0)
+          .map((d) => ({
+            discountId: d.discountId,
+            redeemCodeId: d.redeemCodeId,
+            amountSatang: d.amountSatang,
+          }))
+      : input.discountId && discountSatang > 0
+        ? [
+            {
+              discountId: input.discountId,
+              redeemCodeId: input.discountRedeemCodeId ?? null,
+              amountSatang: discountSatang,
+            },
+          ]
+        : [];
+    const primary = engineDiscounts
+      ? (engineDiscounts.find(
+          (d) => d.method === "code" && d.amountSatang > 0,
+        ) ??
+        [...engineDiscounts]
+          .filter((d) => d.amountSatang > 0)
+          .sort((a, b) => b.amountSatang - a.amountSatang)[0] ??
+        null)
+      : null;
+    const discountId = engineDiscounts
+      ? (primary?.discountId ?? null)
+      : (claims[0]?.discountId ?? null);
+    for (const claim of claims) {
       const claimed = await reserveRedemption(this.d1, {
-        discountId,
+        discountId: claim.discountId,
         orderId,
         userId,
         userEmail: input.email,
         userPhone: input.userPhone ?? null,
-        redeemCodeId: input.discountRedeemCodeId ?? null,
-        amountSatang: discountSatang,
+        redeemCodeId: claim.redeemCodeId,
+        amountSatang: claim.amountSatang,
       });
-      if (!claimed) throw new DiscountUnavailableError(discountId);
+      if (!claimed) {
+        if (claims.length > 1) {
+          try {
+            await releaseRedemption(this.d1, orderId);
+          } catch {
+            /* best-effort */
+          }
+        }
+        throw new DiscountUnavailableError(claim.discountId);
+      }
     }
+    const discountCodeSnapshot =
+      input.discountCodeSnapshot ?? primary?.code ?? null;
     const releaseClaim = async () => {
-      if (!discountId) return;
+      if (claims.length === 0) return;
       try {
         await releaseRedemption(this.d1, orderId);
       } catch {
@@ -703,6 +773,7 @@ export class OrderService {
           taxMode: input.taxMode ?? "exclusive",
           codFeeSatang: input.codFeeSatang ?? 0,
           discountSatang,
+          shippingDiscountSatang,
           totalSatang,
           shippingAddressJson: input.shippingAddress
             ? JSON.stringify(input.shippingAddress)
@@ -710,14 +781,14 @@ export class OrderService {
           billingAddressJson: input.billingAddress
             ? JSON.stringify(input.billingAddress)
             : null,
-          discountCodeSnapshot: input.discountCodeSnapshot ?? null,
+          discountCodeSnapshot,
           cartId: cart.id,
           discountId,
           // 0053: the cart's consent-gated attribution, frozen with the
           // discount code actually applied.
           attributionJson: snapshotAttribution(
             cart.attributionJson,
-            input.discountCodeSnapshot ?? null,
+            discountCodeSnapshot,
           ),
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -761,17 +832,26 @@ export class OrderService {
     // totals engine uses, so Σ line allocations === the goods portion
     // of discount_satang exactly). Refund/return math reads the
     // allocated amount, never the raw line price.
-    const allocations = new Map(
-      allocateDiscount(
-        items.map((item) => ({
-          id: item.id,
-          amountSatang: item.priceSatangAtAdd * item.quantity,
-        })),
-        // Free-shipping discounts belong to the shipping charge — goods
-        // lines get zero allocation, mirroring computeTotals' split.
-        input.discountIsFreeShipping ? 0 : discountSatang,
-      ).map((a) => [a.id, a.discountAllocatedSatang]),
-    );
+    const engineAllocations = new Map<string, number>();
+    for (const d of engineDiscounts ?? [])
+      for (const a of d.allocations)
+        engineAllocations.set(
+          a.cartItemId,
+          (engineAllocations.get(a.cartItemId) ?? 0) + a.satang,
+        );
+    const allocations = engineDiscounts
+      ? engineAllocations
+      : new Map(
+          allocateDiscount(
+            items.map((item) => ({
+              id: item.id,
+              amountSatang: item.priceSatangAtAdd * item.quantity,
+            })),
+            // Free-shipping discounts belong to the shipping charge — goods
+            // lines get zero allocation, mirroring computeTotals' split.
+            input.discountIsFreeShipping ? 0 : discountSatang,
+          ).map((a) => [a.id, a.discountAllocatedSatang]),
+        );
     const orderItemRows = items.map((item) => {
       // Existence was checked above, before anything was written.
       const variant = variantById.get(item.variantId)!;
@@ -790,9 +870,47 @@ export class OrderService {
         lineSubtotalSatang: lineSubtotal,
         lineTaxSatang: 0, // Per-line tax computation ships with the tax service (3f-h).
         discountAllocatedSatang: allocations.get(item.id) ?? 0,
+        isGift: Boolean(item.isGift),
+        giftDiscountId: item.giftDiscountId ?? null,
       };
     });
     await this.db.insert(shopOrderItems).values(orderItemRows);
+    if (engineDiscounts) {
+      const orderItemIdByCartItem = new Map(
+        items.map((item, i) => [item.id, orderItemRows[i].id]),
+      );
+      const discountRows = engineDiscounts.map((d, position) => ({
+        id: nanoid(),
+        orderId,
+        discountId: d.discountId,
+        redeemCodeId: d.redeemCodeId,
+        code: d.code,
+        title: d.title,
+        type: d.type,
+        discountClass: d.discountClass,
+        method: d.method,
+        valueJson: d.valueJson,
+        amountSatang: d.amountSatang,
+        shippingSatang: d.shippingSatang,
+        position,
+        createdAt: nowIso,
+      }));
+      await this.db.insert(shopOrderDiscounts).values(discountRows);
+      const itemRows = engineDiscounts.flatMap((d, i) =>
+        d.allocations
+          .filter((a) => orderItemIdByCartItem.has(a.cartItemId))
+          .map((a) => ({
+            orderItemId: orderItemIdByCartItem.get(a.cartItemId)!,
+            orderDiscountId: discountRows[i].id,
+            amountSatang: a.satang,
+          })),
+      );
+      // D1 caps bound parameters per statement: insert in chunks.
+      for (let k = 0; k < itemRows.length; k += 25)
+        await this.db
+          .insert(shopOrderItemDiscounts)
+          .values(itemRows.slice(k, k + 25));
+    }
 
     const created = await this.db
       .select()
@@ -1436,15 +1554,40 @@ export class OrderService {
     // a bookkeeping failure must never fail a paid order.
     if (order.discountId && order.discountSatang > 0) {
       try {
-        await finalizeRedemption(this.d1, {
-          discountId: order.discountId,
-          orderId: order.id,
-          userId: order.userId,
-          userEmail: order.email,
-          // 0052: lets a re-inserted use record its redeem code.
-          code: order.discountCodeSnapshot,
-          amountSatang: order.discountSatang,
-        });
+        // 0072: an engine order finalises every discount it applied.
+        const applied = await this.db
+          .select({
+            discountId: shopOrderDiscounts.discountId,
+            code: shopOrderDiscounts.code,
+            method: shopOrderDiscounts.method,
+            amountSatang: shopOrderDiscounts.amountSatang,
+          })
+          .from(shopOrderDiscounts)
+          .where(eq(shopOrderDiscounts.orderId, order.id))
+          .all();
+        const uses = applied.length
+          ? applied
+              .filter((d) => d.amountSatang > 0)
+              .map((d) => ({
+                discountId: d.discountId,
+                code: d.method === "code" ? d.code : null,
+                amountSatang: d.amountSatang,
+              }))
+          : [
+              {
+                discountId: order.discountId,
+                // 0052: lets a re-inserted use record its redeem code.
+                code: order.discountCodeSnapshot,
+                amountSatang: order.discountSatang,
+              },
+            ];
+        for (const use of uses)
+          await finalizeRedemption(this.d1, {
+            ...use,
+            orderId: order.id,
+            userId: order.userId,
+            userEmail: order.email,
+          });
       } catch (err) {
         console.error(
           `[shop.order] recording the discount use for ${order.orderNumber} failed:`,

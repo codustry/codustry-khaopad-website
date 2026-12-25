@@ -1,56 +1,99 @@
 /**
- * Selection among eligible candidates.
+ * Selection among eligible candidates: which set of discounts applies.
  *
  * Two candidates may apply together only if each one's `combinesWith`
- * allows the other's class (mutual). `combinesWith: null` (every v1 row)
- * combines with nothing, which gives today's rule: best of one.
+ * allows the other's class (mutual, as Shopify does). `combinesWith:
+ * null` (every v1 row) combines with nothing, which gives the v1 rule:
+ * best of one. At most one shipping discount applies.
  *
- * The winner is the set with the largest total benefit. Ties break, in
- * order: more typed codes (the customer asked for that code), higher Σ
- * priority, earlier created_at, id ASC. For v1 rows this is exactly
- * discount-service's `chooseBestDiscount` over
- * `evaluateAutomaticDiscounts`.
+ * Every compatible subset of the (at most `MAX_POOL`) best candidates
+ * is evaluated in full — stages in order, so a product discount lowers
+ * the base of an order discount — and the winner is the set with the
+ * largest benefit (money off plus the list value of gifts it adds).
+ * Ties break, in order: more typed codes (the customer asked for that
+ * code), higher Σ priority, earlier created_at, id ASC. For v1 rows this
+ * is exactly discount-service's `chooseBestDiscount`.
  */
-import type { AppliedDiscount, Candidate } from "./types";
+import type { AppliedDiscount, Candidate, GiftToAdd } from "./types";
 
+/** Candidates beyond this many (by their own benefit) are not stacked. */
+export const MAX_POOL = 12;
+
+export type Outcome = {
+  members: Candidate[];
+  applied: AppliedDiscount[];
+  gifts: GiftToAdd[];
+  /** Σ amounts + list value of gifts still to add. */
+  benefit: number;
+};
+
+/** Kept for callers of the best-of-one shape. */
 export type Evaluated = { candidate: Candidate; applied: AppliedDiscount };
 
 export function compatible(a: Candidate, b: Candidate): boolean {
   const ca = a.promotion.combinesWith;
   const cb = b.promotion.combinesWith;
   if (!ca || !cb) return false;
+  if (a.promotion.class === "shipping" && b.promotion.class === "shipping")
+    return false;
   return ca[b.promotion.class] && cb[a.promotion.class];
 }
 
-function compareCandidates(a: Evaluated, b: Evaluated): number {
-  return (
-    b.applied.amountSatang - a.applied.amountSatang ||
-    (b.applied.method === "code" ? 1 : 0) -
-      (a.applied.method === "code" ? 1 : 0) ||
-    b.candidate.promotion.priority - a.candidate.promotion.priority ||
-    (a.candidate.promotion.createdAt < b.candidate.promotion.createdAt
-      ? -1
-      : a.candidate.promotion.createdAt > b.candidate.promotion.createdAt
-        ? 1
-        : 0) ||
-    (a.candidate.promotion.id < b.candidate.promotion.id
-      ? -1
-      : a.candidate.promotion.id > b.candidate.promotion.id
-        ? 1
-        : 0)
-  );
+const cmpStr = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+function ageKeys(o: Outcome): string[] {
+  return o.members
+    .map((c) => `${c.promotion.createdAt}\u0000${c.promotion.id}`)
+    .sort(cmpStr);
+}
+
+export function compareOutcomes(a: Outcome, b: Outcome): number {
+  const typed = (o: Outcome) =>
+    o.applied.filter((x) => x.method === "code").length;
+  const prio = (o: Outcome) =>
+    o.members.reduce((s, c) => s + c.promotion.priority, 0);
+  const byBenefit = b.benefit - a.benefit;
+  if (byBenefit) return byBenefit;
+  const byTyped = typed(b) - typed(a);
+  if (byTyped) return byTyped;
+  const byPrio = prio(b) - prio(a);
+  if (byPrio) return byPrio;
+  const ka = ageKeys(a);
+  const kb = ageKeys(b);
+  for (let i = 0; i < Math.min(ka.length, kb.length); i++) {
+    const c = cmpStr(ka[i], kb[i]);
+    if (c) return c;
+  }
+  return ka.length - kb.length;
 }
 
 /**
- * Best of one: the single most valuable candidate. (Stacking compatible
- * candidates arrives with combinations; until then a set never has more
- * than one member, which is also all a v1 row can ever be part of.)
+ * Best compatible set. `evaluate` runs the stages for a set and returns
+ * null when a member gets nothing in that company (then a smaller set
+ * already covers it).
  */
-export function selectBest(evaluated: Evaluated[]): {
-  winner: Evaluated | null;
-  losers: Evaluated[];
-} {
-  if (evaluated.length === 0) return { winner: null, losers: [] };
-  const sorted = [...evaluated].sort(compareCandidates);
-  return { winner: sorted[0], losers: sorted.slice(1) };
+export function selectBestSet(
+  singles: Outcome[],
+  evaluate: (members: Candidate[]) => Outcome | null,
+): { winner: Outcome | null; pool: Candidate[] } {
+  if (singles.length === 0) return { winner: null, pool: [] };
+  const sorted = [...singles].sort(compareOutcomes);
+  const pool = sorted.slice(0, MAX_POOL).map((o) => o.members[0]);
+  let best: Outcome = sorted[0];
+  const n = pool.length;
+  const ok: boolean[][] = pool.map((a) => pool.map((b) => compatible(a, b)));
+  // Only sets of 2+ need evaluating; singles are already known.
+  for (let mask = 1; mask < 1 << n; mask++) {
+    if ((mask & (mask - 1)) === 0) continue;
+    const idx: number[] = [];
+    for (let i = 0; i < n; i++) if (mask & (1 << i)) idx.push(i);
+    let fine = true;
+    for (let x = 0; fine && x < idx.length; x++)
+      for (let y = x + 1; fine && y < idx.length; y++)
+        if (!ok[idx[x]][idx[y]]) fine = false;
+    if (!fine) continue;
+    const o = evaluate(idx.map((i) => pool[i]));
+    if (o && compareOutcomes(o, best) < 0) best = o;
+  }
+  return { winner: best, pool };
 }

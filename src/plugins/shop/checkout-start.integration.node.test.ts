@@ -363,7 +363,7 @@ describe("checkout/start endpoint glue (source-level)", () => {
     expect(src).toContain("INVALID_SHIPPING_METHOD");
     expect(src).toContain("SHIPPING_METHOD_REQUIRED");
     // The old hardcode is gone: shippingSatang flows into the order.
-    expect(src).toMatch(/shippingSatang,/);
+    expect(src).toMatch(/shippingSatang: shippingSatang \+ codFeeSatang,/);
   });
 
   it("validates addresses through the shared validator", () => {

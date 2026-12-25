@@ -87,7 +87,9 @@ export class CartError extends Error {
       | "OUT_OF_STOCK"
       | "MAX_QUANTITY_EXCEEDED"
       /** A line's price moved since it was added; snapshots refreshed. */
-      | "PRICE_CHANGED",
+      | "PRICE_CHANGED"
+      /** 0072: a free gift's quantity is set by its promotion. */
+      | "GIFT_LINE",
     public readonly cartItemId?: string,
     /** OUT_OF_STOCK only: how many units can still be bought. */
     public readonly available?: number,
@@ -214,6 +216,7 @@ export class CartService {
       checkoutStartedAt: null,
       discountCode: null,
       recoveryEmailSentAt: null,
+      declinedGiftsJson: null,
       attributionJson: null,
       createdAt: now,
       updatedAt: now,
@@ -364,7 +367,9 @@ export class CartService {
     let totalWeightGrams = 0;
     let itemCount = 0;
     for (const item of items) {
-      subtotalSatang += item.priceSatangAtAdd * item.quantity;
+      // 0072: a free gift nets to 0, so it never counts towards a
+      // free-shipping threshold; its weight still ships.
+      if (!item.isGift) subtotalSatang += item.priceSatangAtAdd * item.quantity;
       totalWeightGrams +=
         (weightByVariant.get(item.variantId) ?? 0) * item.quantity;
       itemCount += item.quantity;
@@ -582,7 +587,8 @@ export class CartService {
     }
 
     // Deduplicate: existing line for this variant gets its quantity
-    // bumped rather than a second row inserted.
+    // bumped rather than a second row inserted. A gift line (0072) is
+    // never merged into: the bought units are a line of their own.
     const existing = await this.db
       .select()
       .from(shopCartItems)
@@ -590,6 +596,7 @@ export class CartService {
         and(
           eq(shopCartItems.cartId, input.cartId),
           eq(shopCartItems.variantId, input.variantId),
+          eq(shopCartItems.isGift, false),
         ),
       )
       .limit(1)
@@ -636,6 +643,8 @@ export class CartService {
       quantity: input.quantity,
       priceSatangAtAdd: variant.priceSatang,
       addedAt: now,
+      isGift: false,
+      giftDiscountId: null,
     };
     await this.db.insert(shopCartItems).values(row);
     await this.db
@@ -680,6 +689,14 @@ export class CartService {
       )
       .limit(1)
       .get();
+    // 0072: a gift line's quantity is the promotion's, not the shopper's.
+    if (line?.isGift) {
+      throw new CartError(
+        "A free gift's quantity can't be changed",
+        "GIFT_LINE",
+        line.id,
+      );
+    }
     // #215: raising a line past what's in stock is refused. Lowering is
     // always allowed — stock may have dropped below what the cart holds,
     // and the customer must be able to come back down to it.
@@ -771,6 +788,33 @@ export class CartService {
     cartId: string;
     cartItemId: string;
   }): Promise<void> {
+    // 0072: removing a gift line declines that gift for this cart, so
+    // pricing doesn't put it straight back.
+    const line = await this.db
+      .select({
+        isGift: shopCartItems.isGift,
+        giftDiscountId: shopCartItems.giftDiscountId,
+      })
+      .from(shopCartItems)
+      .where(
+        and(
+          eq(shopCartItems.id, input.cartItemId),
+          eq(shopCartItems.cartId, input.cartId),
+        ),
+      )
+      .limit(1)
+      .get();
+    if (line?.isGift && line.giftDiscountId) {
+      await this.d1
+        .prepare(
+          `UPDATE shop_carts SET declined_gifts_json = json_insert(
+             COALESCE(declined_gifts_json, '[]'), '$[#]', ?2)
+           WHERE id = ?1 AND NOT EXISTS (
+             SELECT 1 FROM json_each(COALESCE(declined_gifts_json, '[]')) WHERE value = ?2)`,
+        )
+        .bind(input.cartId, line.giftDiscountId)
+        .run();
+    }
     await this.db
       .delete(shopCartItems)
       .where(

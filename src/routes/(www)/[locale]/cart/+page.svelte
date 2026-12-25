@@ -71,6 +71,10 @@
 	function proceed() {
 		goto(localePath(locale, '/checkout'));
 	}
+	/** Goods after discounts; shipping and tax come at checkout. */
+	const estimateSatang = $derived(
+		data.summary ? data.summary.subtotalSatang - data.summary.goodsDiscountSatang : 0,
+	);
 </script>
 
 <svelte:head>
@@ -189,15 +193,28 @@
 						{/if}
 						<!-- Unit price × quantity, so the line total is legible
 						     without mental division (#152). -->
-						<div class="text-xs text-muted-foreground tabular-nums">
-							{formatSatang(item.priceSatangAtAdd as Satang, locale)} × {item.quantity}
-						</div>
+						{#if item.isGift}
+							<div class="mt-1 flex flex-wrap items-center gap-2 text-xs">
+								<span
+									class="rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary"
+									data-testid="gift-badge">{m.shop_free_gift()}</span
+								>
+								<span class="text-muted-foreground">{m.shop_free_gift_note()}</span>
+							</div>
+						{:else}
+							<div class="text-xs text-muted-foreground tabular-nums">
+								{formatSatang(item.priceSatangAtAdd as Satang, locale)} × {item.quantity}
+							</div>
+						{/if}
 						{#if item.availableStock < item.quantity}
 							<div class="mt-1 text-xs text-destructive">
 								{m.shop_only_n_in_stock({ count: item.availableStock })}
 							</div>
 						{/if}
 					</div>
+					{#if item.isGift}
+						<span class="w-8 text-center text-sm tabular-nums">×{item.quantity}</span>
+					{:else}
 					<div class="flex items-center gap-2">
 						<button
 							type="button"
@@ -219,8 +236,16 @@
 							+
 						</button>
 					</div>
+					{/if}
 					<div class="w-24 text-right tabular-nums">
-						{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
+						{#if item.isGift}
+							<span class="block text-xs text-muted-foreground line-through">
+								{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
+							</span>
+							<span class="font-medium">{m.shop_free()}</span>
+						{:else}
+							{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
+						{/if}
 					</div>
 					<button
 						type="button"
@@ -248,11 +273,19 @@
 
 		<div class="mt-4 flex justify-end">
 			<div class="w-full sm:max-w-sm">
-				<DiscountCodeField
-					discount={data.discount}
-					automatic={data.automaticDiscount}
-					{locale}
-				/>
+				<DiscountCodeField summary={data.summary} {locale} />
+				{#if data.summary && data.summary.goodsDiscountSatang > 0}
+					<div
+						class="mt-3 flex items-baseline justify-between border-t border-border pt-3"
+						data-testid="cart-estimated-total"
+					>
+						<span class="text-sm font-medium">{m.shop_estimated_total()}</span>
+						<span class="text-lg font-semibold tabular-nums">
+							{formatSatang(estimateSatang as Satang, locale)}
+						</span>
+					</div>
+					<p class="mt-1 text-xs text-muted-foreground">{m.shop_estimated_total_note()}</p>
+				{/if}
 			</div>
 		</div>
 

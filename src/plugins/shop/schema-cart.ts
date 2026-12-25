@@ -88,6 +88,9 @@ export const shopCarts = sqliteTable(
     // Real v3.5+ discount codes have their own tables — this column
     // now doubles as the cart's temporary bookkeeping slot.
     discountCode: text("discount_code"),
+    // 0072: gift promotions the shopper removed (JSON array of discount
+    // ids): the engine never adds their gift again for this cart.
+    declinedGiftsJson: text("declined_gifts_json"),
     // v3.5: set once the recovery email has been sent for this cart.
     // Prevents re-sending on every sweep tick. NULL = never sent.
     recoveryEmailSentAt: text("recovery_email_sent_at"),
@@ -119,6 +122,10 @@ export const shopCartItems = sqliteTable("shop_cart_items", {
   // change mid-session would silently rewrite the customer's cart.
   priceSatangAtAdd: integer("price_satang_at_add").notNull(),
   addedAt: text("added_at").notNull(),
+  // 0072: a line added by a gift promotion (it nets to 0 and holds
+  // stock). The shopper can remove it but not change its quantity.
+  isGift: integer("is_gift", { mode: "boolean" }).notNull().default(false),
+  giftDiscountId: text("gift_discount_id"),
 });
 
 // ─── Reservation ledger ─────────────────────────────────────
@@ -278,6 +285,10 @@ export const shopOrders = sqliteTable(
     // against it when the order is created and finalised at payment —
     // the same way for every payment provider. NULL = no discount.
     discountId: text("discount_id"),
+    // 0072: the part of discount_satang paid against shipping.
+    shippingDiscountSatang: integer("shipping_discount_satang")
+      .notNull()
+      .default(0),
     // ── Payment method (0058) ──
     // How the order was paid (promptpay | card | truemoney | linepay |
     // bank_transfer | cash | other), copied from the succeeded payment
@@ -337,6 +348,9 @@ export const shopOrderItems = sqliteTable(
     discountAllocatedSatang: integer("discount_allocated_satang")
       .notNull()
       .default(0),
+    // 0072: a gift line (100% allocation, holds stock).
+    isGift: integer("is_gift", { mode: "boolean" }).notNull().default(false),
+    giftDiscountId: text("gift_discount_id"),
   },
   (t) => ({
     // Covers the (order_id, id) lookup an external-order REPAIR does
