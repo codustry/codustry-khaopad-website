@@ -548,6 +548,26 @@ export const searchLog = sqliteTable("search_log", {
     .$defaultFn(() => new Date().toISOString()),
 });
 
+// ─── Search synonyms (0050) ──────────────────────────────
+// Admin-managed groups of interchangeable search terms ("น้ำหอม",
+// "perfume", "fragrance"). Storefront product and article search expand
+// a query with every other term of a matching group. Pure helpers in
+// $lib/search/synonyms; data access in $lib/server/search/synonyms.
+
+export const searchSynonyms = sqliteTable("search_synonyms", {
+  id: text("id").primaryKey(),
+  /** JSON array of terms, normalised by parseSynonymTerms(). */
+  terms: text("terms").notNull(),
+  createdAt: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+  updatedAt: text("updated_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
+export type SearchSynonymRow = typeof searchSynonyms.$inferSelect;
+
 // ─── Forms (v2.0a) ───────────────────────────────────────
 // Editor builds a small form (contact, lead capture, RSVP, etc.) by
 // declaring a list of fields as JSON. Public visitors submit; rows
@@ -983,6 +1003,50 @@ export const authResetThrottle = sqliteTable("auth_reset_throttle", {
 });
 
 export type AuthResetThrottle = typeof authResetThrottle.$inferSelect;
+
+// ─── URL redirects + 404 log (SEO discovery) ─────────────
+// Path-level redirects, applied by `redirectsHook` only to a public
+// request that would otherwise 404 (an existing page always wins). Rows
+// are written by hand in /admin/redirects, by CSV import, or
+// automatically when a product, collection or page slug changes.
+//
+// `from_path` is normalized (leading slash, lowercase, no trailing slash,
+// no query). A locale-less row also matches under every locale prefix:
+// `/products/old` → `/products/new` serves `/th/products/old` →
+// `/th/products/new`. See $lib/server/seo/redirects.ts.
+
+export const redirects = sqliteTable("redirects", {
+  id: text("id").primaryKey(),
+  fromPath: text("from_path").notNull().unique(),
+  /** A site path ("/th/sale?x=1") or an absolute http(s) URL. */
+  toPath: text("to_path").notNull(),
+  /** 301 (permanent) or 302 (temporary). */
+  statusCode: integer("status_code").notNull().default(301),
+  source: text("source", { enum: ["manual", "auto", "import"] })
+    .notNull()
+    .default("manual"),
+  hits: integer("hits").notNull().default(0),
+  lastHitAt: text("last_hit_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export type RedirectRow = typeof redirects.$inferSelect;
+
+// One counter per (UTC day, path). Path only: no query string, referrer,
+// IP or user agent, so the log holds no personal data.
+export const notFoundDaily = sqliteTable(
+  "not_found_daily",
+  {
+    day: text("day").notNull(),
+    path: text("path").notNull(),
+    hits: integer("hits").notNull().default(1),
+  },
+  (t) => [
+    primaryKey({ columns: [t.day, t.path] }),
+    index("not_found_daily_path_idx").on(t.path),
+  ],
+);
 
 // ─── Admin saved views (IndexTable v2) ─────────────────────────────
 // A saved view is a named query string for one admin index (orders,

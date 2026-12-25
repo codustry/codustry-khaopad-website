@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { onMount } from 'svelte';
 	import * as m from '$lib/paraglide/messages';
+	import { applyTitleTemplate } from '$lib/seo/title-template';
 	import { Card, CardContent, CardHeader, CardTitle, Input, Label } from '$lib/components/ui';
 	import {
 		PageShell,
@@ -22,6 +23,14 @@
 	// re-seeding would clobber in-progress edits.
 	// svelte-ignore state_referenced_locally
 	let siteName = $state(data.settings.siteName ?? '');
+	// svelte-ignore state_referenced_locally
+	let seoTitleTemplate = $state((data.settings.seoTitleTemplate as string | undefined) ?? '');
+	const titleTemplatePreview = $derived(
+		applyTitleTemplate(m.cms_settings_title_template_sample(), {
+			template: seoTitleTemplate,
+			siteName
+		})
+	);
 	// svelte-ignore state_referenced_locally
 	let defaultLocale = $state<string>(data.settings.defaultLocale);
 	// svelte-ignore state_referenced_locally
@@ -208,6 +217,25 @@
 					<Label for="site_name">{m.cms_settings_site_name()}</Label>
 					<Input id="site_name" name="site_name" bind:value={siteName} required />
 					<p class="text-xs text-muted-foreground">{m.cms_settings_site_name_help()}</p>
+				</div>
+
+				<div class="space-y-1.5">
+					<Label for="seo_title_template">{m.cms_settings_title_template()}</Label>
+					<Input
+						id="seo_title_template"
+						name="seo_title_template"
+						bind:value={seoTitleTemplate}
+						maxlength={120}
+						placeholder={'{title} | {site}'}
+						aria-describedby="seo_title_template_help"
+					/>
+					<p id="seo_title_template_help" class="text-xs text-muted-foreground">
+						{m.cms_settings_title_template_help({ titleToken: '{title}', siteToken: '{site}' })}
+					</p>
+					<p class="text-xs text-muted-foreground" aria-live="polite">
+						{m.cms_settings_title_template_preview()}
+						<span class="font-medium text-foreground">{titleTemplatePreview}</span>
+					</p>
 				</div>
 
 				<div class="space-y-1.5">

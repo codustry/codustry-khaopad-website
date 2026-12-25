@@ -6,6 +6,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import ShopImage from '$lib/components/shop/ShopImage.svelte';
 	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
 	import type { ActionData, PageData } from './$types';
 
@@ -162,12 +163,12 @@
 							aria-hidden="true"
 							class="shrink-0"
 						>
-							<img
-								src={`/api/media/${item.mediaId}`}
+							<ShopImage
+								mediaId={item.mediaId}
 								alt=""
-								width="64"
-								height="64"
-								loading="lazy"
+								sizes="64px"
+								width={64}
+								height={64}
 								class="h-16 w-16 rounded-md border border-border object-cover"
 							/>
 						</a>

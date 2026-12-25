@@ -33,7 +33,11 @@ describe("public layout is cache-safe", () => {
 
   it("asks for the beacon's CSP origins only when a token is set", () => {
     expect(server).toMatch(
-      /if \(siteSettings\?\.cfaToken\) \{\s*locals\.cspAdditions = CLOUDFLARE_WEB_ANALYTICS_CSP;/,
+      /siteSettings\?\.cfaToken \? CLOUDFLARE_WEB_ANALYTICS_CSP : null/,
+    );
+    // Pixel origins likewise only for destinations with an id.
+    expect(server).toMatch(
+      /pixelCsp\(pixelConfigFromSettings\(siteSettings\)\)/,
     );
   });
 });
