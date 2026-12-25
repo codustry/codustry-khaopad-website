@@ -29,6 +29,7 @@ import {
   Package,
   Bot,
   Signpost,
+  CloudDownload,
 } from "@lucide/svelte";
 import * as m from "$lib/paraglide/messages";
 import { isPluginEnabled } from "$lib/plugins/optional";
@@ -613,6 +614,14 @@ registerNavGroup({
       href: "/admin/settings/secrets",
       label: m.admin_nav_credentials,
       icon: KeyRound,
+      roles: ["super_admin"],
+    },
+    {
+      // One-click engine update (docs/UPDATING.md). super_admin only:
+      // Prepare and Publish change the code the site runs.
+      href: "/admin/settings/updates",
+      label: m.admin_nav_updates,
+      icon: CloudDownload,
       roles: ["super_admin"],
     },
     {

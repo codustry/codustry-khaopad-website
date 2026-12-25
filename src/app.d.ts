@@ -173,6 +173,20 @@ declare global {
          */
         TURNSTILE_SECRET_KEY?: string;
         TURNSTILE_SITE_KEY?: string;
+        // ─── One-click engine update (optional) ────────────
+        /**
+         * GitHub App credentials for /admin/settings/updates. The three
+         * KHAOPAD_UPDATER_* ids/keys are Worker secrets; the repo and
+         * staging URL are [vars]. Absent = the page shows available
+         * releases with manual instructions only. See docs/UPDATING.md.
+         */
+        KHAOPAD_UPDATER_APP_ID?: string;
+        KHAOPAD_UPDATER_PRIVATE_KEY?: string;
+        KHAOPAD_UPDATER_INSTALLATION_ID?: string;
+        /** `owner/name` of the site's own repository. */
+        KHAOPAD_UPDATER_REPO?: string;
+        /** Optional https origin of the staging Worker, linked after Prepare. */
+        KHAOPAD_UPDATER_STAGING_URL?: string;
       };
     }
   }

@@ -39,7 +39,8 @@
 		'/admin/api-keys': m.admin_settings_desc_api_keys,
 		'/admin/settings/secrets': m.admin_settings_desc_credentials,
 		'/admin/settings/connections': m.admin_settings_desc_connections,
-		'/admin/audit': m.admin_settings_desc_audit
+		'/admin/audit': m.admin_settings_desc_audit,
+		'/admin/settings/updates': m.admin_settings_desc_updates
 	};
 
 	const items = $derived(

@@ -5,6 +5,7 @@ import {
   canEditArticle,
   canManageInvitation,
   canManageSecrets,
+  canManageUpdates,
   canManageSettings,
   canManageUser,
   canSeeInvitationToken,
@@ -121,5 +122,18 @@ describe("article permissions are staff-only", () => {
     expect(canEditArticle(au, "au")).toBe(true);
     expect(canEditArticle(au, "other")).toBe(false);
     expect(canDeleteArticle(au, "au")).toBe(true);
+  });
+});
+
+describe("canManageUpdates", () => {
+  it("allows only super_admin", () => {
+    expect(canManageUpdates(user("super_admin"))).toBe(true);
+    for (const role of ["admin", "editor", "author", "customer"] as const) {
+      expect(canManageUpdates(user(role))).toBe(false);
+    }
+  });
+
+  it("denies an unauthenticated user", () => {
+    expect(canManageUpdates(null)).toBe(false);
   });
 });
