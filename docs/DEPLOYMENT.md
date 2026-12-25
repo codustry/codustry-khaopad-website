@@ -189,6 +189,10 @@ A COD order is placed `pending`. It can be fulfilled and delivered while unpaid 
 
 A refused parcel: **Parcel refused or not collected** on the order cancels it and puts the held stock back. Refunds of COD orders are recorded offline (money goes back outside Khao Pad).
 
+## Pay links
+
+On an order still awaiting payment, **Copy pay link** (admin) copies the customer's order page with a signed `access` parameter. Opened before the order is paid, it lets the customer pay or upload a slip without typing their email; the browser is remembered and the parameter leaves the address bar. Once the order is paid the link proves nothing (the customer uses the receipt link or their email). It uses the same secret as the "placed in this browser" cookie (`BETTER_AUTH_SECRET`), so rotating that secret invalidates every pay link already sent. Each link made is audit-logged.
+
 ## Monitoring
 
 - **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails.
