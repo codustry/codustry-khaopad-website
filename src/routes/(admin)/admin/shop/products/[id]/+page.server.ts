@@ -11,13 +11,21 @@ import { background } from "$lib/server/background";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { hasRole } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
+import { resolveOrigin } from "$lib/seo";
 import { ShopService, ShopValidationError } from "$plugins/shop/service";
 import { notifyBackInStock } from "$plugins/shop/back-in-stock";
+import { renameProductSlug } from "$plugins/shop/product-slug";
 import { parseBahtToSatang } from "$plugins/shop/money";
 import { dispatchEvent } from "$lib/server/webhooks";
+import { stockOwner } from "$lib/server/connectors/tonbab";
 import type { Actions, PageServerLoad } from "./$types";
 
-export const load: PageServerLoad = async ({ locals, platform, params }) => {
+export const load: PageServerLoad = async ({
+  locals,
+  platform,
+  params,
+  url,
+}) => {
   if (!locals.user) throw redirect(302, "/admin/login");
   if (!hasRole(locals.user, "editor")) {
     throw error(
@@ -34,7 +42,22 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
   // product's own variants and every bundle product, so the picker
   // cannot offer a choice setBundleComponents would reject.
   const bundleCandidates = await svc.listBundleCandidateVariants(params.id);
-  return { product, bundleCandidates };
+  // Search-listing preview context (SeoPanel): public origin, site name
+  // and the site title template, so the preview matches the real <head>.
+  const settings = await locals.content.getSettings().catch(() => null);
+  // Connectors phase 1: while a connector owns stock (Tonbab paired),
+  // counts for variants with a SKU are changed there, not here.
+  const owner = await stockOwner(env.DB);
+  return {
+    product,
+    bundleCandidates,
+    stockOwner: owner?.name ?? null,
+    seoContext: {
+      origin: resolveOrigin(url, env.PUBLIC_SITE_URL),
+      siteName: settings?.siteName ?? "",
+      titleTemplate: settings?.seoTitleTemplate ?? "",
+    },
+  };
 };
 
 export const actions: Actions = {
@@ -52,6 +75,19 @@ export const actions: Actions = {
     const descTh = String(fd.get("description_th") ?? "").trim();
     const vendor = String(fd.get("vendor") ?? "").trim();
     const productType = String(fd.get("product_type") ?? "").trim();
+    // Optional: absent (older clients) or blank means "keep the slug".
+    const slugInput = String(fd.get("slug") ?? "").trim();
+    // Search-engine listing (0051): per-locale overrides + noindex.
+    const seoText = (key: string, max: number) =>
+      String(fd.get(key) ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, max);
+    const seoTitleEn = seoText("seo_title_en", 200);
+    const seoDescEn = seoText("seo_description_en", 500);
+    const seoTitleTh = seoText("seo_title_th", 200);
+    const seoDescTh = seoText("seo_description_th", 500);
+    const noindex = fd.get("noindex") === "on";
 
     if (!titleEn) {
       return fail(400, {
@@ -136,21 +172,37 @@ export const actions: Actions = {
     const svc = new ShopService(env.DB);
     const product = await svc.getProduct(params.id);
     if (!product) return fail(404, { error: "Product not found" });
+    let renamed: { from: string; to: string } | null = null;
     try {
+      // First, so a slug clash fails the save before anything is written.
+      if (slugInput) {
+        renamed = await renameProductSlug(env.DB, params.id, slugInput);
+      }
       await svc.updateProduct(params.id, {
         vendor: vendor || null,
         productType: productType || null,
         isBundle,
+        noindex,
+        // The editor shows and saves SEO per locale (seeded from the
+        // legacy product-level values), so the legacy columns are
+        // cleared: otherwise emptying a locale's override would bring
+        // the old shared value back through the storefront fallback.
+        seoTitle: null,
+        seoDescription: null,
       });
       // upsertLocalization refreshes products_fts after each write —
       // the reason edited titles don't go stale in search (#160 A3).
       await svc.upsertLocalization(params.id, "en", {
         title: titleEn,
         descriptionMarkdown: descEn || null,
+        seoTitle: seoTitleEn || null,
+        seoDescription: seoDescEn || null,
       });
       await svc.upsertLocalization(params.id, "th", {
         title: titleTh,
         descriptionMarkdown: descTh || null,
+        seoTitle: seoTitleTh || null,
+        seoDescription: seoDescTh || null,
       });
       for (const v of variantUpdates) {
         await svc.updateVariant(v.id, {
@@ -187,6 +239,7 @@ export const actions: Actions = {
       change: "content",
       title: titleEn,
       variantCount: variantUpdates.length,
+      ...(renamed ? { slugFrom: renamed.from, slugTo: renamed.to } : {}),
     });
     background(
       platform,
@@ -244,6 +297,19 @@ export const actions: Actions = {
       return fail(400, { error: "Delta must be a reasonable integer" });
     }
     const svc = new ShopService(env.DB);
+    const owner = await stockOwner(env.DB);
+    if (owner) {
+      const variant = await env.DB.prepare(
+        `SELECT sku FROM shop_product_variants WHERE id = ?1`,
+      )
+        .bind(variantId)
+        .first<{ sku: string | null }>();
+      if (variant?.sku) {
+        return fail(409, {
+          error: `Stock for ${variant.sku} is managed in ${owner.name}. Change it there.`,
+        });
+      }
+    }
     try {
       const result = await svc.adjustInventory(variantId, Math.trunc(delta));
       await logAudit(env.DB, locals.user.id, "inventory.adjusted", variantId, {

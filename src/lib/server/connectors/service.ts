@@ -104,6 +104,24 @@ export async function getActiveConnectorByKind(
   return row ? toRecord(row) : null;
 }
 
+/** The live install that owns an API key, if any (for `origin_connector`). */
+export async function getConnectorByApiKey(
+  d1: D1Database,
+  apiKeyId: string,
+): Promise<ConnectorRecord | null> {
+  const row = await drizzle(d1)
+    .select()
+    .from(connectors)
+    .where(
+      and(
+        eq(connectors.apiKeyId, apiKeyId),
+        ne(connectors.status, "disconnected"),
+      ),
+    )
+    .get();
+  return row ? toRecord(row) : null;
+}
+
 export async function createConnector(
   d1: D1Database,
   input: {

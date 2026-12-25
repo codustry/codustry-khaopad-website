@@ -18,9 +18,11 @@ import {
 import { createContentProvider } from "$lib/server/content";
 import { QueryCache } from "$lib/server/content/query/cache";
 import { localeFromPathname } from "$lib/i18n";
+import { redirectsHook } from "$lib/server/seo/redirects-hook";
 import { R2MediaService } from "$lib/server/media";
 import { initPlugins } from "$lib/plugins";
 import { injectAppHead } from "$lib/server/app-head";
+import { discountLinkHook } from "$lib/server/shop/discount-link";
 import { cacheControlFor } from "$lib/server/http/cache-policy";
 import {
   TURNSTILE_CSP,
@@ -28,6 +30,8 @@ import {
   mergeCspAdditions,
 } from "$lib/server/http/csp";
 import { analyticsPageViewHook } from "$lib/server/analytics/page-view-hook";
+import { trackingParamCacheHook } from "$lib/server/http/tracking-params";
+import { productCachePurgeHook } from "$lib/server/shop/cache-purge";
 import { installParaglideAsyncStorage } from "$lib/server/i18n/paraglide-storage";
 
 /**
@@ -515,11 +519,20 @@ export const handle = sequence(
   surfaceHook,
   bindingsHook,
   configurationGuardHook,
+  // Opens change tracking for write requests; purges cached product and
+  // collection pages after a successful write ($lib/server/shop/cache-purge).
+  productCachePurgeHook,
   pluginInitHook,
   paraglideLocaleHook,
+  discountLinkHook,
   authHook,
   cacheHook,
   securityHeadersHook,
   adminWriteGuardHook,
+  // Acts only on a public 404: redirect rows, else the 404 log.
+  redirectsHook,
   analyticsPageViewHook,
+  // Innermost so the page-view hook above still records ad clicks
+  // answered from the cache ($lib/server/http/tracking-params).
+  trackingParamCacheHook,
 );

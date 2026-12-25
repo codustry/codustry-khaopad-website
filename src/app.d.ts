@@ -119,6 +119,8 @@ declare global {
          * address is required whenever a line ships.
          */
         SHOP_SHIPPING_ADDRESS_OPTIONAL?: string;
+        /** "true" when the zone has Cloudflare Image Transformations (resized shop images). */
+        IMAGE_TRANSFORMS?: string;
         /**
          * Shop: hours an unpaid order may sit with no activity (creation
          * or the last charge) before the sweep cancels it, releasing its

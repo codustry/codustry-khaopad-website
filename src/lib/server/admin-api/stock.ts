@@ -11,6 +11,8 @@ import { dispatchEvent } from "$lib/server/webhooks";
 import { notifyBackInStock } from "$plugins/shop/back-in-stock";
 import { AdminApiError } from "./errors";
 import { parseSetOnHandBody, setOnHand, type SetOnHandResult } from "./catalog";
+import { getConnectorByApiKey } from "$lib/server/connectors/service";
+import { stockOwner } from "$lib/server/connectors/tonbab";
 
 export const MAX_BULK_ITEMS = 100;
 
@@ -31,7 +33,21 @@ export async function applyStock(
     body && typeof (body as { source_ref?: unknown }).source_ref === "string"
       ? String((body as { source_ref: string }).source_ref).slice(0, 255)
       : null;
+  // Single stock master: while a connector owns stock, only its own key
+  // may set counts.
+  const owner = await stockOwner(deps.env.DB);
+  if (owner && owner.apiKeyId !== deps.apiKey.id) {
+    throw new AdminApiError(
+      409,
+      "conflict",
+      `Stock is managed in ${owner.name} while it is connected. Change it there.`,
+      { stock_owner: owner.name.toLowerCase(), sku: input.sku },
+    );
+  }
   const result = await setOnHand(deps.env.DB, input);
+  const originConnector = result.applied
+    ? ((await getConnectorByApiKey(deps.env.DB, deps.apiKey.id))?.id ?? null)
+    : null;
   if (result.applied && result.on_hand !== result.previous_on_hand) {
     await logAudit(deps.env.DB, null, "inventory.adjusted", result.variant_id, {
       via: "admin_api",
@@ -41,6 +57,7 @@ export async function applyStock(
       newOnHand: result.on_hand,
       observedAt: input.observedAt,
       sourceRef,
+      originConnector,
     });
     background(
       deps.platform,
@@ -54,7 +71,7 @@ export async function applyStock(
           available: result.available,
           previous_on_hand: result.previous_on_hand,
           origin: { api_key_id: deps.apiKey.id },
-          origin_connector: null,
+          origin_connector: originConnector,
           updated_at: result.updated_at,
         },
       }),
