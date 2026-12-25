@@ -1047,3 +1047,33 @@ export const notFoundDaily = sqliteTable(
     index("not_found_daily_path_idx").on(t.path),
   ],
 );
+
+// ─── Admin saved views (IndexTable v2) ─────────────────────────────
+// A saved view is a named query string for one admin index (orders,
+// articles, …), stored per user so it follows the operator across
+// devices. `query` is the list's URL search string without `page`
+// (e.g. "view=unpaid&payment=pending"); it is only ever parsed by the
+// same loader that parses the address bar, never interpolated into SQL.
+
+export const adminSavedViews = sqliteTable(
+  "admin_saved_views",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Which index the view belongs to, e.g. "orders". */
+    resource: text("resource").notNull(),
+    name: text("name").notNull(),
+    query: text("query").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    userResourceIdx: index("admin_saved_views_user_resource_idx").on(
+      table.userId,
+      table.resource,
+    ),
+  }),
+);
+
+export type AdminSavedView = typeof adminSavedViews.$inferSelect;
