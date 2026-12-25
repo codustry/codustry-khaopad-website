@@ -2407,5 +2407,6 @@
   "shop_free": "Free",
   "shop_free_gift_note": "Added by a promotion. Remove it if you don't want it.",
   "shop_estimated_total": "Estimated total",
-  "shop_estimated_total_note": "Shipping and tax are worked out at checkout."
+  "shop_estimated_total_note": "Shipping and tax are worked out at checkout.",
+  "shop_err_discount_unverifiable": "We can't verify your discount code right now. Try again in a moment, or remove it to continue."
 }

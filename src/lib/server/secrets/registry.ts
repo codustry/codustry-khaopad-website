@@ -129,6 +129,13 @@ export const MANAGED_SECRETS: readonly SecretDef[] = [
     group: "Tonbab sync",
   },
   {
+    key: "TONBAB_PROMOTIONS_TOKEN",
+    label: "Tonbab promotions token",
+    help: "Issued by Tonbab when it activates the connection with a promotions API. Khao Pad sends it when it reserves, commits or releases a code that counts once across every sales channel. Without it those codes are refused at checkout.",
+    sensitive: true,
+    group: "Tonbab sync",
+  },
+  {
     key: "RESEND_API_KEY",
     label: "Resend API key",
     help: "Sends order receipts, abandoned-cart email, sign-in codes and admin password-reset links. Leave unset to disable transactional email — the shop degrades quietly rather than failing, and password reset silently sends nothing.",

@@ -39,6 +39,7 @@ import {
   patchConnector,
 } from "./service";
 import type { ConnectorRecord } from "./types";
+import { PROMOTIONS_TOKEN_SECRET } from "./tonbab-promotions";
 import {
   loadProductSyncSettings,
   productSyncEnabled,
@@ -377,6 +378,45 @@ export async function activateConnector(
     product_url_template: productUrlTemplate(t.product_url_template),
   };
 
+  // Promotions §7: Tonbab's promotions API for cross-channel codes. The
+  // token is stored sealed and never echoed; re-activation rotates it.
+  let promotionsApi = (
+    connector.config as { promotions_api?: { base_url: string } }
+  ).promotions_api;
+  if (t.promotions_api !== undefined && t.promotions_api !== null) {
+    const pa = (
+      typeof t.promotions_api === "object" ? t.promotions_api : {}
+    ) as Record<string, unknown>;
+    const baseUrl = typeof pa.base_url === "string" ? pa.base_url.trim() : "";
+    const token = typeof pa.token === "string" ? pa.token.trim() : "";
+    const urlCheck = validateWebhookUrl(baseUrl, {
+      allowHttp: opts.allowHttp,
+    });
+    if (!urlCheck.ok || baseUrl.length > 2048) {
+      throw new AdminApiError(
+        400,
+        "invalid_request",
+        `tonbab.promotions_api.base_url: ${urlCheck.ok ? "too long" : urlCheck.error}`,
+        { field: "tonbab.promotions_api.base_url" },
+      );
+    }
+    if (token.length < 16 || token.length > 1024 || /\s/.test(token)) {
+      throw new AdminApiError(
+        400,
+        "invalid_request",
+        "tonbab.promotions_api.token must be 16-1024 characters without spaces.",
+        { field: "tonbab.promotions_api.token" },
+      );
+    }
+    await setSecret(
+      deps.env,
+      PROMOTIONS_TOKEN_SECRET,
+      token,
+      `connector:${connector.id}`,
+    );
+    promotionsApi = { base_url: baseUrl.replace(/\/+$/, "") };
+  }
+
   await drizzle(d1)
     .update(apiKeys)
     .set({ expiresAt: null })
@@ -392,7 +432,15 @@ export async function activateConnector(
   void _pausedBy;
   await patchConnector(d1, connector.id, {
     status: "active",
-    config: { ...prevConfig, webhook_url: rawUrl.trim(), tonbab },
+    config: {
+      ...prevConfig,
+      webhook_url: rawUrl.trim(),
+      tonbab,
+      ...(promotionsApi ? { promotions_api: promotionsApi } : {}),
+    },
+    ...(promotionsApi && !connector.secretRefs.includes(PROMOTIONS_TOKEN_SECRET)
+      ? { secretRefs: [...connector.secretRefs, PROMOTIONS_TOKEN_SECRET] }
+      : {}),
     lastError: null,
   });
   const prevUrl =
@@ -518,12 +566,18 @@ async function apiKeyScopes(d1: D1Database, keyId: string): Promise<string[]> {
 
 /** Promotions v2 capability strings for `health`. */
 export function discountCapabilities(
-  _connector: ConnectorRecord,
+  connector: ConnectorRecord,
   keyScopes: readonly string[],
 ): string[] {
   const caps: string[] = [];
   if (TONBAB_DISCOUNT_SCOPES.every((s) => keyScopes.includes(s))) {
     caps.push("discounts.v2");
+    // §7: Khao Pad calls Tonbab's reserve/commit/release for
+    // redemption_scope "global" codes.
+    const api = (connector.config as { promotions_api?: { base_url?: string } })
+      .promotions_api;
+    if (api?.base_url && connector.secretRefs.includes(PROMOTIONS_TOKEN_SECRET))
+      caps.push("discounts.central_reserve");
   }
   return caps;
 }

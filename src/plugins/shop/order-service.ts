@@ -82,6 +82,7 @@ import {
 import { shopOrderDiscounts, shopOrderItemDiscounts } from "./schema-discount";
 import type { OrderDiscountInput } from "./pricing";
 import { CartError } from "./cart-service";
+import { sweepCentralCommits } from "./central-jobs";
 // Bundle-aware commit/release (#165). A bundle order line carries the
 // BUNDLE's variant id; the components are what actually move, so both
 // the pay-commit and the cancel-release fan out through bundles.ts.
@@ -107,6 +108,23 @@ import { allocateDiscount } from "./totals";
  * caller releases the checkout and lets the customer retry; the retry
  * prices without the code.
  */
+/**
+ * §7: a cross-channel code could not be reserved centrally.
+ * `unreachable`: timeout, network, 5xx or not configured (fail closed).
+ * `code_used`: the use is gone on another channel. `rejected`: any other
+ * refusal from the central system.
+ */
+export class CentralReserveError extends Error {
+  constructor(
+    readonly kind: "unreachable" | "code_used" | "rejected",
+    readonly code: string,
+    readonly detail: string,
+  ) {
+    super(`Central reservation for ${code} failed (${kind}): ${detail}`);
+    this.name = "CentralReserveError";
+  }
+}
+
 export class DiscountUnavailableError extends ShopValidationError {
   constructor(readonly discountId: string) {
     super("This discount code has reached its redemption limit", "discount");
@@ -197,6 +215,13 @@ export type OrderAddress = {
   branchCode?: string | null;
 };
 
+export type CentralClaim = {
+  discountId: string;
+  code: string;
+  redeemCodeId: string | null;
+  amountSatang: number;
+};
+
 export type CreateOrderFromCartInput = {
   cartId: string;
   email: string;
@@ -257,6 +282,19 @@ export type CreateOrderFromCartInput = {
   // Sales channel — defaults to 'online_store'. Phase E adds
   // 'tonbab_pos' / 'marketplace' callers.
   channel?: string;
+  /**
+   * Promotions contract §7: reserve each `redemption_scope: "global"`
+   * code with the central system (Tonbab) after the local reservations
+   * and before the order is written. Throwing refuses the order: the
+   * local reservations are released and the error is re-thrown. The
+   * hook records the reservation on the redemption rows itself.
+   */
+  centralReserve?: (input: {
+    orderId: string;
+    email: string;
+    phone: string | null;
+    claims: CentralClaim[];
+  }) => Promise<void>;
 };
 
 /**
@@ -747,6 +785,42 @@ export class OrderService {
           }
         }
         throw new DiscountUnavailableError(claim.discountId);
+      }
+    }
+    const centralClaims: CentralClaim[] = (engineDiscounts ?? [])
+      .filter(
+        (d) =>
+          d.redemptionScope === "global" &&
+          d.method === "code" &&
+          d.amountSatang > 0,
+      )
+      .map((d) => ({
+        discountId: d.discountId,
+        code: d.code,
+        redeemCodeId: d.redeemCodeId,
+        amountSatang: d.amountSatang,
+      }));
+    if (centralClaims.length > 0) {
+      if (!input.centralReserve) {
+        // A cross-channel code can't be checked here: refuse it (fail
+        // closed) rather than let it be used twice.
+        await releaseRedemption(this.d1, orderId).catch(() => {});
+        throw new CentralReserveError(
+          "unreachable",
+          centralClaims[0].code,
+          "no central reservation configured",
+        );
+      }
+      try {
+        await input.centralReserve({
+          orderId,
+          email: input.email,
+          phone: input.userPhone ?? null,
+          claims: centralClaims,
+        });
+      } catch (err) {
+        await releaseRedemption(this.d1, orderId).catch(() => {});
+        throw err;
       }
     }
     const discountCodeSnapshot =
@@ -1648,6 +1722,8 @@ export class OrderService {
             userId: order.userId,
             userEmail: order.email,
           });
+        // §7: commit any code held centrally (Tonbab), by a retried job.
+        await sweepCentralCommits(this.d1, { orderId: order.id });
       } catch (err) {
         console.error(
           `[shop.order] recording the discount use for ${order.orderNumber} failed:`,

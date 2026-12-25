@@ -243,6 +243,8 @@ export const shopDiscountRedemptions = sqliteTable(
     /** 0052: NULL (local only) | pending | reserved | committed | released | conflict. */
     centralStatus: text("central_status"),
     centralReservationId: text("central_reservation_id"),
+    /** 0073: the connector that holds the central reservation. */
+    centralConnectorId: text("central_connector_id"),
   },
   (t) => ({
     pk: primaryKey({ columns: [t.discountId, t.orderId] }),

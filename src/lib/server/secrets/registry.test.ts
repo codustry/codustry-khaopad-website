@@ -43,6 +43,7 @@ describe("managed secret registry", () => {
       "STRIPE_WEBHOOK_SECRET",
       "TONBAB_API_KEY",
       "TONBAB_INBOUND_SECRET",
+      "TONBAB_PROMOTIONS_TOKEN",
       "TONBAB_WEBHOOK_SECRET",
     ]);
   });

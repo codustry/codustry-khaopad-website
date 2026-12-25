@@ -697,6 +697,81 @@ export function buildPromotionFixtures(
     ],
   };
   out["orders.get.stacked-discounts-gwp.json"] = json(stacked);
+
+  // ── §7 central reservation: the calls Tonbab serves ──────────
+  // Bodies are the exact bytes Khao Pad sends (one line, key order
+  // fixed); the signature is v2 over `<t>.<body>` with the connector's
+  // webhook signing secret.
+  const connectorId = "con_tonbab01";
+  const orderRef = "ord_Gw7d2a";
+  const code = "NY-7KQ2M9TA";
+  const central: Array<
+    [string, string, Record<string, unknown>, string, number]
+  > = [
+    [
+      "reserve",
+      "/api/v1/promotions/codes/reserve",
+      {
+        code,
+        channel_store_id: "cs_khaopad_main",
+        order_ref: orderRef,
+        customer: { email: "nida@example.com", phone: "+66812345678" },
+        amount_satang: 20000,
+        ttl_seconds: 172800,
+      },
+      `khaopad:${connectorId}:${orderRef}:${code}`,
+      1798250000,
+    ],
+    [
+      "commit",
+      "/api/v1/promotions/reservations/rsv_8KQ2/commit",
+      { order_ref: orderRef, amount_satang: 20000 },
+      `khaopad:${connectorId}:${orderRef}:${code}:commit`,
+      1798250600,
+    ],
+    [
+      "release",
+      "/api/v1/promotions/reservations/rsv_8KQ2/release",
+      { order_ref: orderRef, reason: "expired" },
+      `khaopad:${connectorId}:${orderRef}:${code}:release`,
+      1798423000,
+    ],
+  ];
+  for (const [name, path, body, idem, t] of central) {
+    const raw = JSON.stringify(body);
+    const sig = createHmac("sha256", secret)
+      .update(`${t}.${raw}`)
+      .digest("hex");
+    out[`central-reserve.${name}.request.json`] = raw + "\n";
+    out[`central-reserve.${name}.headers.json`] = json({
+      _method: "POST",
+      _path: path,
+      "Content-Type": "application/json",
+      Authorization: "Bearer <TONBAB_PROMOTIONS_TOKEN>",
+      "Idempotency-Key": idem,
+      "Khaopad-Signature": `t=${t},v1=${sig}`,
+      "User-Agent": "Khaopad-Promotions/1",
+      _test: { secret, t, signed_string_prefix: `${t}.` },
+    });
+  }
+  out["central-reserve.reserve.response.json"] = json({
+    reservation_id: "rsv_8KQ2",
+    expires_at: "2026-12-27T10:13:20Z",
+  });
+  out["central-reserve.reserve.code_used.response.json"] = json({
+    error: { code: "code_used", message: "This code was redeemed at POS-01." },
+  });
+  out["central-reserve.commit.response.json"] = json({
+    reservation_id: "rsv_8KQ2",
+    status: "committed",
+  });
+  out["central-reserve.commit.already.response.json"] = json({
+    error: { code: "already_committed", message: "Already committed." },
+  });
+  out["central-reserve.release.response.json"] = json({
+    reservation_id: "rsv_8KQ2",
+    status: "released",
+  });
   return out;
 }
 

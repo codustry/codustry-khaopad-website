@@ -53,6 +53,8 @@ import {
 import { ensureCartSession } from "$plugins/shop/cart-cookie";
 import { ShopValidationError } from "$plugins/shop/service";
 import { quoteShipping } from "$plugins/shop/shipping";
+import { CentralReserveError } from "$plugins/shop/order-service";
+import { tonbabCentralReserver } from "$lib/server/connectors/tonbab-central";
 import { orderDiscountsFrom, withoutCartCode } from "$plugins/shop/pricing";
 import { blockingCode, quoteCart } from "$lib/server/shop/storefront-pricing";
 import { validateOrderAddress } from "$lib/shop/address-validation";
@@ -507,6 +509,11 @@ export const POST: RequestHandler = async ({
         // and shipping part; createFromCart reserves each one atomically.
         discounts: orderDiscounts,
         userPhone: shippingAddress?.phone ?? null,
+        // Promotions §7: cross-channel codes are reserved at Tonbab too.
+        centralReserve: tonbabCentralReserver({
+          env,
+          content: locals.content,
+        }),
       });
     } catch (err) {
       // No order was written: give the stock back and reopen the cart
@@ -519,6 +526,53 @@ export const POST: RequestHandler = async ({
             abortErr instanceof Error ? abortErr.message : abortErr,
           );
         });
+      }
+      if (err instanceof CentralReserveError) {
+        if (err.kind === "unreachable") {
+          // Fail closed: the code may already be used on another channel.
+          // It stays on the cart so the customer can retry or remove it.
+          console.warn(
+            `[shop.checkout] central reserve unreachable for ${err.code}: ${err.detail}`,
+          );
+          return json(
+            {
+              ok: false,
+              code: "DISCOUNT_UNVERIFIABLE",
+              discountCode: err.code,
+              message:
+                "We can't verify this code right now. Try again in a moment, or remove it to continue.",
+            },
+            { status: 409 },
+          );
+        }
+        // Used on another channel (or refused there): off the cart, and
+        // disabled here so it isn't offered again.
+        const next = withoutCartCode(cart.discountCode, err.code);
+        await env.DB.prepare(
+          `UPDATE shop_carts SET discount_code = ?2
+           WHERE id = ?1 AND discount_code NOT LIKE 'attribution:%'`,
+        )
+          .bind(cart.id, next)
+          .run()
+          .catch(() => {});
+        await env.DB.prepare(
+          `UPDATE shop_discount_redeem_codes
+           SET status = 'disabled', disabled_reason = 'used_elsewhere', updated_at = ?2
+           WHERE code = ?1 AND status = 'active'`,
+        )
+          .bind(err.code, new Date().toISOString())
+          .run()
+          .catch(() => {});
+        return json(
+          {
+            ok: false,
+            code: "DISCOUNT_INVALID",
+            reason: "MAX_REDEMPTIONS_HIT",
+            discountCode: err.code,
+            message: `Discount code ${err.code} has already been used`,
+          },
+          { status: 409 },
+        );
       }
       if (err instanceof DiscountUnavailableError) {
         // The cart's code lost the race for its last use. Take it off the

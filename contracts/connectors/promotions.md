@@ -1,8 +1,7 @@
 # Promotions v2: connector contract additions
 
-Status: **served** for the scopes, endpoints, events and order payload (§1–§5).
-§7 (cross-channel reservation) is still marked "not served yet" below
-until the reservation client lands. An order written before the
+Status: **served**: scopes, endpoints, events, order payload and
+cross-channel reservation (§1–§7). An order written before the
 promotions engine reports its single discount as one `discounts[]`
 entry (`id: "odl_<order id>"`), with its lines' allocations pointing at
 it. A connector (for example a back-office system such as
@@ -52,13 +51,14 @@ envelope.
 - `GET /connectors/{id}/health` gains `capabilities`. It lists
   `discounts.v2` when the connector's key holds both discount scopes. A
   connector enables promotion push for a site only when it sees
-  `discounts.v2`. `discounts.central_reserve` (§7, not served yet) will
-  mean the site calls the connector's reserve API for
-  `redemption_scope: "global"` codes.
+  `discounts.v2`. `discounts.central_reserve` (§7) means the site calls
+  the connector's reserve API for `redemption_scope: "global"` codes; it
+  is listed once `activate` has carried `promotions_api` (below).
 - For the central reserve, the `activate` body gains
   `tonbab.promotions_api: { base_url, token }`: a token scoped to
   reserving codes for this channel. Khao Pad stores it sealed in the
-  secrets registry; re-activation rotates it.
+  secrets registry (`TONBAB_PROMOTIONS_TOKEN`, never echoed);
+  re-activation rotates it. `base_url` must be https.
 
 ## 2. The promotion (neutral form)
 
@@ -253,26 +253,56 @@ or phone is known, still rate-limited), `FIRST_ORDER_ONLY`,
 `NOT_COMBINABLE`, `GIFT_OUT_OF_STOCK`, `MAX_CODES`. A disabled code and
 an internal placeholder code both answer `NOT_FOUND`.
 
-## 7. Cross-channel single-use codes (`redemption_scope: "global"`, not served yet)
+## 7. Cross-channel single-use codes (`redemption_scope: "global"`)
 
-- Khao Pad first takes its own atomic reservation, then calls the
-  connector's reserve API (1.5 s timeout):
+Fixtures: `central-reserve.{reserve,commit,release}.request.json` (the
+exact bytes), `.headers.json` (real signatures, test secret in `_test`)
+and the `.response.json` files. Client and its contract test:
+`src/lib/server/connectors/tonbab-promotions.ts`,
+`tonbab-promotions.node.test.ts`; end to end:
+`src/plugins/shop/checkout-central.integration.node.test.ts`.
+
+- At checkout start Khao Pad prices and locks the cart, takes its own
+  atomic reservation for every discount, then calls the connector's
+  reserve API for each global code (1.5 s timeout), before the order
+  is written:
   `POST {base_url}/api/v1/promotions/codes/reserve` with
-  `Idempotency-Key: khaopad:<connector_id>:<order_id>:<code>` and
-  `{ code, channel_store_id, order_ref, customer { email, phone }, amount_satang, ttl_seconds }`.
-  Then `…/reservations/{id}/commit` on payment and `…/release` on
-  cancel or expiry. Both are idempotent.
-- `409 code_used`: the local reservation is dropped and the code is
-  refused ("โค้ดนี้ถูกใช้แล้ว / This code has already been used").
-- Unreachable (timeout, 5xx, network):
-  - `offline_policy: accept` keeps the local reservation, sets
-    `central_status: pending`, and retries in the background. A later
-    `code_used` sets `central_status: conflict`; the order is **not**
-    cancelled and shows up in the connector's conflict list.
-  - `offline_policy: reject` refuses the code ("ตรวจสอบโค้ดไม่ได้ชั่วคราว /
-    Can't verify this code right now").
-- `ttl_seconds` follows the order's own unpaid window; a lapsed TTL
-  still accepts a later commit.
+  `Authorization: Bearer <token>`,
+  `Idempotency-Key: khaopad:<connector_id>:<order_id>:<CODE>`,
+  `Khaopad-Signature` (v2, the connector's webhook signing secret over
+  the exact body) and
+  `{ code, channel_store_id, order_ref, customer { email, phone }, amount_satang, ttl_seconds }`
+  (email lower-case, phone E.164). The answer is
+  `{ reservation_id, expires_at }`; Khao Pad keeps the id on the
+  redemption (`central_status: reserved`).
+- Then `POST …/reservations/{id}/commit` `{ order_ref, amount_satang }`
+  when the order is paid and `POST …/reservations/{id}/release`
+  `{ order_ref, reason: cancelled|expired|aborted }` when it is cancelled
+  or expires unpaid. Both run as connector sync jobs (retried with
+  backoff; `Idempotency-Key` gains `:commit` / `:release`); the shop
+  sweep re-queues any paid order still `reserved`. Done: 2xx, and for
+  commit `409 already_committed`, for release `409 already_released`,
+  `409 reservation_expired` or `404`. Retried: 429, 5xx, network. Any
+  other answer sets `central_status: conflict` for a person.
+- `409 code_used` or `code_reserved` (or any other 4xx): the local
+  reservation is dropped, no order is written, the code comes off the
+  cart and is disabled on this site (`used_elsewhere`); the shopper sees
+  "This code has already been used up." (`DISCOUNT_INVALID`,
+  `MAX_REDEMPTIONS_HIT`).
+- Unreachable (timeout, 5xx, 429, network) or no promotions API
+  configured: **the code is refused (fail closed)**. No order is written,
+  the code stays on the cart, and checkout/start answers
+  `409 DISCOUNT_UNVERIFIABLE` ("ตรวจสอบโค้ดส่วนลดไม่ได้ชั่วคราว ลองอีกครั้ง
+  ในอีกสักครู่ หรือนำโค้ดออกเพื่อดำเนินการต่อ / We can't verify your
+  discount code right now. Try again in a moment, or remove it to
+  continue."). `offline_policy` is accepted on the wire and ignored:
+  there is no accept-and-reconcile mode. Codes scoped to this channel,
+  and the site's own promotions, never call the connector and keep
+  working.
+- `ttl_seconds` follows the order's own unpaid window
+  (`SHOP_PENDING_ORDER_EXPIRY_HOURS`, default 48 h); a lapsed TTL still
+  accepts a later commit. A release lost in transit is covered by the
+  TTL.
 - Total caps shared across channels are **soft**: they can overshoot by
   the number of orders in flight.
 - A refund never gives a single-use code back.

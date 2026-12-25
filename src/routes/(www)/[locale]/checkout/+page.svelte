@@ -140,6 +140,8 @@
 				return m.shop_err_price_changed();
 			case 'DISCOUNT_UNAVAILABLE':
 				return m.shop_err_discount_used_up();
+			case 'DISCOUNT_UNVERIFIABLE':
+				return m.shop_err_discount_unverifiable();
 			case 'DISCOUNT_INVALID':
 				return m.shop_err_discount_invalid({ reason: discountErrorMessage(reason) });
 			case 'SHIPPING_ADDRESS_REQUIRED':
