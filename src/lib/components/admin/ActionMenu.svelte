@@ -170,13 +170,21 @@
 		aria-haspopup="menu"
 		aria-expanded={open}
 		aria-controls={open ? `${uid}-menu` : undefined}
-		aria-label={iconOnly || trigger ? label : undefined}
+		aria-label={iconOnly ? label : undefined}
 		title={iconOnly ? label : undefined}
 		onclick={() => (open ? hide() : show())}
 		onkeydown={onTriggerKeydown}
 	>
 		{#if trigger}
+			<!--
+				A custom trigger shows its own text (the sidebar's name and
+				role), so the label joins it as hidden text rather than
+				replacing it via aria-label: an aria-label that does not
+				contain the visible words fails WCAG 2.5.3 (axe
+				label-content-name-mismatch) and breaks voice control.
+			-->
 			{@render trigger()}
+			<span class="sr-only">{label}</span>
 		{:else if iconOnly}
 			<Ellipsis class="h-4 w-4" aria-hidden="true" />
 		{:else}

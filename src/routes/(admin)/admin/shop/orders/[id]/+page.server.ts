@@ -8,6 +8,8 @@ import { dbErrorMessage } from "$lib/db-error";
  *   - refundPartial (any amount, records adjustment + provider refund)
  *   - refundFull (records + provider refund + status='refunded')
  *   - addNote (C2: free-text timeline note)
+ *   - cancel (unpaid orders only: OrderService.markCancelled, the same
+ *     path the pending-order expiry sweep uses; releases held stock)
  *   - returnTransition (C10: approve / reject / mark-received; the
  *     refund step rides the EXISTING refund action, which auto-flips a
  *     received return to refunded on success)
@@ -49,6 +51,10 @@ import {
   logPaymentEvent,
 } from "$plugins/shop/payment-events";
 import * as m from "$lib/paraglide/messages";
+import {
+  countOrdersByEmail,
+  orderNeighbours,
+} from "$lib/server/shop/admin-orders";
 import type { Actions, PageServerLoad } from "./$types";
 
 /** OrderService wired to emit domain events (#113) via core webhooks. */
@@ -63,7 +69,12 @@ function orderServiceWithEvents(
   });
 }
 
-export const load: PageServerLoad = async ({ locals, platform, params }) => {
+export const load: PageServerLoad = async ({
+  locals,
+  platform,
+  params,
+  url,
+}) => {
   if (!locals.user) throw redirect(302, "/admin/login");
   if (!hasRole(locals.user, "admin")) {
     throw error(403, "Only admins and super admins can access this area.");
@@ -73,6 +84,10 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
   const svc = new OrderService(env.DB);
   const order = await svc.getOrder(params.id);
   if (!order) throw error(404, "Order not found");
+  // `from` = the orders list query the operator came from, so previous /
+  // next walk that list. Parsed by the list's own whitelist parser.
+  const from = (url.searchParams.get("from") ?? "").slice(0, 500);
+  const orm = drizzle(env.DB);
   const [
     events,
     returns,
@@ -82,6 +97,8 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
     paymentEvents,
     unappliedOpen,
     slipsWaiting,
+    neighbours,
+    customerOrderCount,
   ] = await Promise.all([
     svc.listOrderEvents(params.id),
     svc.listReturns(params.id),
@@ -103,6 +120,8 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
       .first<{ n: number }>()
       .then((r) => r?.n ?? 0)
       .catch(() => 0),
+    orderNeighbours(orm, from, params.id),
+    countOrdersByEmail(orm, order.email),
   ]);
 
   // Line items carry historical SNAPSHOTS (title/sku/price), which is
@@ -153,6 +172,16 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
     paymentEvents,
     unappliedSatang: unappliedOpen,
     refundDue: isRefundDue(unappliedOpen),
+    from,
+    neighbours,
+    customerOrderCount,
+    // The receipt email's order link (`?email=` is the guest proof, see
+    // order-access.ts). On a pending order that page offers the
+    // customer "Complete payment", so it doubles as the pay link.
+    payLink:
+      order.financialStatus === "pending"
+        ? `${env.PUBLIC_SITE_URL || url.origin}/order/${encodeURIComponent(order.orderNumber)}?email=${encodeURIComponent(order.email)}`
+        : null,
   };
 };
 
@@ -166,7 +195,9 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
 async function resolveProductsForItems(
   db: D1Database,
   items: Array<{ id: string; variantId: string }>,
-): Promise<Record<string, { productId: string; title: string }>> {
+): Promise<
+  Record<string, { productId: string; title: string; mediaId: string | null }>
+> {
   if (items.length === 0) return {};
   const orm = drizzle(db);
   const variantIds = [...new Set(items.map((i) => i.variantId))];
@@ -174,6 +205,7 @@ async function resolveProductsForItems(
     .select({
       id: shopProductVariants.id,
       productId: shopProductVariants.productId,
+      mediaId: shopProductVariants.mediaId,
     })
     .from(shopProductVariants)
     .where(inArray(shopProductVariants.id, variantIds))
@@ -183,7 +215,11 @@ async function resolveProductsForItems(
   const productIds = [...new Set(variants.map((v) => v.productId))];
   const [products, locs] = await Promise.all([
     orm
-      .select({ id: shopProducts.id, slug: shopProducts.slug })
+      .select({
+        id: shopProducts.id,
+        slug: shopProducts.slug,
+        featuredMediaId: shopProducts.featuredMediaId,
+      })
       .from(shopProducts)
       .where(inArray(shopProducts.id, productIds))
       .all(),
@@ -206,12 +242,21 @@ async function resolveProductsForItems(
       ""
     );
   };
-  const productIdByVariant = new Map(variants.map((v) => [v.id, v.productId]));
-  const out: Record<string, { productId: string; title: string }> = {};
+  const variantById = new Map(variants.map((v) => [v.id, v]));
+  const out: Record<
+    string,
+    { productId: string; title: string; mediaId: string | null }
+  > = {};
   for (const item of items) {
-    const productId = productIdByVariant.get(item.variantId);
-    if (!productId) continue;
-    out[item.id] = { productId, title: titleFor(productId) };
+    const variant = variantById.get(item.variantId);
+    if (!variant) continue;
+    const productId = variant.productId;
+    // Variant image first (what was actually bought), then the product's.
+    const mediaId =
+      variant.mediaId ??
+      products.find((p) => p.id === productId)?.featuredMediaId ??
+      null;
+    out[item.id] = { productId, title: titleFor(productId), mediaId };
   }
   return out;
 }
@@ -458,6 +503,40 @@ export const actions: Actions = {
     await svc.markDelivered(params.id, { actorEmail: locals.user.email });
     await logAudit(env.DB, locals.user.id, "order.delivered", params.id, {});
     return { success: true, message: "Marked delivered" };
+  },
+
+  /**
+   * Cancel an UNPAID order. Same service call as the pending-order
+   * expiry sweep and the POS sync, so stock holds and discount usage
+   * unwind identically. Paid orders are refused here: cancelling one
+   * means refunding money first, which is the refund action's job.
+   */
+  cancel: async ({ locals, platform, params }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "admin"))
+      return fail(403, { error: "Forbidden" });
+    const env = platform?.env;
+    if (!env) return fail(503, { error: "Platform not ready" });
+    const svc = orderServiceWithEvents(env.DB, locals.content, platform);
+    const order = await svc.getOrder(params.id);
+    if (!order) return fail(404, { error: "Order not found" });
+    if (order.financialStatus !== "pending") {
+      return fail(400, {
+        error:
+          "Only unpaid orders can be cancelled here; refund a paid order instead.",
+      });
+    }
+    const cancelled = await svc.markCancelled({
+      orderId: params.id,
+      reason: `Cancelled by staff (${locals.user.email})`,
+    });
+    if (!cancelled) {
+      return fail(409, {
+        error: "Order could not be cancelled (it changed state).",
+      });
+    }
+    await logAudit(env.DB, locals.user.id, "order.cancelled", params.id, {});
+    return { success: true, message: "Order cancelled" };
   },
 
   /** C2: append a free-text staff note to the order timeline. */

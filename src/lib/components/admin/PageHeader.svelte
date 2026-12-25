@@ -90,7 +90,8 @@
 	{/if}
 
 	<div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-3">
-		<div class="flex min-w-0 flex-1 items-start gap-2">
+		<!-- min width: on a phone a long title wraps the actions onto their own row instead of shrinking to nothing. -->
+		<div class="flex min-w-[min(100%,12rem)] flex-1 items-start gap-2">
 			{#if backHref}
 				<a
 					href={backHref}

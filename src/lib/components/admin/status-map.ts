@@ -33,6 +33,8 @@ export type StatusDomain =
   | "payment"
   | "fulfillment"
   | "order"
+  | "return"
+  | "discount"
   | "moderation"
   | "credential";
 
@@ -152,6 +154,51 @@ export const STATUS_MAP: Record<StatusDomain, Record<string, StatusEntry>> = {
     cancelled: {
       key: "status_cancelled",
       label: m.status_cancelled,
+      tone: "neutral",
+    },
+  },
+  // Return requests (#109's third axis). Every state is "someone is
+  // working on it" until resolved, so only `requested` asks for action.
+  return: {
+    requested: {
+      key: "status_return_requested",
+      label: m.status_return_requested,
+      tone: "attention",
+    },
+    approved: {
+      key: "status_return_approved",
+      label: m.status_return_approved,
+      tone: "info",
+    },
+    received: {
+      key: "status_return_received",
+      label: m.status_return_received,
+      tone: "info",
+    },
+    resolved: {
+      key: "status_return_resolved",
+      label: m.status_return_resolved,
+      tone: "neutral",
+    },
+    // Per-request states (shop_return_requests.state) share the axis.
+    refunded: {
+      key: "status_refunded",
+      label: m.status_refunded,
+      tone: "neutral",
+    },
+    rejected: {
+      key: "status_rejected",
+      label: m.status_rejected,
+      tone: "neutral",
+    },
+  },
+  // Discount codes store a boolean; the screen passes "active" or
+  // "disabled". Scheduled / expired join when the index gains dates.
+  discount: {
+    active: { key: "status_active", label: m.status_active, tone: "success" },
+    disabled: {
+      key: "status_disabled",
+      label: m.status_disabled,
       tone: "neutral",
     },
   },

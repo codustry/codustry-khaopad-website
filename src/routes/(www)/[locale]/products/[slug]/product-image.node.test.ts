@@ -19,13 +19,24 @@ describe("product detail — featured image wiring", () => {
   const page = readFileSync(here("./+page.svelte"), "utf8");
   const server = readFileSync(here("./+page.server.ts"), "utf8");
 
-  it("renders the featured image when the product has one", () => {
-    expect(page).toMatch(/\{#if product\.featuredMediaId\}/);
-    expect(page).toMatch(/<ShopImage\s+mediaId=\{product\.featuredMediaId\}/);
+  it("renders the gallery, falling back to the featured image", () => {
+    // The server hands the page the ordered gallery, or the featured
+    // image alone when the product has no gallery rows (0057).
+    expect(server).toMatch(
+      /images: storefrontGallery\(gallery, product\.featuredMediaId\)/,
+    );
+    expect(page).toMatch(/\{#if heroImage\}/);
+    expect(page).toMatch(/<ShopImage\s+mediaId=\{heroImage\.mediaId\}/);
     // The hero is the LCP element: it must load eagerly at high priority.
     expect(page).toMatch(/<ShopImage[^>]*\spriority\s/);
-    // Meaningful alt — this is THE product image, not decoration.
-    expect(page).toContain("alt={localization.title}");
+    // Meaningful alt — this is THE product image, not decoration. The
+    // gallery's own alt text wins when set.
+    expect(page).toContain("alt={heroImage.alt || localization.title}");
+  });
+
+  it("lets shoppers switch images with labelled, pressed-state buttons", () => {
+    expect(page).toMatch(/aria-pressed=\{i === activeImageIndex\}/);
+    expect(page).toContain("m.shop_gallery_show_image(");
   });
 
   it("feeds an absolute image URL into the Product JSON-LD", () => {
