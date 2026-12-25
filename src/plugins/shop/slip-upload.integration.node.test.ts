@@ -76,13 +76,17 @@ function slipQr(ref: string, bank = "014"): string {
   return body + crc16(body);
 }
 
-function easySlipBody(amountBaht: number, receiver = "08xxxxxx78") {
+function easySlipBody(
+  amountBaht: number,
+  transRef: string,
+  receiver = "08xxxxxx78",
+) {
   return {
     success: true,
     data: {
       isDuplicate: false,
       rawSlip: {
-        transRef: "x",
+        transRef,
         date: new Date(NOW.getTime() - 5 * 60_000).toISOString(),
         amount: { amount: amountBaht },
         receiver: { account: { proxy: { account: receiver } } },
@@ -362,7 +366,7 @@ describe("outcomes", () => {
       SLIP_VERIFY_PROVIDER: "easyslip",
       SLIP_VERIFY_API_KEY: "test-key-not-real",
     };
-    providerAnswer = easySlipBody(250);
+    providerAnswer = easySlipBody(250, "2026122502");
     const r = await upload("A", { qr: slipQr("2026122502") });
     expect(providerCalls).toBe(1);
     expect(r).toMatchObject({
@@ -380,7 +384,7 @@ describe("outcomes", () => {
       SLIP_VERIFY_PROVIDER: "easyslip",
       SLIP_VERIFY_API_KEY: "test-key-not-real",
     };
-    providerAnswer = easySlipBody(200);
+    providerAnswer = easySlipBody(200, "2026122503");
     const r = await upload("A", { qr: slipQr("2026122503") });
     expect(r).toMatchObject({ slipSent: "checking", slipPaid: false });
     expect(checks("A")[0].status).toBe("mismatch");
