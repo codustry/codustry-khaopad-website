@@ -9,6 +9,7 @@
  * lookup + lastUsedAt bump. This module is just the request-parsing
  * shim plus the scope check.
  */
+import { scopeAllows } from "$lib/api-scopes";
 import type {
   ApiKeyRecord,
   ApiKeyScope,
@@ -37,8 +38,8 @@ export async function authenticate(
 }
 
 export function hasScope(key: ApiKeyRecord, required: ApiKeyScope): boolean {
-  if (key.scopes.includes("*:read")) return true;
-  return key.scopes.includes(required);
+  // `*:read` covers content reads only, never the admin scopes.
+  return scopeAllows(key.scopes, required);
 }
 
 /**

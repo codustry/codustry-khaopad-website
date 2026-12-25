@@ -11,6 +11,14 @@ compatibility_flags = ["nodejs_compat"]
 main = ".svelte-kit/cloudflare/_worker.js"
 assets = { directory = ".svelte-kit/cloudflare", binding = "ASSETS" }
 
+# Workers Logs: keeps console output and request logs searchable in the
+# Cloudflare dashboard (Workers → Logs) instead of only live in
+# `wrangler tail`. Inherited by every [env.*] below. Lower
+# head_sampling_rate (0–1) to log a fraction of requests on busy sites.
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 # ──────────────────────────────────────
 # Routes — uncomment and configure for production
 # ──────────────────────────────────────

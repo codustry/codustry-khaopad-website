@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "kind": "khaopad.pairing",
+  "site_url": "https://staging.bactrack.in.th",
+  "site_name": "Bactrack (staging)",
+  "connector_id": "con_tonbab_8f3k2",
+  "api_key": "kp_live_TESTKEY_do_not_use_000000000000000000000000000",
+  "scopes": [
+    "orders:read",
+    "products:read",
+    "inventory:read",
+    "inventory:write",
+    "customers:read",
+    "fulfillments:write"
+  ],
+  "webhook_secret": "whsec_test_9c1d7e2a4b6f8011aa22bb33cc44dd55",
+  "inbound_secret": "insec_test_1f2e3d4c5b6a79880011223344556677",
+  "created_at": "2026-12-25T03:00:00Z",
+  "expires_at": "2026-12-25T03:30:00Z"
+}
