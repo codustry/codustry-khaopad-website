@@ -20,6 +20,7 @@ import { hasRole } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
 import { resolveOrigin } from "$lib/seo";
 import { slugify } from "$lib/utils";
+import { recordSlugChange } from "$lib/server/seo/redirects";
 import { ShopService } from "$plugins/shop/service";
 import {
   shopCollectionLocalizations,
@@ -246,6 +247,9 @@ export const actions: Actions = {
             : existing.publishedAt,
       })
       .where(eq(shopCollections.id, params.id));
+
+    // A renamed collection keeps its old URL alive with a 301.
+    await recordSlugChange(db, "/collections", existing.slug, slug);
 
     // Localizations: delete-then-insert on the (collectionId, locale)
     // PK. A cleared Thai title removes the row rather than storing an

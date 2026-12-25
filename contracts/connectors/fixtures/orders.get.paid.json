@@ -24,12 +24,44 @@
     "tax_included_satang": 13221,
     "total_satang": 202100,
     "refunded_satang": 0,
-    "net_paid_satang": 202100
+    "net_paid_satang": 202100,
+    "paid_satang": 202100,
+    "unapplied_satang": 0
   },
   "discount": {
     "code": "XMAS10",
     "kind": "percentage",
     "value": 10
+  },
+  "attribution": {
+    "first_touch": {
+      "channel": "paid_social",
+      "source": "facebook",
+      "medium": "paid_social",
+      "campaign": "xmas-2026",
+      "content": "carousel-a",
+      "term": "none",
+      "referrer_host": "facebook.com",
+      "landing_path": "/th/collections/gift-sets",
+      "click_id_type": "fbclid",
+      "click_id": "IwAR3xYz",
+      "at": "2026-12-20"
+    },
+    "last_touch": {
+      "channel": "email",
+      "source": "newsletter",
+      "medium": "email",
+      "campaign": "xmas-reminder",
+      "content": "none",
+      "term": "none",
+      "referrer_host": null,
+      "landing_path": "/th/products/gift-box",
+      "click_id_type": null,
+      "click_id": null,
+      "at": "2026-12-24"
+    },
+    "discount_code": "XMAS10",
+    "referring_article_id": null
   },
   "lines": [
     {
@@ -90,6 +122,24 @@
     "method": "promptpay",
     "paid_at": "2026-12-25T04:12:09Z"
   },
+  "payments": [
+    {
+      "id": "ptx_Qm4r8T",
+      "kind": "charge",
+      "provider": "beam",
+      "method": "promptpay",
+      "status": "succeeded",
+      "amount_satang": 202100,
+      "currency": "THB",
+      "fee_satang": null,
+      "provider_charge_id": "chg_test_77f1",
+      "reference": "KHP-2026-00042",
+      "settlement_ref": null,
+      "captured_at": "2026-12-25T04:12:09Z",
+      "created_at": "2026-12-25T04:10:00Z",
+      "resolved_at": null
+    }
+  ],
   "fulfillments": [],
   "refunds": [],
   "created_at": "2026-12-25T04:10:00Z",

@@ -24,6 +24,7 @@ const CONFIG = {
   merchantId: "codustry-ova1t0",
   apiKey: "sk_test_abc123",
   webhookSecret: btoa("webhook-key-bytes"), // Beam stores this base64
+  retryDelayMs: 0,
 };
 
 /** Matches ChargeInput in payment.ts — kept in one place so a shape change breaks once. */

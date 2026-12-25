@@ -203,7 +203,10 @@ describe("pay route persists providerName only AFTER a successful charge (audit 
   // attachProviderCharge (which also touches updatedAt and only writes
   // while the order is pending), via the deferred attachCharge helper.
   it("defines a deferred attach helper instead of an eager update", () => {
-    expect(paySrc).toContain("const attachCharge = (providerChargeId: string)");
+    // 0058 added the attempt's method as a second parameter.
+    expect(paySrc).toMatch(
+      /const attachCharge = \(\s*providerChargeId: string,/,
+    );
     const helperAt = paySrc.indexOf("const attachCharge");
     const firstWrite = paySrc.indexOf("providerName: provider.name");
     expect(firstWrite).toBeGreaterThan(helperAt);
@@ -213,13 +216,21 @@ describe("pay route persists providerName only AFTER a successful charge (audit 
     const calls = [...paySrc.matchAll(/await attachCharge\(/g)].map(
       (m) => m.index ?? -1,
     );
-    expect(calls).toHaveLength(2);
+    // Cash on delivery (PR 7: no charge to create, only inside its own
+    // branch), direct PromptPay (PR 4), gateway QR, hosted charge.
+    expect(calls).toHaveLength(4);
+    const codAt = paySrc.indexOf("provider instanceof CodPaymentProvider");
+    expect(codAt).toBeGreaterThan(-1);
+    expect(calls[0]).toBeGreaterThan(codAt);
+    const directFailAt = paySrc.indexOf("if (!qr.ok)");
+    expect(directFailAt).toBeGreaterThan(-1);
+    expect(calls[1]).toBeGreaterThan(directFailAt);
     const qrOkAt = paySrc.indexOf("if (qr.ok)");
-    expect(calls[0]).toBeGreaterThan(qrOkAt);
+    expect(calls[2]).toBeGreaterThan(qrOkAt);
     const chargeAt = paySrc.indexOf("await provider.createCharge(chargeInput)");
     const failReturnAt = paySrc.indexOf("if (!charge.ok)");
-    expect(calls[1]).toBeGreaterThan(chargeAt);
-    expect(calls[1]).toBeGreaterThan(failReturnAt);
+    expect(calls[3]).toBeGreaterThan(chargeAt);
+    expect(calls[3]).toBeGreaterThan(failReturnAt);
   });
 
   it("writes providerName through attachProviderCharge", () => {

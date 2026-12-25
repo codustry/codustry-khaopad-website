@@ -19,6 +19,7 @@ const CONFIG = {
   merchantId: "codustry-ova1t0",
   apiKey: "sk_test_abc123",
   webhookSecret: btoa("webhook-key-bytes"),
+  retryDelayMs: 0,
 };
 
 const CHARGE = {
@@ -174,6 +175,7 @@ describe("getChargeStatus (#218)", () => {
       status: "succeeded",
       amount: 10000,
       referenceId: "KP-2026-000123",
+      kind: "charge",
     });
     const [url, init] = spy.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://api.beamcheckout.com/api/v1/charges/ch_1");
@@ -225,6 +227,7 @@ describe("getChargeStatus (#218)", () => {
       amount: 10000,
       referenceId: "KP-2026-000123",
       chargeId: "ch_ok",
+      kind: "link",
     });
   });
 

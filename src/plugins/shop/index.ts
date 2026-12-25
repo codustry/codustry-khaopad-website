@@ -32,7 +32,10 @@ import {
   Package,
   Boxes,
   Ticket,
+  Wallet,
+  ReceiptText,
   BarChart3,
+  Megaphone,
 } from "@lucide/svelte";
 import { defineKhaopadPlugin } from "$lib/plugins/types";
 import {
@@ -101,12 +104,34 @@ registerNavGroup({
       roles: ["super_admin", "admin"],
     },
     {
+      // PR 4: direct PromptPay (merchant ID, account name, hold).
+      href: "/admin/shop/payments",
+      label: m.shop_admin_payments,
+      icon: Wallet,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // PR 5: transfer slips waiting for staff review.
+      href: "/admin/shop/payments/slips",
+      label: m.shop_slips_nav,
+      icon: ReceiptText,
+      roles: ["super_admin", "admin"],
+    },
+    {
       // D5: the finance report. It used to sit in the core "main" group
       // beside the dashboard; the redesigned nav puts it with the rest of
       // the store. Hiding the shop group hides it too.
       href: "/admin/reports",
       label: m.shop_report_title,
       icon: BarChart3,
+      roles: ["super_admin", "admin"],
+      plugin: "shop",
+    },
+    {
+      // Revenue by channel / campaign / discount code (0053 attribution).
+      href: "/admin/reports/marketing",
+      label: m.shop_mkt_title,
+      icon: Megaphone,
       roles: ["super_admin", "admin"],
       plugin: "shop",
     },

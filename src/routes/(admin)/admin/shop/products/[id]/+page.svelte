@@ -2,6 +2,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { Card } from '$lib/components/admin';
 	import SeoPanel from '$lib/components/admin/SeoPanel.svelte';
+	import { Input, Label } from '$lib/components/ui';
 	import ProductForm, { type ProductFormState } from '../ProductForm.svelte';
 	import type { PageData } from './$types';
 
@@ -20,7 +21,8 @@
 			descEn: p.localizations['en']?.seoDescription ?? p.seoDescription ?? '',
 			titleTh: p.localizations['th']?.seoTitle ?? '',
 			descTh: p.localizations['th']?.seoDescription ?? '',
-			noindex: p.noindex
+			noindex: p.noindex,
+			slug: p.slug
 		};
 	}
 	let seoFields = $state(seoSeed());
@@ -53,6 +55,21 @@
 		{#snippet seo(ctx)}
 			<Card title={m.shop_seo_section()} description={m.shop_seo_section_help()}>
 				<input type="hidden" name="seo_present" value="1" />
+				<div class="mb-6 max-w-xl space-y-2">
+					<Label for="slug">{m.shop_admin_slug()}</Label>
+					<Input
+						id="slug"
+						name="slug"
+						maxlength={200}
+						class="font-mono"
+						bind:value={seoFields.slug}
+						disabled={ctx.saving}
+						aria-describedby="slug-help"
+					/>
+					<p id="slug-help" class="text-xs text-muted-foreground">
+						{m.seo_slug_rename_help()}
+					</p>
+				</div>
 				<div class="grid gap-6 lg:grid-cols-2">
 					<div class="min-w-0 space-y-2">
 						<h3 class="text-sm font-medium">{m.shop_admin_en_section()}</h3>

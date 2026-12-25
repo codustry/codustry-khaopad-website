@@ -16,6 +16,57 @@ export const CLOUDFLARE_WEB_ANALYTICS_CSP: CspAdditions = {
   "connect-src": ["https://cloudflareinsights.com"],
 };
 
+/**
+ * Consent-gated marketing pixels ($lib/marketing/pixels): each
+ * destination's script origin and where it reports, added only for the
+ * destinations that have an id configured. The CSP allows them; the
+ * loader still loads nothing until the visitor consents. (img-src
+ * already allows https: for tracking pixels.)
+ */
+export const PIXEL_CSP: Record<
+  "ga4" | "meta" | "tiktok" | "line",
+  CspAdditions
+> = {
+  ga4: {
+    "script-src": ["https://www.googletagmanager.com"],
+    "connect-src": [
+      "https://www.google-analytics.com",
+      "https://region1.google-analytics.com",
+      "https://analytics.google.com",
+      "https://region1.analytics.google.com",
+      "https://stats.g.doubleclick.net",
+      "https://www.googletagmanager.com",
+    ],
+  },
+  meta: {
+    "script-src": ["https://connect.facebook.net"],
+    "connect-src": ["https://www.facebook.com", "https://connect.facebook.net"],
+  },
+  tiktok: {
+    "script-src": ["https://analytics.tiktok.com"],
+    "connect-src": ["https://analytics.tiktok.com"],
+  },
+  line: {
+    "script-src": ["https://d.line-scdn.net", "https://tag.flvcdn.net"],
+    "connect-src": ["https://tr.line.me", "https://d.line-scdn.net"],
+  },
+};
+
+/** CSP additions for the configured pixel destinations (null if none). */
+export function pixelCsp(config: {
+  ga4?: string | null;
+  meta?: string | null;
+  tiktok?: string | null;
+  line?: string | null;
+}): CspAdditions | null {
+  return mergeCspAdditions(
+    config.ga4 ? PIXEL_CSP.ga4 : null,
+    config.meta ? PIXEL_CSP.meta : null,
+    config.tiktok ? PIXEL_CSP.tiktok : null,
+    config.line ? PIXEL_CSP.line : null,
+  );
+}
+
 /** Cloudflare Turnstile widget (script + challenge iframe). */
 export const TURNSTILE_CSP: CspAdditions = {
   "script-src": ["https://challenges.cloudflare.com"],

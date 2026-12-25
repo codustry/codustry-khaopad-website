@@ -72,6 +72,14 @@ export const SHOP_RATE_LIMITS = {
   backInStockIp: { bucket: "bis-ip", limit: 10, windowMs: 60 * MINUTE },
   /** Back-in-stock signups (= confirmation mails) per email address. */
   backInStockEmail: { bucket: "bis-email", limit: 3, windowMs: 60 * MINUTE },
+  /** Transfer-slip uploads per IP (each one may cost a provider check). */
+  slipUploadIp: { bucket: "slip-upload-ip", limit: 10, windowMs: 60 * MINUTE },
+  /** Transfer-slip uploads per order. */
+  slipUploadOrder: {
+    bucket: "slip-upload-order",
+    limit: 6,
+    windowMs: 60 * MINUTE,
+  },
 } as const satisfies Record<string, RateLimitRule>;
 
 /** Minimal D1 surface — tests supply a shim. */

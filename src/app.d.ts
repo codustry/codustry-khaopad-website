@@ -92,6 +92,19 @@ declare global {
         BEAM_WEBHOOK_SECRET?: string;
         BEAM_BASE_URL?: string;
         /**
+         * Optional private R2 bucket for transfer-slip images (PDPA).
+         * Absent = slips go to MEDIA_BUCKET under `private/slips/`, but
+         * only while MEDIA_PUBLIC_BASE_URL is unset (a public custom
+         * domain would expose every key in that bucket); otherwise slip
+         * uploads are switched off until this binding exists.
+         */
+        SLIP_BUCKET?: R2Bucket;
+        /** Slip verification: easyslip | thunder | slipok (secret registry). */
+        SLIP_VERIFY_PROVIDER?: string;
+        SLIP_VERIFY_API_KEY?: string;
+        /** SlipOK only: the branch id. */
+        SLIP_VERIFY_BRANCH_ID?: string;
+        /**
          * Shared secret for /api/shop/cron/sweep, /api/webhooks/cron/retry
          * and /api/telemetry/cron.
          * A secret (`wrangler secret put CRON_SECRET --env <env>`, or
@@ -99,6 +112,24 @@ declare global {
          * send it as the `X-Cron-Secret` header. Absent = endpoints 401.
          */
         CRON_SECRET?: string;
+        /**
+         * Server-side conversions (consent-gated pixels). Worker
+         * secrets, never [vars]: see docs/DEPLOYMENT.md. Each is
+         * optional; a destination without its secret sends nothing.
+         */
+        META_CAPI_TOKEN?: string;
+        /** Optional: Meta "Test events" code while setting up. */
+        META_TEST_EVENT_CODE?: string;
+        /** Optional Graph API version override (default in conversions.ts). */
+        META_GRAPH_VERSION?: string;
+        TIKTOK_EVENTS_TOKEN?: string;
+        GA4_API_SECRET?: string;
+        /**
+         * IndexNow key (8–128 of a-z A-Z 0-9 -). Not a secret: it is
+         * served at /indexnow-key.txt. Set = /api/seo/cron/indexnow
+         * submits changed URLs; absent = IndexNow off.
+         */
+        INDEXNOW_KEY?: string;
         /**
          * Resend API key + verified sender for order receipt emails.
          * Absent = checkout still succeeds, customer just doesn't

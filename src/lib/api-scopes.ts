@@ -30,6 +30,10 @@ export const ADMIN_SCOPES = [
   "orders:read",
   "orders:write",
   "fulfillments:write",
+  // PR 7: record a payment collected outside Khao Pad (cash on
+  // delivery). Moves an order to paid, so it is never part of a default
+  // grant (connectors ask for it by name).
+  "payments:write",
   "products:read",
   "products:write",
   "inventory:read",

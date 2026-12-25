@@ -11,7 +11,8 @@
  * `methodId` back as `shippingMethod` to /api/shop/checkout/start,
  * which re-quotes and re-validates the id server-side.
  *
- * Returns: { ok: true, quotes: [{ methodId, label, amountSatang }] }
+ * Returns: { ok: true, quotes: [{ methodId, label, amountSatang, zoneId }] }
+ * (`zoneId` lets checkout tell whether cash on delivery is offered there.)
  * An empty `quotes` array means either no zone matches the country
  * ("we don't ship there") or the store has no shipping configured.
  */
@@ -52,6 +53,7 @@ export const GET: RequestHandler = async ({
       methodId: q.methodId,
       label: q.name,
       amountSatang: q.amountSatang,
+      zoneId: q.zoneId,
     })),
   });
 };

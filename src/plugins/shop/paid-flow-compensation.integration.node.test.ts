@@ -403,7 +403,8 @@ describe("paid-order flow: a failing step never undoes or skips the rest", () =>
   it("a failing flip itself leaves the order pending and payable by the redelivery", async () => {
     const o = await pendingOrder();
     faults.push({
-      match: /^\s*UPDATE shop_orders\s+SET status = 'paid'/,
+      // The flip (PR 7: legacy status derived from the fulfilment axis).
+      match: /^\s*UPDATE shop_orders\s+SET status = CASE fulfillment_status/,
       times: 1,
     });
     await expect(pay(o.orderId)).rejects.toThrow(/injected/);
