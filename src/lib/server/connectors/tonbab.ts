@@ -49,6 +49,17 @@ export const API_VERSION = "2026-12-25";
 export const PAIRING_TTL_MS = 30 * 60_000;
 export const PAIRING_PREFIX = "KPPAIR1.";
 
+/**
+ * Promotions v2: Tonbab is the promotion master and pushes promotions
+ * and personal codes to every channel it sells on, so a pairing asks for
+ * both discount scopes. A pairing made before they existed gets them
+ * from "Grant discount access" (grantTonbabDiscountAccess).
+ */
+export const TONBAB_DISCOUNT_SCOPES: ApiKeyScope[] = [
+  "discounts:read",
+  "discounts:write",
+];
+
 export const TONBAB_SCOPES: ApiKeyScope[] = [
   "orders:read",
   "products:read",
@@ -56,7 +67,16 @@ export const TONBAB_SCOPES: ApiKeyScope[] = [
   "inventory:write",
   "customers:read",
   "fulfillments:write",
+  ...TONBAB_DISCOUNT_SCOPES,
 ];
+
+/** Uses of Tonbab-managed codes on this site (promotions.md §4). */
+export const TONBAB_DISCOUNT_EVENTS: WebhookEvent[] = [
+  "discount.reserved",
+  "discount.redeemed",
+  "discount.released",
+  "discount.updated",
+] as WebhookEvent[];
 
 export const TONBAB_EVENTS: WebhookEvent[] = [
   "ping",
@@ -71,6 +91,7 @@ export const TONBAB_EVENTS: WebhookEvent[] = [
   "product.created",
   "product.updated",
   "product.deleted",
+  ...TONBAB_DISCOUNT_EVENTS,
 ] as WebhookEvent[];
 
 /** Placeholder until Tonbab registers its URL; the subscription is disabled. */
@@ -461,8 +482,12 @@ export async function connectorHealthReport(
         .limit(1)
         .get()
     : null;
+  const keyScopes = await apiKeyScopes(d1, key.id);
   return {
     status: connector.status,
+    // Promotions v2 (promotions.md §1): what this site can run for the
+    // connector. `discounts.v2` needs the discount scopes on this key.
+    capabilities: discountCapabilities(connector, keyScopes),
     last_inbound_at: connector.lastInboundAt,
     last_outbound_at: lastOut?.at ?? connector.lastOutboundAt,
     errors_24h: health.errors24h,
@@ -475,6 +500,93 @@ export async function connectorHealthReport(
       ...(await loadProductSyncSettings(d1)),
     },
   };
+}
+
+async function apiKeyScopes(d1: D1Database, keyId: string): Promise<string[]> {
+  const row = await drizzle(d1)
+    .select({ scopes: apiKeys.scopes })
+    .from(apiKeys)
+    .where(eq(apiKeys.id, keyId))
+    .get();
+  try {
+    const parsed = JSON.parse(row?.scopes ?? "[]");
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Promotions v2 capability strings for `health`. */
+export function discountCapabilities(
+  _connector: ConnectorRecord,
+  keyScopes: readonly string[],
+): string[] {
+  const caps: string[] = [];
+  if (TONBAB_DISCOUNT_SCOPES.every((s) => keyScopes.includes(s))) {
+    caps.push("discounts.v2");
+  }
+  return caps;
+}
+
+/**
+ * "Grant discount access" for a pairing made before the discount scopes
+ * existed: adds discounts:read / discounts:write to the connector's key
+ * and the discount.* events to its subscription, audits it, and tells
+ * Tonbab with `connector.scopes_changed` so it re-reads `health`.
+ * Idempotent.
+ */
+export async function grantTonbabDiscountAccess(
+  deps: Deps,
+  connectorId: string,
+  actorId: string,
+): Promise<{ scopes: string[]; changed: boolean }> {
+  const d1 = deps.env.DB;
+  const connector = await getConnector(d1, connectorId);
+  if (
+    !connector ||
+    connector.kind !== TONBAB_KIND ||
+    connector.status === "disconnected" ||
+    !connector.apiKeyId
+  ) {
+    throw new ConnectorError("Tonbab is not connected.", "not_found");
+  }
+  const current = await apiKeyScopes(d1, connector.apiKeyId);
+  const next = [...new Set([...current, ...TONBAB_DISCOUNT_SCOPES])];
+  const changed = next.length !== current.length;
+  if (changed) {
+    await drizzle(d1)
+      .update(apiKeys)
+      .set({ scopes: JSON.stringify(next) })
+      .where(eq(apiKeys.id, connector.apiKeyId))
+      .run();
+  }
+  let webhook = connector.webhookId
+    ? await deps.content.getWebhook(connector.webhookId)
+    : null;
+  if (webhook) {
+    const events = [
+      ...new Set([...webhook.events, ...TONBAB_DISCOUNT_EVENTS]),
+    ] as WebhookEvent[];
+    if (events.length !== webhook.events.length) {
+      webhook =
+        (await deps.content.updateWebhook(webhook.id, { events })) ?? webhook;
+    }
+  }
+  if (changed) {
+    await logAudit(d1, actorId, "connector.scopes_change", connector.id, {
+      kind: connector.kind,
+      added: TONBAB_DISCOUNT_SCOPES.filter((s) => !current.includes(s)),
+    });
+    if (webhook?.enabled) {
+      await deliverToWebhook(
+        deps.content,
+        webhook,
+        "connector.scopes_changed" as WebhookEvent,
+        { connector_id: connector.id, scopes: next },
+      ).catch(() => {});
+    }
+  }
+  return { scopes: next, changed };
 }
 
 /** Disconnect hook: everything the pairing created is revoked. */

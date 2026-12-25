@@ -59,7 +59,9 @@
 		'products:write': m.cms_api_scope_products_write,
 		'inventory:read': m.cms_api_scope_inventory_read,
 		'inventory:write': m.cms_api_scope_inventory_write,
-		'customers:read': m.cms_api_scope_customers_read
+		'customers:read': m.cms_api_scope_customers_read,
+		'discounts:read': m.cms_api_scope_discounts_read,
+		'discounts:write': m.cms_api_scope_discounts_write
 	};
 
 	let createOpen = $state(false);

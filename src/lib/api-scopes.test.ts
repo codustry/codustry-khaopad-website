@@ -30,6 +30,8 @@ describe("api scopes", () => {
         "articles:write",
         "categories:read",
         "customers:read",
+        "discounts:read",
+        "discounts:write",
         "fulfillments:write",
         "inventory:read",
         "inventory:write",
@@ -60,6 +62,7 @@ describe("api scopes", () => {
     expect(scopeAllows(["articles:write"], "articles:read")).toBe(false);
     expect(scopeAllows(["articles:read"], "articles:write")).toBe(false);
     expect(scopeAllows(["orders:read"], "customers:read")).toBe(false);
+    expect(scopeAllows(["discounts:write"], "discounts:read")).toBe(false);
     expect(scopeAllows([], "orders:read")).toBe(false);
   });
 });

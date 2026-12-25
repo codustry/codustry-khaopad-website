@@ -66,6 +66,30 @@ export function eventV1Data(
       updated_at,
     };
   }
+  if (event.startsWith("discount.")) {
+    // Promotions v2 (contracts/connectors/promotions.md §4): the payload
+    // is already in wire shape. Facts about Khao Pad orders, so no
+    // origin_connector (the no-echo rule does not apply).
+    const allowed =
+      event === "discount.updated"
+        ? ["discount_id", "external_id", "status", "paused_locally"]
+        : [
+            "discount_id",
+            "external_id",
+            "code",
+            "code_external_ref",
+            "order_id",
+            "order_number",
+            "channel",
+            "central_status",
+            ...(event === "discount.redeemed" ? ["amount_satang"] : []),
+            ...(event === "discount.released" ? ["reason"] : []),
+          ];
+    const data: Payload = {};
+    for (const k of allowed) data[k] = p[k] ?? null;
+    data.updated_at = updated_at;
+    return data;
+  }
   if (event === "ping") {
     return { connector_id: str(p.connector_id), origin_connector: null };
   }

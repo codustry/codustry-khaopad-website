@@ -46,6 +46,8 @@
 			problems: Problem[];
 			canDisconnect: boolean;
 			canPair: boolean;
+			canGrantDiscounts: boolean;
+			discountAccess: { granted: boolean } | null;
 			productSync: {
 				priceOwner: 'tonbab' | 'khaopad';
 				syncTitleDescription: boolean;
@@ -276,6 +278,22 @@
 						</label>
 						<Button type="submit" variant="outline" size="sm">{m.admin_apps_save()}</Button>
 					</form>
+				</Card>
+			{/if}
+
+			{#if data.discountAccess}
+				<Card title={m.admin_apps_discounts_title()} description={m.admin_apps_discounts_help()}>
+					{#if data.discountAccess.granted}
+						<p class="flex items-center gap-2 text-sm text-muted-foreground">
+							<CircleCheck class="size-4" aria-hidden="true" />{m.admin_apps_discounts_granted()}
+						</p>
+					{:else if data.canGrantDiscounts}
+						<form method="POST" action="?/grantDiscounts" use:enhance={enhanceWithToast({ success: m.admin_apps_discounts_granted() })}>
+							<Button type="submit" variant="outline" size="sm">{m.admin_apps_discounts_grant()}</Button>
+						</form>
+					{:else}
+						<p class="text-sm text-muted-foreground">{m.admin_apps_discounts_ask()}</p>
+					{/if}
 				</Card>
 			{/if}
 

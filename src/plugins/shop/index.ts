@@ -64,6 +64,12 @@ registerWebhookEvent("order.fulfilled");
 registerWebhookEvent("order.delivered");
 registerWebhookEvent("order.cancelled");
 registerWebhookEvent("order.refunded");
+// Promotions v2 (0071): uses of connector-managed codes, and local
+// pauses of connector-managed promotions.
+registerWebhookEvent("discount.reserved");
+registerWebhookEvent("discount.redeemed");
+registerWebhookEvent("discount.released");
+registerWebhookEvent("discount.updated");
 
 // Module-load registration — runs before the first render in both
 // client and server bundles. See docs/plugin-authoring.md.

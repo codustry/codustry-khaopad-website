@@ -136,6 +136,19 @@ export const shopDiscountCodes = sqliteTable(
       .notNull()
       .default(false),
     archivedAt: text("archived_at"),
+    // ── Promotions v2, Admin API (0071).
+    /**
+     * draft | active | paused | ended | archived. NULL on v1 rows: the
+     * status is then derived from `active`. `active` stays the switch
+     * checkout reads and is written as `status = 'active'`.
+     */
+    status: text("status"),
+    /** free_shipping: `{ max_shipping_satang, destinations }`. */
+    shippingJson: text("shipping_json"),
+    /** Optional spend cap; reported, enforced by the connector. */
+    budgetSatang: integer("budget_satang"),
+    /** Code-set defaults (contract `code_set`) for codes added later. */
+    codeSetJson: text("code_set_json"),
   },
   (t) => ({
     codeUnique: uniqueIndex("shop_discount_codes_code_unique").on(t.code),
@@ -236,6 +249,41 @@ export const shopDiscountRedemptions = sqliteTable(
     codeIdx: index("shop_discount_redemptions_code_idx")
       .on(t.redeemCodeId)
       .where(sql`${t.redeemCodeId} IS NOT NULL`),
+  }),
+);
+
+/**
+ * 0071: the latest state of every use a promotion ever had on an order,
+ * for the connector redemption feed (GET /discount-redemptions). Unlike
+ * shop_discount_redemptions (live uses only: a released use is deleted
+ * there so it stops counting), a released use stays here.
+ */
+export const shopDiscountRedemptionFeed = sqliteTable(
+  "shop_discount_redemption_feed",
+  {
+    id: text("id").primaryKey(),
+    discountId: text("discount_id").notNull(),
+    orderId: text("order_id").notNull(),
+    redeemCodeId: text("redeem_code_id"),
+    status: text("status", {
+      enum: ["reserved", "redeemed", "released"],
+    }).notNull(),
+    amountSatang: integer("amount_satang").notNull(),
+    centralStatus: text("central_status"),
+    /** released: cancelled | expired. */
+    reason: text("reason"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => ({
+    uq: uniqueIndex("shop_discount_redemption_feed_uq").on(
+      t.discountId,
+      t.orderId,
+    ),
+    updatedIdx: index("shop_discount_redemption_feed_updated_idx").on(
+      t.updatedAt,
+      t.id,
+    ),
   }),
 );
 

@@ -130,6 +130,12 @@ export async function validateDiscount(
   if (!rc || !discount) {
     return { ok: false, reason: "NOT_FOUND", message: "Code not found" };
   }
+  // 0071: promotions pushed through the Admin API (engine_version 2)
+  // are evaluated by the promotions engine only; this v1 path never
+  // applies them with v1 semantics.
+  if (discount.engineVersion !== 1) {
+    return { ok: false, reason: "NOT_FOUND", message: "Code not found" };
+  }
   return evaluateDiscountAgainstContext(db, discount, input, rc);
 }
 
@@ -383,6 +389,7 @@ export async function evaluateAutomaticDiscounts(
       and(
         eq(shopDiscountCodes.method, "automatic"),
         eq(shopDiscountCodes.active, true),
+        eq(shopDiscountCodes.engineVersion, 1),
       ),
     )
     .all();
@@ -421,6 +428,71 @@ export function chooseBestDiscount(
     return code;
   }
   return autoOutcome;
+}
+
+/** One row of the connector redemption feed (0071). */
+export type RedemptionFeedUpdate = {
+  discountId: string;
+  orderId: string;
+  redeemCodeId?: string | null;
+  status: "reserved" | "redeemed" | "released";
+  amountSatang: number;
+  centralStatus?: string | null;
+  reason?: "cancelled" | "expired" | null;
+};
+
+/**
+ * Record the latest state of a use in shop_discount_redemption_feed
+ * (0071), which GET /discount-redemptions reads. Best-effort: the feed
+ * is a connector's safety net next to the events, so a failed write is
+ * logged and never fails the checkout or payment that caused it.
+ */
+export async function recordRedemptionFeed(
+  d1: D1Database,
+  updates: RedemptionFeedUpdate[],
+  now: string = new Date().toISOString(),
+): Promise<void> {
+  if (updates.length === 0) return;
+  try {
+    await d1.batch(
+      updates.map((u) =>
+        d1
+          .prepare(
+            `INSERT INTO shop_discount_redemption_feed
+               (id, discount_id, order_id, redeem_code_id, status, amount_satang,
+                central_status, reason, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+             ON CONFLICT(discount_id, order_id) DO UPDATE SET
+               status = excluded.status,
+               amount_satang = CASE WHEN excluded.status = 'released'
+                 THEN shop_discount_redemption_feed.amount_satang
+                 ELSE excluded.amount_satang END,
+               redeem_code_id = COALESCE(excluded.redeem_code_id,
+                 shop_discount_redemption_feed.redeem_code_id),
+               central_status = COALESCE(excluded.central_status,
+                 shop_discount_redemption_feed.central_status),
+               reason = excluded.reason,
+               updated_at = excluded.updated_at`,
+          )
+          .bind(
+            `rdm_${nanoid(16)}`,
+            u.discountId,
+            u.orderId,
+            u.redeemCodeId ?? null,
+            u.status,
+            u.amountSatang,
+            u.centralStatus ?? null,
+            u.reason ?? null,
+            now,
+          ),
+      ),
+    );
+  } catch (err) {
+    console.warn(
+      "[shop.discount] redemption feed write failed:",
+      err instanceof Error ? err.message : err,
+    );
+  }
 }
 
 /**
@@ -506,7 +578,18 @@ export async function reserveRedemption(
       phone,
     )
     .run();
-  if (((result.meta as { changes?: number })?.changes ?? 0) > 0) return true;
+  if (((result.meta as { changes?: number })?.changes ?? 0) > 0) {
+    await recordRedemptionFeed(d1, [
+      {
+        discountId: input.discountId,
+        orderId: input.orderId,
+        redeemCodeId: input.redeemCodeId ?? null,
+        status: "reserved",
+        amountSatang: input.amountSatang,
+      },
+    ]);
+    return true;
+  }
   // 0 changes: either the cap is reached, or this order already holds
   // the use (a replay). Only the latter is a success.
   const existing = await d1
@@ -527,7 +610,25 @@ export async function reserveRedemption(
 export async function releaseRedemption(
   d1: D1Database,
   orderId: string,
-): Promise<void> {
+  reason: "cancelled" | "expired" = "cancelled",
+): Promise<ReleasedRedemption[]> {
+  const held = await d1
+    .prepare(
+      `SELECT discount_id, redeem_code_id, amount_satang, central_status,
+              central_reservation_id
+       FROM shop_discount_redemptions
+       WHERE order_id = ?1 AND status = 'reserved'`,
+    )
+    .bind(orderId)
+    .all<{
+      discount_id: string;
+      redeem_code_id: string | null;
+      amount_satang: number;
+      central_status: string | null;
+      central_reservation_id: string | null;
+    }>();
+  const rows = held.results ?? [];
+  if (rows.length === 0) return [];
   await d1
     .prepare(
       `DELETE FROM shop_discount_redemptions
@@ -535,7 +636,34 @@ export async function releaseRedemption(
     )
     .bind(orderId)
     .run();
+  await recordRedemptionFeed(
+    d1,
+    rows.map((r) => ({
+      discountId: r.discount_id,
+      orderId,
+      redeemCodeId: r.redeem_code_id,
+      status: "released" as const,
+      amountSatang: r.amount_satang,
+      reason,
+    })),
+  );
+  return rows.map((r) => ({
+    discountId: r.discount_id,
+    redeemCodeId: r.redeem_code_id,
+    amountSatang: r.amount_satang,
+    centralStatus: r.central_status,
+    centralReservationId: r.central_reservation_id,
+  }));
 }
+
+/** A reserved use given back by `releaseRedemption`. */
+export type ReleasedRedemption = {
+  discountId: string;
+  redeemCodeId: string | null;
+  amountSatang: number;
+  centralStatus: string | null;
+  centralReservationId: string | null;
+};
 
 /**
  * Finalise an order's redemption at payment: a reserved row flips to
@@ -568,7 +696,21 @@ export async function finalizeRedemption(
     )
     .bind(input.discountId, input.orderId, now)
     .run();
-  if (((flipped.meta as { changes?: number })?.changes ?? 0) > 0) return;
+  if (((flipped.meta as { changes?: number })?.changes ?? 0) > 0) {
+    await recordRedemptionFeed(
+      d1,
+      [
+        {
+          discountId: input.discountId,
+          orderId: input.orderId,
+          status: "redeemed",
+          amountSatang: input.amountSatang,
+        },
+      ],
+      now,
+    );
+    return;
+  }
   let redeemCodeId: string | null = null;
   const code = input.code?.trim().toUpperCase();
   if (code) {
@@ -582,6 +724,19 @@ export async function finalizeRedemption(
     redeemCodeId = rc?.id ?? null;
   }
   await recordRedemption(d1, { ...input, redeemCodeId });
+  await recordRedemptionFeed(
+    d1,
+    [
+      {
+        discountId: input.discountId,
+        orderId: input.orderId,
+        redeemCodeId,
+        status: "redeemed",
+        amountSatang: input.amountSatang,
+      },
+    ],
+    now,
+  );
 }
 
 /**
@@ -667,6 +822,8 @@ export type CreateDiscountInput = {
 
 /** Typed-code charset for codes created in the admin (pre-0052 rule). */
 const LOCAL_CODE_RE = /^[A-Z0-9_-]{2,32}$/;
+/** Connector code rule (promotions.md §2); same as PROMOTION_CODE_RE. */
+const CONTRACT_CODE_RE = /^(?=.{4,32}$)[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
 /** Prefixes reserved for sentinel codes on promotion rows. */
 const SENTINEL_RE = /^(AUTO|SET)-/;
 
@@ -769,7 +926,17 @@ export async function addRedeemCodes(
   d1: D1Database,
   discountId: string,
   items: RedeemCodeInput[],
+  opts: {
+    /**
+     * `contract` (codes pushed by a connector): upper-case A–Z, 0–9 and
+     * single hyphens, 4–32 characters (promotions.md §2). Default
+     * `local`: the admin's 2–32 characters with `_` allowed.
+     */
+    codeRule?: "local" | "contract";
+  } = {},
 ): Promise<RedeemCodeResult[]> {
+  const codeRe =
+    opts.codeRule === "contract" ? CONTRACT_CODE_RE : LOCAL_CODE_RE;
   if (items.length > MAX_REDEEM_CODES_PER_CALL) {
     throw new Error(
       `At most ${MAX_REDEEM_CODES_PER_CALL} codes per call (got ${items.length})`,
@@ -792,8 +959,12 @@ export async function addRedeemCodes(
     const code = (item.code ?? "").trim().toUpperCase();
     const invalid = (error: string) =>
       results.push({ code, result: "invalid", error });
-    if (!LOCAL_CODE_RE.test(code) || SENTINEL_RE.test(code)) {
-      invalid("code must be 2-32 chars of A-Z / 0-9 / _ / -");
+    if (!codeRe.test(code) || SENTINEL_RE.test(code)) {
+      invalid(
+        opts.codeRule === "contract"
+          ? "code must be 4-32 chars of A-Z / 0-9 with single hyphens"
+          : "code must be 2-32 chars of A-Z / 0-9 / _ / -",
+      );
       continue;
     }
     if (
@@ -892,4 +1063,103 @@ export async function addRedeemCodes(
     }
   }
   return results;
+}
+
+/** A use as the discount.* events describe it (contract §4). */
+export type DiscountUseEventPayload = {
+  discount_id: string;
+  external_id: string | null;
+  code: string | null;
+  code_external_ref: string | null;
+  order_id: string;
+  order_number: string;
+  channel: string;
+  central_status: string | null;
+  updated_at: string;
+  amount_satang?: number;
+  reason?: "cancelled" | "expired";
+};
+
+/**
+ * The uses on an order that a connector must hear about: a use of a
+ * code with its own usage limit (`max_uses`) from a connector-managed
+ * promotion (`source = 'connector:…'`). Those are the codes a connector
+ * burns on its other channels (contracts/connectors/promotions.md §4).
+ *
+ * `uses` defaults to the order's live uses; pass the rows
+ * `releaseRedemption` returned for a release (they are gone by then).
+ */
+export async function connectorDiscountUses(
+  d1: D1Database,
+  orderId: string,
+  uses?: Array<{
+    discountId: string;
+    redeemCodeId: string | null;
+    amountSatang: number;
+    centralStatus?: string | null;
+  }>,
+): Promise<DiscountUseEventPayload[]> {
+  const live =
+    uses ??
+    (
+      (
+        await d1
+          .prepare(
+            `SELECT discount_id, redeem_code_id, amount_satang, central_status
+             FROM shop_discount_redemptions WHERE order_id = ?1`,
+          )
+          .bind(orderId)
+          .all<{
+            discount_id: string;
+            redeem_code_id: string | null;
+            amount_satang: number;
+            central_status: string | null;
+          }>()
+      ).results ?? []
+    ).map((r) => ({
+      discountId: r.discount_id,
+      redeemCodeId: r.redeem_code_id,
+      amountSatang: r.amount_satang,
+      centralStatus: r.central_status,
+    }));
+  const withCode = live.filter((u) => u.redeemCodeId);
+  if (withCode.length === 0) return [];
+  const order = await d1
+    .prepare(
+      `SELECT order_number, channel, updated_at FROM shop_orders WHERE id = ?1`,
+    )
+    .bind(orderId)
+    .first<{ order_number: string; channel: string; updated_at: string }>();
+  if (!order) return [];
+  const out: DiscountUseEventPayload[] = [];
+  for (const u of withCode) {
+    const row = await d1
+      .prepare(
+        `SELECT d.external_id, rc.code, rc.external_ref
+         FROM shop_discount_codes d
+         JOIN shop_discount_redeem_codes rc ON rc.discount_id = d.id
+         WHERE d.id = ?1 AND rc.id = ?2
+           AND d.source LIKE 'connector:%' AND rc.max_uses IS NOT NULL`,
+      )
+      .bind(u.discountId, u.redeemCodeId)
+      .first<{
+        external_id: string | null;
+        code: string;
+        external_ref: string | null;
+      }>();
+    if (!row) continue;
+    out.push({
+      discount_id: u.discountId,
+      external_id: row.external_id,
+      code: row.code,
+      code_external_ref: row.external_ref,
+      order_id: orderId,
+      order_number: order.order_number,
+      channel: order.channel,
+      central_status: u.centralStatus ?? null,
+      updated_at: new Date().toISOString(),
+      amount_satang: u.amountSatang,
+    });
+  }
+  return out;
 }

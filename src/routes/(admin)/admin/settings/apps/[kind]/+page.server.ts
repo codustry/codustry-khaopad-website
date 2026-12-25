@@ -17,6 +17,10 @@ import {
   setCapabilities,
   setPaused,
 } from "$lib/server/connectors";
+import {
+  grantTonbabDiscountAccess,
+  TONBAB_DISCOUNT_SCOPES,
+} from "$lib/server/connectors/tonbab";
 import { getLocale } from "$lib/paraglide/runtime";
 import type { Actions, PageServerLoad } from "./$types";
 import * as m from "$lib/paraglide/messages";
@@ -81,6 +85,13 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
     // Product sync settings (Tonbab only): who owns price and titles.
     productSync:
       manifest.id === "tonbab" && d1 ? await loadProductSyncSettings(d1) : null,
+    // Promotions v2: whether the connector's key can push promotions and
+    // codes. Granting it later is a super admin action (grantDiscounts).
+    discountAccess:
+      manifest.id === "tonbab" && d1 && install?.apiKeyId
+        ? await tonbabDiscountAccess(d1, install.apiKeyId)
+        : null,
+    canGrantDiscounts: hasRole(locals.user, "super_admin"),
     canDisconnect: hasRole(locals.user, "super_admin"),
     canPair:
       Boolean(manifest.createPairing) && hasRole(locals.user, "super_admin"),
@@ -101,7 +112,54 @@ async function loadInstall(
   return { env, install, user: locals.user };
 }
 
+async function tonbabDiscountAccess(
+  d1: D1Database,
+  apiKeyId: string,
+): Promise<{ granted: boolean }> {
+  const row = await d1
+    .prepare(`SELECT scopes FROM api_keys WHERE id = ?1`)
+    .bind(apiKeyId)
+    .first<{ scopes: string }>();
+  let scopes: string[] = [];
+  try {
+    scopes = JSON.parse(row?.scopes ?? "[]");
+  } catch {
+    /* none */
+  }
+  return {
+    granted: TONBAB_DISCOUNT_SCOPES.every((s) => scopes.includes(s)),
+  };
+}
+
 export const actions: Actions = {
+  /**
+   * Promotions v2: give an existing Tonbab pairing the discount scopes
+   * (super admin). Same key, audited; Tonbab is told to re-read health.
+   */
+  grantDiscounts: async ({ locals, platform, params }) => {
+    const { env, install, user } = await loadInstall(
+      locals,
+      platform,
+      params.kind,
+    );
+    if (!hasRole(user, "super_admin"))
+      return fail(403, { error: "Super admins only" });
+    if (install.kind !== "tonbab")
+      return fail(400, { error: "Only Tonbab manages discounts." });
+    try {
+      await grantTonbabDiscountAccess(
+        { env, content: locals.content },
+        install.id,
+        user.id,
+      );
+    } catch (err) {
+      if (err instanceof ConnectorError)
+        return fail(409, { error: err.message });
+      throw err;
+    }
+    return { success: true };
+  },
+
   /**
    * Generate a pairing code (super admin). The code is returned once in
    * the action result and never stored; regenerating revokes the last.

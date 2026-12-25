@@ -9,8 +9,8 @@
  * `contracts/connectors/fixtures/` are the source of truth for shapes and
  * are checked against the validators here.
  *
- * Contract only: nothing in the app serves these endpoints yet. Every
- * shape is additive to `api_version 2026-12-25`.
+ * Served by `$lib/server/admin-api/discounts.ts` (/api/v1/admin/discounts…).
+ * Every shape is additive to `api_version 2026-12-25`.
  *
  * Money is integer satang. Times are ISO-8601 UTC. IDs are opaque.
  */

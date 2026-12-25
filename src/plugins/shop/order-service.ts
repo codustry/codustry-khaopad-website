@@ -74,6 +74,7 @@ import {
 } from "./schema-operations";
 import { deductVariantOnHand, restoreVariantOnHand } from "./inventory";
 import {
+  connectorDiscountUses,
   finalizeRedemption,
   releaseRedemption,
   reserveRedemption,
@@ -446,6 +447,38 @@ export class OrderService {
   }
 
   /**
+   * 0071: discount.reserved / .redeemed / .released for the uses a
+   * connector must hear about (connector-managed codes with a usage
+   * limit; see connectorDiscountUses). Best-effort like emit().
+   */
+  private async emitDiscountUses(
+    event: "discount.reserved" | "discount.redeemed" | "discount.released",
+    orderId: string,
+    released?: Awaited<ReturnType<typeof releaseRedemption>>,
+    reason?: "cancelled" | "expired",
+  ): Promise<void> {
+    if (!this.emitEvent) return;
+    try {
+      const uses = await connectorDiscountUses(this.d1, orderId, released);
+      for (const u of uses) {
+        const { amount_satang, ...rest } = u;
+        this.emit(event, {
+          ...rest,
+          ...(event === "discount.redeemed" ? { amount_satang } : {}),
+          ...(event === "discount.released"
+            ? { reason: reason ?? "cancelled" }
+            : {}),
+        });
+      }
+    } catch (err) {
+      console.error(
+        `[shop.order] discount events for ${orderId} failed:`,
+        err instanceof Error ? dbErrorMessage(err) : err,
+      );
+    }
+  }
+
+  /**
    * Append a timeline row (C2). Best-effort by design — the timeline
    * is an operational convenience, and a failed audit write must never
    * fail the money/lifecycle write that triggered it (same contract as
@@ -768,6 +801,7 @@ export class OrderService {
       .limit(1)
       .get();
     if (created) this.emit("order.created", this.eventPayload(created));
+    if (discountId) await this.emitDiscountUses("discount.reserved", orderId);
     await this.logEvent({
       orderId,
       kind: "created",
@@ -1417,6 +1451,7 @@ export class OrderService {
           err instanceof Error ? dbErrorMessage(err) : err,
         );
       }
+      await this.emitDiscountUses("discount.redeemed", order.id);
     }
 
     const paidOrder: ShopOrder = {
@@ -1622,6 +1657,8 @@ export class OrderService {
     orderId: string;
     /** Timeline wording; defaults to the payment-failed/abandoned text. */
     reason?: string;
+    /** 0071: why a reserved discount use is released (event `reason`). */
+    cause?: "cancelled" | "expired";
   }): Promise<boolean> {
     const order = await this.db
       .select()
@@ -1736,8 +1773,17 @@ export class OrderService {
     }
 
     // A reserved discount use goes back to the code (0038).
+    const cause = input.cause ?? "cancelled";
     try {
-      await releaseRedemption(this.d1, order.id);
+      const released = await releaseRedemption(this.d1, order.id, cause);
+      if (released.length > 0) {
+        await this.emitDiscountUses(
+          "discount.released",
+          order.id,
+          released,
+          cause,
+        );
+      }
     } catch {
       /* best-effort: an orphan reservation only over-counts one use */
     }
@@ -1810,6 +1856,7 @@ export class OrderService {
         await this.markCancelled({
           orderId: row.id,
           reason: "Order expired unpaid",
+          cause: "expired",
         })
       ) {
         cancelled++;
