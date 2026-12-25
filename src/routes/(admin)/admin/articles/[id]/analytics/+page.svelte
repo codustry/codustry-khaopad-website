@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { resolve } from '$app/paths';
 	import { BarChart3 } from '@lucide/svelte';
 	import { Badge } from '$lib/components/ui';
@@ -18,6 +19,10 @@
 		return `${min}m ${sec}s`;
 	}
 </script>
+
+<svelte:head>
+	<title>{m.shop_admin_analytics()} — {data.articleTitle} — {m.cms_app_name()}</title>
+</svelte:head>
 
 <PageShell width="default">
 	<PageHeader
