@@ -52,6 +52,7 @@ import { track, buildEventContext } from "$lib/server/analytics/track";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { requireSameOrigin } from "$lib/server/http/same-origin";
 import { grantOrderAccess } from "$lib/server/shop/order-access";
+import { syncCartAttribution } from "$lib/server/shop/cart-attribution";
 import {
   RATE_LIMITED_BODY,
   SHOP_RATE_LIMITS,
@@ -320,6 +321,7 @@ export const POST: RequestHandler = async ({
     let discountSatang = 0;
     let discountCodeSnapshot: string | null = null;
     let discountId: string | null = null;
+    let discountRedeemCodeId: string | null = null;
     let discountIsFreeShipping = false;
     {
       const {
@@ -332,6 +334,8 @@ export const POST: RequestHandler = async ({
         shippingSatang,
         userId: locals.user?.id ?? null,
         userEmail: email,
+        // 0052: phone-bound codes and phone-keyed per-customer caps.
+        userPhone: shippingAddress?.phone ?? null,
       };
       let codeOutcome: Awaited<ReturnType<typeof validateDiscount>> | null =
         null;
@@ -362,8 +366,11 @@ export const POST: RequestHandler = async ({
       const chosen = chooseBestDiscount(codeOutcome, autoOutcome);
       if (chosen) {
         discountSatang = chosen.amountSatang;
-        discountCodeSnapshot = chosen.discount.code;
+        // 0052: the typed redeem code (a personal code's own text, not
+        // its promotion's sentinel); unchanged for automatics.
+        discountCodeSnapshot = chosen.code;
         discountId = chosen.discount.id;
+        discountRedeemCodeId = chosen.redeemCodeId;
         // Free-shipping automatics ride the existing
         // discountIsFreeShipping path — allocation and totals treat
         // them identically to free-shipping codes.
@@ -392,6 +399,32 @@ export const POST: RequestHandler = async ({
       discountSatang,
       discountIsFreeShipping,
       tax: taxRate,
+    });
+
+    // v3.4: resolve attributedArticleSlug → article id (used by the
+    // analytics purchase event and, with consent, the order attribution).
+    let attributedArticleId: string | undefined;
+    if (
+      body?.attributedArticleSlug &&
+      // Cap length at 128 chars — slugify's practical max is ~80,
+      // this leaves headroom without inviting a DOS via a 100KB
+      // payload dropped into getArticleBySlug.
+      body.attributedArticleSlug.length <= 128 &&
+      /^[a-z0-9-]+$/.test(body.attributedArticleSlug)
+    ) {
+      try {
+        const article = await locals.content.getArticleBySlug(
+          body.attributedArticleSlug,
+        );
+        if (article) attributedArticleId = article.id;
+      } catch {
+        /* content provider unavailable — attribution stays undefined */
+      }
+    }
+    // 0053: refresh the cart's attribution from the consent-gated
+    // cookie; createFromCart snapshots it onto the order.
+    await syncCartAttribution(env.DB, cart, cookies, {
+      referringArticleId: attributedArticleId ?? null,
     });
 
     // Claims the cart atomically (a concurrent start on the same cart
@@ -435,6 +468,8 @@ export const POST: RequestHandler = async ({
         discountSatang: totals.discountSatang,
         discountIsFreeShipping,
         discountCodeSnapshot,
+        discountRedeemCodeId,
+        userPhone: shippingAddress?.phone ?? null,
         discountId,
       });
     } catch (err) {
@@ -476,24 +511,6 @@ export const POST: RequestHandler = async ({
     // forward — dashboard's article analytics reads attributedArticleId
     // from `purchase` events to power the "products this article drove"
     // panel.
-    let attributedArticleId: string | undefined;
-    if (
-      body?.attributedArticleSlug &&
-      // Cap length at 128 chars — slugify's practical max is ~80,
-      // this leaves headroom without inviting a DOS via a 100KB
-      // payload dropped into getArticleBySlug.
-      body.attributedArticleSlug.length <= 128 &&
-      /^[a-z0-9-]+$/.test(body.attributedArticleSlug)
-    ) {
-      try {
-        const article = await locals.content.getArticleBySlug(
-          body.attributedArticleSlug,
-        );
-        if (article) attributedArticleId = article.id;
-      } catch {
-        /* content provider unavailable — attribution stays undefined */
-      }
-    }
     background(
       platform,
       track(

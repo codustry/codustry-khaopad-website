@@ -1,0 +1,40 @@
+{
+  "codes": [
+    {
+      "code": "NY-7KQ2M9TA",
+      "external_ref": "pcd_1",
+      "customer_ref": "cus_88",
+      "customer_email": "a@example.com",
+      "customer_phone": null,
+      "expires_at": "2027-01-01T16:59:59Z",
+      "max_uses": 1
+    },
+    {
+      "code": "NY-XH3PRW8C",
+      "external_ref": "pcd_2",
+      "customer_ref": null,
+      "customer_email": null,
+      "customer_phone": "+66812345678",
+      "expires_at": "2027-01-01T16:59:59Z",
+      "max_uses": 1
+    },
+    {
+      "code": "NY-7KQ2M9TA",
+      "external_ref": "pcd_3",
+      "customer_ref": null,
+      "customer_email": null,
+      "customer_phone": null,
+      "expires_at": null,
+      "max_uses": 1
+    },
+    {
+      "code": "NY-4M8RT2WQ",
+      "external_ref": "pcd_4",
+      "customer_ref": null,
+      "customer_email": "b@example.com",
+      "customer_phone": null,
+      "expires_at": null,
+      "max_uses": 1
+    }
+  ]
+}

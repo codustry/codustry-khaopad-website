@@ -25,7 +25,10 @@ import {
   Blocks,
   UserCircle,
   TrendingUp,
+  Search,
   Package,
+  Bot,
+  Signpost,
 } from "@lucide/svelte";
 import * as m from "$lib/paraglide/messages";
 import { isPluginEnabled } from "$lib/plugins/optional";
@@ -538,6 +541,12 @@ registerNavGroup({
       roles: ["super_admin", "admin", "editor"],
     },
     {
+      href: "/admin/redirects",
+      label: m.cms_redirects,
+      icon: Signpost,
+      roles: ["super_admin", "admin", "editor"],
+    },
+    {
       href: "/admin/subscribers",
       label: m.cms_subscribers,
       icon: Mail,
@@ -591,6 +600,14 @@ registerNavGroup({
       roles: ["super_admin", "admin"],
     },
     {
+      // Search synonyms (0050): term groups that widen storefront
+      // product and article search. Same gate as site settings.
+      href: "/admin/settings/search",
+      label: m.admin_synonyms_title,
+      icon: Search,
+      roles: ["super_admin", "admin"],
+    },
+    {
       // Secret VALUES are super_admin only; admins see the Connections
       // status page instead.
       href: "/admin/settings/secrets",
@@ -613,6 +630,13 @@ registerNavGroup({
       href: "/admin/settings/connections",
       label: m.cms_connections,
       icon: Plug,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // robots.txt AI-crawler rules and the /agents.md + /llms.txt text.
+      href: "/admin/settings/seo",
+      label: m.seo_settings_title,
+      icon: Bot,
       roles: ["super_admin", "admin"],
     },
     {

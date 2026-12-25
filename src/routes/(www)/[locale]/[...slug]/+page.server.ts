@@ -3,6 +3,7 @@ import { error, redirect } from "@sveltejs/kit";
 import { renderMarkdown } from "$lib/markdown";
 import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
 import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
+import { applyTitleTemplate } from "$lib/seo/title-template";
 import { expandBlocks } from "$lib/server/content/blocks";
 import { trackView, trackVisitorSource } from "$lib/server/analytics";
 import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
@@ -69,8 +70,13 @@ export const load: PageServerLoad = async ({
   const seoTitle = localization.seoTitle ?? localization.title;
   const seoDescription = localization.seoDescription ?? undefined;
 
+  // Site title template (Settings → Search engine listing).
+  const settings = await locals.content.getSettings().catch(() => null);
   const seo: PageSeo = {
-    title: seoTitle,
+    title: applyTitleTemplate(seoTitle, {
+      template: settings?.seoTitleTemplate,
+      siteName: settings?.siteName,
+    }),
     description: seoDescription,
     canonical,
     locale,
