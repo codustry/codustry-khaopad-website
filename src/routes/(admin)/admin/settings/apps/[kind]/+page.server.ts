@@ -143,9 +143,9 @@ export const actions: Actions = {
       params.kind,
     );
     if (!hasRole(user, "super_admin"))
-      return fail(403, { error: "Super admins only" });
+      return fail(403, { error: m.admin_err_super_admin_only() });
     if (install.kind !== "tonbab")
-      return fail(400, { error: "Only Tonbab manages discounts." });
+      return fail(400, { error: m.admin_apps_err_discounts_tonbab_only() });
     try {
       await grantTonbabDiscountAccess(
         { env, content: locals.content },

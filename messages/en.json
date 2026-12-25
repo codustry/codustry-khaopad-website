@@ -2292,6 +2292,7 @@
   "admin_err_super_admin_only": "Super admins only",
   "admin_apps_err_no_pairing": "This connector doesn't pair with a code.",
   "admin_apps_err_not_supported": "Not supported",
+  "admin_apps_err_discounts_tonbab_only": "Only Tonbab manages discounts.",
   "admin_apps_err_no_manual_sync": "This connector has no manual sync.",
   "admin_apps_err_resume_first": "Resume the connector before syncing.",
   "admin_apps_err_job_retry": "That job can't be retried.",

@@ -2292,6 +2292,7 @@
   "admin_err_super_admin_only": "เฉพาะผู้ดูแลระบบสูงสุดเท่านั้น",
   "admin_apps_err_no_pairing": "การเชื่อมต่อนี้ไม่ได้จับคู่ด้วยรหัส",
   "admin_apps_err_not_supported": "ไม่รองรับ",
+  "admin_apps_err_discounts_tonbab_only": "เฉพาะ Tonbab เท่านั้นที่จัดการส่วนลดได้",
   "admin_apps_err_no_manual_sync": "การเชื่อมต่อนี้ไม่มีการซิงค์ด้วยตนเอง",
   "admin_apps_err_resume_first": "กด “ทำงานต่อ” ให้การเชื่อมต่อนี้ก่อนซิงค์",
   "admin_apps_err_job_retry": "งานนี้ลองใหม่ไม่ได้",
