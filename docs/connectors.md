@@ -135,6 +135,17 @@ with the key from the code (`connectors:self`: a key can only act on the
 connector it was issued for). See `docs/tonbab-sync.md` for the Tonbab
 flow.
 
+## Product sync (Tonbab)
+
+Tonbab and Khao Pad keep products in step with **field-level
+ownership**: each field has exactly one owner, and changes only flow from
+that owner to the other side. Tonbab owns SKU, barcode, variants, weight,
+cost, brand, stock, and (by default) the regular price. Khao Pad owns
+web content, SEO, images, collections, publish status and sale prices.
+Tonbab pushes signed full snapshots to `POST /api/connectors/tonbab/products`.
+Khao Pad applies only the fields Tonbab owns, and creates new products as
+drafts. The contract is in `contracts/connectors/product-sync.md`.
+
 ## Code
 
 | File                                     | What it holds                                                    |
