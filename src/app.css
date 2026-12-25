@@ -7,6 +7,15 @@
 @source not "../css-inventory.baseline.json";
 @plugin "@tailwindcss/typography";
 
+/* `dark:` follows the `.dark` class, not the OS. Tailwind 4's default is
+ * `prefers-color-scheme`, but dark mode here is an admin feature: the
+ * pre-paint script in app.html adds `.dark` to <html> only on /admin
+ * and only when the admin theme asks for it. On the OS default, an
+ * OS-dark visitor got `dark:text-green-400` on the storefront's light
+ * background (1.57:1), and an admin who picked the light theme still
+ * got every `dark:` override. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* ─── Design tokens ────────────────────────────────────
  * Same shape as shadcn-svelte: HSL-equivalent oklch
  * tokens for both color modes plus a dedicated "sidebar"
@@ -217,7 +226,9 @@
     --color-muted-foreground: oklch(0.5 0.01 265);
     --color-accent: oklch(0.945 0.004 265);
     --color-accent-foreground: oklch(0.205 0.017 285.82);
-    --color-destructive: oklch(0.577 0.245 27.33);
+    /* Darker than the storefront red so red text also reaches 4.5:1 on
+     * the grey admin ground (0.577 gave 4.33:1); white on it is 5.2:1. */
+    --color-destructive: oklch(0.55 0.22 27);
     --color-destructive-foreground: oklch(0.985 0 0);
     --color-border: oklch(0.905 0.004 265);
     --color-input: oklch(0.85 0.006 265);
@@ -294,8 +305,15 @@
     --color-muted-foreground: oklch(0.72 0.01 265);
     --color-accent: oklch(0.28 0.006 265);
     --color-accent-foreground: oklch(0.97 0 0);
-    --color-destructive: oklch(0.62 0.2 25);
-    --color-destructive-foreground: oklch(0.985 0 0);
+    /* One token, two jobs: red text on dark cards (text-destructive) and
+     * the fill under text-destructive-foreground (destructive Button /
+     * Badge, error toast). No red is light enough for the first and dark
+     * enough for white text in the second, so the dark admin uses a light
+     * red with dark text on fills: 6.0:1 on the card, 6.6:1 on fills
+     * (the old 0.62 red gave 4.37:1 and 3.84:1). Checked by
+     * admin-contrast.node.test.ts. */
+    --color-destructive: oklch(0.7 0.19 25);
+    --color-destructive-foreground: oklch(0.17 0.005 265);
     --color-border: oklch(0.3 0.006 265);
     --color-input: oklch(0.36 0.008 265);
     --color-ring: oklch(0.6 0.1 265);
