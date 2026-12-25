@@ -58,6 +58,7 @@ import { track, buildEventContext } from "$lib/server/analytics/track";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { requireSameOrigin } from "$lib/server/http/same-origin";
 import { grantOrderAccess } from "$lib/server/shop/order-access";
+import { syncCartAttribution } from "$lib/server/shop/cart-attribution";
 import {
   RATE_LIMITED_BODY,
   SHOP_RATE_LIMITS,
@@ -74,7 +75,29 @@ import {
   codRef,
 } from "$plugins/shop/cod";
 import { readCodSettings } from "$plugins/shop/cod.server";
+import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
+import { consentSettings } from "$lib/server/consent";
+import { hashIp } from "$lib/server/forms";
+import {
+  buildOrderConsent,
+  recordCheckoutConsent,
+} from "$lib/server/consent/order";
+import {
+  captureConversionContext,
+  enqueuePurchaseConversion,
+} from "$lib/server/marketing/conversions";
 import type { RequestHandler } from "./$types";
+
+/** The checkout page (same-origin Referer, no query) for conversion APIs. */
+function checkoutPageUrl(request: Request, url: URL): string {
+  try {
+    const ref = new URL(request.headers.get("referer") ?? "");
+    if (ref.origin === url.origin) return `${ref.origin}${ref.pathname}`;
+  } catch {
+    /* no or bad referer */
+  }
+  return `${url.origin}/`;
+}
 
 /** KV key recording when the reservation sweep last ran. */
 const LAST_SWEEP_KEY = "shop:lastSweepAt";
@@ -160,6 +183,11 @@ export const POST: RequestHandler = async ({
      * "products this article drove" with accurate revenue.
      */
     attributedArticleSlug?: string;
+    /**
+     * PDPA: the checkout's marketing opt-in checkbox (unticked by
+     * default). Only `true` counts as consent.
+     */
+    marketingOptIn?: unknown;
   } | null;
   // Stored lowercased: every access path compares case-insensitively,
   // and the order lookup form must match whatever casing was typed.
@@ -416,6 +444,31 @@ export const POST: RequestHandler = async ({
         );
       }
     }
+    // v3.4: resolve attributedArticleSlug → article id (used by the
+    // analytics purchase event and, with consent, the order attribution).
+    let attributedArticleId: string | undefined;
+    if (
+      body?.attributedArticleSlug &&
+      // Cap length at 128 chars — slugify's practical max is ~80,
+      // this leaves headroom without inviting a DOS via a 100KB
+      // payload dropped into getArticleBySlug.
+      body.attributedArticleSlug.length <= 128 &&
+      /^[a-z0-9-]+$/.test(body.attributedArticleSlug)
+    ) {
+      try {
+        const article = await locals.content.getArticleBySlug(
+          body.attributedArticleSlug,
+        );
+        if (article) attributedArticleId = article.id;
+      } catch {
+        /* content provider unavailable — attribution stays undefined */
+      }
+    }
+    // 0053: refresh the cart's attribution from the consent-gated
+    // cookie; createFromCart snapshots it onto the order.
+    await syncCartAttribution(env.DB, cart, cookies, {
+      referringArticleId: attributedArticleId ?? null,
+    });
 
     // Claims the cart atomically (a concurrent start on the same cart
     // gets CART_LOCKED) and reserves every line.
@@ -525,24 +578,6 @@ export const POST: RequestHandler = async ({
     // forward — dashboard's article analytics reads attributedArticleId
     // from `purchase` events to power the "products this article drove"
     // panel.
-    let attributedArticleId: string | undefined;
-    if (
-      body?.attributedArticleSlug &&
-      // Cap length at 128 chars — slugify's practical max is ~80,
-      // this leaves headroom without inviting a DOS via a 100KB
-      // payload dropped into getArticleBySlug.
-      body.attributedArticleSlug.length <= 128 &&
-      /^[a-z0-9-]+$/.test(body.attributedArticleSlug)
-    ) {
-      try {
-        const article = await locals.content.getArticleBySlug(
-          body.attributedArticleSlug,
-        );
-        if (article) attributedArticleId = article.id;
-      } catch {
-        /* content provider unavailable — attribution stays undefined */
-      }
-    }
     background(
       platform,
       track(
@@ -592,6 +627,40 @@ export const POST: RequestHandler = async ({
         /* best-effort — attribution loss is acceptable */
       }
     }
+
+    // PDPA consent v2: freeze the buyer's cookie-banner purposes and the
+    // marketing opt-in onto the order; a ticked box also records email
+    // marketing consent on the customer. Never fails the checkout.
+    const consentSnapshot = buildOrderConsent(
+      parseConsent(cookies.get(CONSENT_COOKIE)),
+      body?.marketingOptIn === true,
+      consentSettings(await locals.content.getSettings().catch(() => null))
+        .policyVersion,
+    );
+    await recordCheckoutConsent(env.DB, {
+      orderId,
+      email,
+      userId: locals.user?.id ?? null,
+      snapshot: consentSnapshot,
+      ipHash: await hashIp(clientIp(request), env.BETTER_AUTH_SECRET),
+    });
+    // Server-side conversions: queued only with analytics or marketing
+    // consent, sent after payment (flushConversions). Best-effort.
+    await enqueuePurchaseConversion(env.DB, {
+      orderId,
+      orderNumber,
+      context: captureConversionContext(
+        consentSnapshot,
+        cookies,
+        request,
+        checkoutPageUrl(request, url),
+      ),
+    }).catch((err: unknown) => {
+      console.warn(
+        "[shop.checkout] conversion not queued:",
+        err instanceof Error ? err.message : err,
+      );
+    });
 
     // Lets this browser open its own order page after paying — the
     // payment provider returns the customer to /order/<number> with no

@@ -91,6 +91,10 @@ export const shopCarts = sqliteTable(
     // v3.5: set once the recovery email has been sent for this cart.
     // Prevents re-sending on every sweep tick. NULL = never sent.
     recoveryEmailSentAt: text("recovery_email_sent_at"),
+    // 0053: first/last-touch attribution copied from the visitor's
+    // consent-gated `kp_attr` cookie (JSON, OrderAttribution shape in
+    // $lib/server/analytics/attribution). NULL without analytics consent.
+    attributionJson: text("attribution_json"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -251,6 +255,11 @@ export const shopOrders = sqliteTable(
     deliveredAt: text("delivered_at"),
     refundedAt: text("refunded_at"),
     cancelledAt: text("cancelled_at"),
+    // PDPA consent v2 (0054): the buyer's consent at checkout — cookie
+    // purposes plus marketing channels from the opt-in (JSON,
+    // OrderConsentSnapshot in $lib/server/consent/order). NULL on older
+    // and external orders.
+    marketingConsentJson: text("marketing_consent_json"),
     // ── External identity (0030, #160 Phase E) ──
     // Set only on orders pushed in by an external system (Tonbab POS,
     // marketplaces). `externalSource` names the origin ('tonbab'),
@@ -279,6 +288,11 @@ export const shopOrders = sqliteTable(
     // The part of shippingSatang that is the COD fee; 0 otherwise.
     // Informational: the total formula does not change.
     codFeeSatang: integer("cod_fee_satang").notNull().default(0),
+    // ── Attribution (0053) ──
+    // Snapshot of the cart's attribution at checkout, plus the discount
+    // code used (JSON, OrderAttribution shape). NULL when the visitor
+    // gave no analytics consent, and on external / pre-0053 orders.
+    attributionJson: text("attribution_json"),
   },
   (t) => ({
     externalUq: uniqueIndex("shop_orders_external_source_id_uq")

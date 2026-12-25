@@ -151,6 +151,34 @@ Payment fields (additive, `api_version` unchanged):
   cash-on-delivery fee; `0` for every other order. Informational: the total
   is still `subtotal − discount + shipping + tax`.
 
+`attribution` (added without an api_version change; treat it as optional)
+is the web order's marketing source, or `null`. It is `null` when the
+shopper didn't accept analytics cookies, and on POS, marketplace and older
+orders:
+
+```json
+"attribution": {
+  "first_touch": {
+    "channel": "paid_social", "source": "facebook", "medium": "paid_social",
+    "campaign": "xmas-2026", "content": "carousel-a", "term": "none",
+    "referrer_host": "facebook.com", "landing_path": "/th/collections/gift-sets",
+    "click_id_type": "fbclid", "click_id": "IwAR3xYz", "at": "2026-12-20"
+  },
+  "last_touch": { "…": "same shape" },
+  "discount_code": "XMAS10",
+  "referring_article_id": null
+}
+```
+
+`channel` is one of `direct`, `organic_search`, `paid_search`, `social`,
+`paid_social`, `email`, `affiliate` or `referral`. Untagged values are the
+literal `none`, and values that failed normalisation are `other`.
+`click_id` is `null` without `customers:read`, and also when the shopper
+didn't grant marketing consent. `at` is a UTC date. Webhook bodies don't
+change: they still point at the order, and receivers read `attribution`
+from `GET /orders/{id}`. The field is informational. Report by the order's
+own `channel` for POS and marketplace sales.
+
 ### `POST /orders/{id}/fulfillments`
 
 ```json
@@ -215,6 +243,14 @@ Validators: `src/lib/server/connectors/payments-contract.ts`.
 Filters: `updated_since`, `status` (`draft`, `active`, `archived`), `sku`.
 `{id}` is the product id or handle. Variants are embedded with their
 stock at the default location.
+
+`images` lists the product gallery in display order. The first entry is
+the featured image. Each entry has `media_id`, `position` (0-based),
+`alt` (the product-specific alt text, or `null` to use the media
+library's) and `url`, a path on the site's origin
+(`/api/media/{media_id}`). A product with no gallery lists its featured
+image alone; a product with no images has `[]`. Added in 0057; clients
+that ignore unknown fields are unaffected.
 
 ### `GET /inventory`
 

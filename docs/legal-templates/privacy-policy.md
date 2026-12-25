@@ -24,7 +24,12 @@ We collect the following categories of personal data:
 - **Session data** — a session cookie set by Better Auth so you stay
   signed in.
 - **Cookie consent** — your choices in the cookie banner are stored
-  in a first-party cookie called `khaopad_consent`.
+  in a first-party cookie called `khaopad_consent`, and a record of
+  each choice (purposes, policy version, time, a hashed IP address) is
+  kept as proof of consent.
+- **Marketing preferences** — whether you agreed to receive news and
+  offers by email, LINE or SMS (off unless you opt in, for example at
+  checkout).
 - **Analytics data** — _only if you opt in_: counts of which pages
   are visited, by day. We do not store IP addresses or user agents.
 - **[Add other data flows you actually have, e.g. form submissions,
@@ -69,8 +74,9 @@ rights to:
 - ask us to correct it,
 - ask us to delete it,
 - object to specific processing,
-- withdraw consent for analytics at any time via the cookie banner
-  or by clearing the `khaopad_consent` cookie.
+- withdraw consent at any time from "Privacy settings" at the bottom
+  of every page, from your account page, or from the unsubscribe
+  link in any marketing email.
 
 To exercise these rights email [DPO or Privacy Contact Email]. We
 respond within [response time].

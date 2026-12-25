@@ -242,7 +242,8 @@ describe("the real registry (core + bundled plugins)", async () => {
   await import("$plugins/hello");
   await import("$plugins/shop");
   await import("$plugins/reviews");
-  const groups = listNavGroups(["shop"]);
+  // hello is opt-in, so it is enabled here to keep its slot asserted.
+  const groups = listNavGroups(["shop", "hello"]);
   const ids = groups.map((g) => g.id);
 
   it("orders groups by task: Home, Content, Shop, Site, plugins, Administration", () => {

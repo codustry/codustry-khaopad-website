@@ -248,38 +248,38 @@
 				type="button"
 				onclick={() => surround('**', '**', m.cms_editor_ph_bold())}
 				title="{m.cms_editor_btn_bold()} (⌘B)"
-				aria-label={m.cms_editor_btn_bold()}
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-bold"
 			>
-				B
+				<span aria-hidden="true">B</span>
+				<span class="sr-only">{m.cms_editor_btn_bold()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => surround('*', '*', m.cms_editor_ph_italic())}
 				title="{m.cms_editor_btn_italic()} (⌘I)"
-				aria-label={m.cms_editor_btn_italic()}
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring italic"
 			>
-				I
+				<span aria-hidden="true">I</span>
+				<span class="sr-only">{m.cms_editor_btn_italic()}</span>
 			</button>
 			<span class="mx-1 h-5 w-px bg-border"></span>
 			<button
 				type="button"
 				onclick={() => prefixLine('# ')}
 				title={m.cms_editor_btn_h1()}
-				aria-label={m.cms_editor_btn_h1()}
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				H1
+				<span aria-hidden="true">H1</span>
+				<span class="sr-only">{m.cms_editor_btn_h1()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => prefixLine('## ')}
 				title={m.cms_editor_btn_h2()}
-				aria-label={m.cms_editor_btn_h2()}
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				H2
+				<span aria-hidden="true">H2</span>
+				<span class="sr-only">{m.cms_editor_btn_h2()}</span>
 			</button>
 			<span class="mx-1 h-5 w-px bg-border"></span>
 			<button
@@ -287,55 +287,55 @@
 				onclick={() => surround('[', '](https://)', m.cms_editor_ph_link())}
 				title="{m.cms_editor_btn_link()} (⌘K)"
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-				aria-label={m.cms_editor_btn_link()}
 			>
 				<Link class="h-4 w-4" aria-hidden="true" />
+				<span class="sr-only">{m.cms_editor_btn_link()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => (pickerOpen = true)}
 				title={m.cms_editor_btn_image()}
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-				aria-label={m.cms_editor_btn_image()}
 			>
 				<ImagePlus class="h-4 w-4" aria-hidden="true" />
+				<span class="sr-only">{m.cms_editor_btn_image()}</span>
 			</button>
 			<span class="mx-1 h-5 w-px bg-border"></span>
 			<button
 				type="button"
 				onclick={() => prefixLine('- ')}
 				title={m.cms_editor_btn_ul()}
-				aria-label={m.cms_editor_btn_ul()}
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				• list
+				<span aria-hidden="true">• list</span>
+				<span class="sr-only">{m.cms_editor_btn_ul()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => prefixLine('1. ')}
 				title={m.cms_editor_btn_ol()}
-				aria-label={m.cms_editor_btn_ol()}
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				1. list
+				<span aria-hidden="true">1. list</span>
+				<span class="sr-only">{m.cms_editor_btn_ol()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => surround('`', '`', 'code')}
 				title={m.cms_editor_btn_code()}
-				aria-label={m.cms_editor_btn_code()}
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono"
 			>
-				&lt;/&gt;
+				<span aria-hidden="true">&lt;/&gt;</span>
+				<span class="sr-only">{m.cms_editor_btn_code()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => prefixLine('> ')}
 				title={m.cms_editor_btn_quote()}
-				aria-label={m.cms_editor_btn_quote()}
 				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				“ ”
+				<span aria-hidden="true">“ ”</span>
+				<span class="sr-only">{m.cms_editor_btn_quote()}</span>
 			</button>
 		</div>
 
