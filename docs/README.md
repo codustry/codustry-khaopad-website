@@ -16,6 +16,7 @@ Eventually these become chapters on `docs.khaopad.com` (domain TBD). For now the
 | [PLATFORM-NOTES.md](./PLATFORM-NOTES.md) | Cloudflare-specific gotchas: D1 has no interactive transactions, Workers has no filesystem, Vite 5 pin, `nodejs_compat` flag, why `createAuth` is per-request. |
 | [ANALYTICS.md](./ANALYTICS.md)           | Visitor analytics: the consent gate, what the counters capture, what they deliberately cannot reconstruct, cardinality caps.                                   |
 | [MIGRATING.md](./MIGRATING.md)           | Folding an existing SvelteKit app into Khao Pad: where your routes/components/API/DB go, conflicts to expect, decision tree for "which folder?".               |
+| [UPDATING.md](./UPDATING.md)             | One-click engine update from the admin: GitHub App setup and permissions, the Prepare/Publish workflows, the expand/contract migration rule.                   |
 | [mcp.md](./mcp.md)                       | MCP server: connecting Claude and ChatGPT, OAuth and API-key auth, the tool list by role, preview + confirm, security.                                         |
 
 ## Conventions

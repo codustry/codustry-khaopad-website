@@ -41,6 +41,18 @@ export function canManageSecrets(user: AuthUser | null): boolean {
   return hasRole(user, "super_admin");
 }
 
+/**
+ * Check if user can see and run engine updates (super_admin ONLY).
+ *
+ * The updater dispatches GitHub Actions workflows in the site's own repo
+ * that merge engine code and deploy it to production. That is a code
+ * change to the running site, so it sits with the narrowest role, like
+ * credentials.
+ */
+export function canManageUpdates(user: AuthUser | null): boolean {
+  return hasRole(user, "super_admin");
+}
+
 /** Check if user can manage categories/tags (editor+) */
 export function canManageTaxonomy(user: AuthUser | null): boolean {
   return hasRole(user, "editor");
