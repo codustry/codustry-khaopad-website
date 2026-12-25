@@ -42,6 +42,7 @@ import { dbErrorMessage } from "$lib/db-error";
  *     The refund money itself still goes through recordRefund()'s
  *     ledger — the return state machine never touches satang.
  */
+import { parseOrderAttribution } from "$lib/server/analytics/attribution";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -670,6 +671,12 @@ export class OrderService {
           discountCodeSnapshot: input.discountCodeSnapshot ?? null,
           cartId: cart.id,
           discountId,
+          // 0053: the cart's consent-gated attribution, frozen with the
+          // discount code actually applied.
+          attributionJson: snapshotAttribution(
+            cart.attributionJson,
+            input.discountCodeSnapshot ?? null,
+          ),
           createdAt: nowIso,
           updatedAt: nowIso,
           paidAt: null,
@@ -2481,4 +2488,19 @@ export class OrderService {
       })),
     };
   }
+}
+
+/**
+ * Freeze a cart's attribution onto an order, adding the discount code
+ * used at checkout. NULL stays NULL: no consent means no attribution,
+ * even when a code was used (the order's own discount columns carry
+ * that).
+ */
+export function snapshotAttribution(
+  cartAttributionJson: string | null | undefined,
+  discountCode: string | null,
+): string | null {
+  const parsed = parseOrderAttribution(cartAttributionJson);
+  if (!parsed || !parsed.first_touch) return null;
+  return JSON.stringify({ ...parsed, discount_code: discountCode });
 }
