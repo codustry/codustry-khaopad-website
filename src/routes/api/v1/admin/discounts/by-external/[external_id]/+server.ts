@@ -17,16 +17,11 @@ export const GET: RequestHandler = (event) =>
     body: await getDiscountByExternal(
       ctx.db,
       ctx.key,
-      decodeURIComponent(event.params.external_id),
+      event.params.external_id,
     ),
   }))(event);
 
 export const PUT: RequestHandler = (event) =>
   adminApi({ scope: "discounts:write" }, async (ctx) =>
-    upsertPromotion(
-      ctx.db,
-      ctx.key,
-      decodeURIComponent(event.params.external_id),
-      ctx.json(),
-    ),
+    upsertPromotion(ctx.db, ctx.key, event.params.external_id, ctx.json()),
   )(event);

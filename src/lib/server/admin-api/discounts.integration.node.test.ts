@@ -16,6 +16,7 @@ import {
   reserveRedemption,
 } from "$plugins/shop/discount-service";
 import { OrderService } from "$plugins/shop/order-service";
+import { upsertPromotion } from "$lib/server/admin-api/discounts";
 import { eventV1Body } from "$lib/server/webhooks/event-v1";
 import {
   validateDiscountEvent,
@@ -360,6 +361,162 @@ describe("PUT /discounts/by-external/{external_id}", () => {
     const { version, ...sent } = { ...shared, version: 1 };
     expect(got.body).toMatchObject({ ...sent, external_id: "prm_new20" });
     expect(got.body.version).toBe(version);
+  });
+});
+
+describe("upsert edge cases (review fixes)", () => {
+  function sharedBody(version: number, extra: Json = {}) {
+    const list = fixture("discounts.list.json");
+    const b = { ...list.data[0] };
+    for (const k of [
+      "id",
+      "external_id",
+      "source",
+      "paused_locally",
+      "counts",
+      "created_at",
+      "updated_at",
+    ])
+      delete b[k];
+    return { ...b, version, ...extra };
+  }
+  const put = (ext: string, body: Json, idem: string) =>
+    call(putRoute, {
+      key: writer,
+      method: "PUT",
+      path: `/api/v1/admin/discounts/by-external/${ext}`,
+      params: { external_id: ext },
+      body,
+      idem,
+    });
+  const sharedStatus = (id: string) =>
+    sqlite
+      .prepare(
+        `SELECT code, status FROM shop_discount_redeem_codes WHERE discount_id = ? AND batch_id = 'shared'`,
+      )
+      .all(id);
+
+  it("shared code -> unique codes disables the old shared code", async () => {
+    const a = await put("prm_sw1", sharedBody(1), "s1");
+    expect(a.status).toBe(200);
+    expect(sharedStatus(a.body.id)).toEqual([
+      { code: "NEW20", status: "active" },
+    ]);
+    const b = await put(
+      "prm_sw1",
+      sharedBody(2, {
+        code_set: { kind: "unique", unique: { max_uses_per_code: 1 } },
+      }),
+      "s2",
+    );
+    expect(b.status).toBe(200);
+    expect(b.body.applied).toBe(true);
+    expect(sharedStatus(a.body.id)).toEqual([
+      { code: "NEW20", status: "disabled" },
+    ]);
+  });
+
+  it("code -> automatic disables the old shared code", async () => {
+    const a = await put("prm_sw2", sharedBody(1), "a1");
+    const { code_set: _cs, ...rest } = sharedBody(2);
+    const b = await put("prm_sw2", { ...rest, method: "automatic" }, "a2");
+    expect(b.status).toBe(200);
+    expect(sharedStatus(a.body.id)).toEqual([
+      { code: "NEW20", status: "disabled" },
+    ]);
+  });
+
+  function autoBody(version: number) {
+    const { code_set: _cs, ...rest } = sharedBody(version);
+    return { ...rest, method: "automatic" };
+  }
+  const writerId = () =>
+    (
+      sqlite
+        .prepare(`SELECT id FROM api_keys WHERE prefix = ?`)
+        .get(writer.slice(0, 12)) as { id: string }
+    ).id;
+
+  /** A D1 whose first statement matching `re` runs `before` first: a
+   * concurrent request landing between our read and our write. */
+  function racingD1(re: RegExp, before: () => void): D1Database {
+    let fired = false;
+    return new Proxy(d1, {
+      get(target, prop, recv) {
+        if (prop !== "prepare") return Reflect.get(target, prop, recv);
+        return (q: string) => {
+          if (!fired && re.test(q)) {
+            fired = true;
+            before();
+          }
+          return target.prepare(q);
+        };
+      },
+    }) as D1Database;
+  }
+
+  it("a newer version landing between read and write wins: ours is stale_version", async () => {
+    await put("prm_race", sharedBody(1), "r1");
+    const racing = racingD1(/^update "shop_discount_codes"/i, () =>
+      sqlite
+        .prepare(
+          `UPDATE shop_discount_codes SET external_version = 9, title = 'Nine' WHERE external_id = 'prm_race'`,
+        )
+        .run(),
+    );
+    const res = await upsertPromotion(
+      racing,
+      { id: writerId() },
+      "prm_race",
+      sharedBody(2, { title: "Two" }),
+    );
+    expect(res.body).toMatchObject({
+      applied: false,
+      reason: "stale_version",
+      version: 9,
+    });
+    expect(
+      sqlite
+        .prepare(
+          `SELECT title, external_version FROM shop_discount_codes WHERE external_id = 'prm_race'`,
+        )
+        .get(),
+    ).toEqual({ title: "Nine", external_version: 9 });
+  });
+
+  it("a create racing another create of the same external id is a 409, not a 500", async () => {
+    const first = await put("prm_dup0", sharedBody(1), "d0");
+    // Another request inserts the same (source, external_id) first.
+    const racing = racingD1(/^insert into "shop_discount_codes"/i, () => {
+      sqlite.exec(
+        `CREATE TEMP TABLE race_row AS SELECT * FROM shop_discount_codes WHERE id = '${first.body.id}'`,
+      );
+      sqlite.exec(
+        `UPDATE race_row SET id = 'dsc_other', code = 'DUPX', external_id = 'prm_dup'`,
+      );
+      sqlite.exec(`INSERT INTO shop_discount_codes SELECT * FROM race_row`);
+    });
+    await expect(
+      upsertPromotion(racing, { id: writerId() }, "prm_dup", {
+        ...autoBody(1),
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: "conflict",
+      details: { param: "external_id" },
+    });
+  });
+
+  it("a % in the external id is a 400, not a 500 (params arrive decoded)", async () => {
+    const res = await put("100%off", sharedBody(1), "p1");
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("invalid_request");
+    const got = await call(getExternalRoute, {
+      key: writer,
+      path: "/api/v1/admin/discounts/by-external/x",
+      params: { external_id: "50%" },
+    });
+    expect(got.status).toBe(400);
   });
 });
 

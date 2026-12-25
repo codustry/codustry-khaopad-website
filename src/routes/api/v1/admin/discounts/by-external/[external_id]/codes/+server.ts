@@ -10,7 +10,7 @@ export const POST: RequestHandler = (event) =>
       body: await addCodes(
         ctx.db,
         ctx.key,
-        decodeURIComponent(event.params.external_id),
+        event.params.external_id,
         ctx.json(),
       ),
     }),

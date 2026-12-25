@@ -25,6 +25,7 @@ import {
   gt,
   gte,
   inArray,
+  isNull,
   lt,
   or,
   sql,
@@ -450,23 +451,82 @@ export async function upsertPromotion(
     codeSetJson: codeSet ? JSON.stringify(codeSet) : null,
   };
 
+  const stale = (version: number): UpsertResult => ({
+    status: 200,
+    body: {
+      id,
+      external_id: externalId,
+      version,
+      applied: false,
+      reason: "stale_version",
+      status: existing ? promotionStatus(existing) : status,
+      warnings: [],
+    },
+  });
+
   if (existing) {
-    await db
+    // Conditional on the version we read: two concurrent PUTs can't both
+    // apply, and an older one can't overwrite a newer one.
+    const res = await db
       .update(shopDiscountCodes)
       .set(values)
-      .where(eq(shopDiscountCodes.id, id))
+      .where(
+        and(
+          eq(shopDiscountCodes.id, id),
+          or(
+            isNull(shopDiscountCodes.externalVersion),
+            lt(shopDiscountCodes.externalVersion, body.version),
+          ),
+        ),
+      )
       .run();
+    if ((res.meta?.changes ?? 0) === 0) {
+      const now = await db
+        .select({ v: shopDiscountCodes.externalVersion })
+        .from(shopDiscountCodes)
+        .where(eq(shopDiscountCodes.id, id))
+        .get();
+      return stale(now?.v ?? body.version);
+    }
   } else {
-    await db
-      .insert(shopDiscountCodes)
-      .values({
-        id,
-        ...values,
-        source,
-        externalId,
-        pausedLocally: false,
-        createdAt: nowIso,
-      })
+    try {
+      await db
+        .insert(shopDiscountCodes)
+        .values({
+          id,
+          ...values,
+          source,
+          externalId,
+          pausedLocally: false,
+          createdAt: nowIso,
+        })
+        .run();
+    } catch (e) {
+      // drizzle wraps the driver error ("Failed query: …", cause: UNIQUE …).
+      const err = e as { message?: unknown; cause?: { message?: unknown } };
+      const text = `${String(err?.message ?? e)} ${String(err?.cause?.message ?? "")}`;
+      if (!/UNIQUE/i.test(text)) throw e;
+      // A concurrent PUT created it first. Tonbab retries with the same
+      // body; the retry is an update (or a stale no-op).
+      throw new AdminApiError(
+        409,
+        "conflict",
+        "This promotion is being created by another request; retry.",
+        { param: "external_id" },
+      );
+    }
+  }
+
+  // Not a shared code any more (unique codes, or automatic): the old
+  // shared code must stop working.
+  if (!sharedCode) {
+    await d1
+      .prepare(
+        `UPDATE shop_discount_redeem_codes
+         SET status = 'disabled', disabled_reason = 'replaced', updated_at = ?2
+         WHERE discount_id = ?1 AND batch_id = 'shared' AND status = 'active'`,
+      )
+      .bind(id, nowIso)
       .run();
   }
 

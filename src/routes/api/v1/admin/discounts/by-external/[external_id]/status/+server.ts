@@ -8,7 +8,7 @@ export const POST: RequestHandler = (event) =>
     body: await setPromotionStatus(
       ctx.db,
       ctx.key,
-      decodeURIComponent(event.params.external_id),
+      event.params.external_id,
       ctx.json(),
     ),
   }))(event);
