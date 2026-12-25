@@ -6,6 +6,11 @@
  * recomputed. Customer details (email, names, phones, addresses, the
  * tax-invoice request) are only returned to keys holding
  * `customers:read`; without it those fields are null.
+ *
+ * `attribution` (additive, 0053) is the order's first/last-touch
+ * marketing source, or null when the shopper gave no analytics consent
+ * (and on POS, marketplace and older orders). Ad click ids inside it
+ * are identifiers, so they are also gated on `customers:read`.
  */
 import { drizzle } from "drizzle-orm/d1";
 import {
@@ -32,6 +37,10 @@ import { shopOrderTaxLines } from "$plugins/shop/schema-shipping-tax";
 import { shopDiscountCodes } from "$plugins/shop/schema-discount";
 import { shopProductVariants } from "$plugins/shop/schema";
 import { AdminApiError } from "./errors";
+import {
+  parseOrderAttribution,
+  type AttributionTouch,
+} from "$lib/server/analytics/attribution";
 import {
   type Page,
   type ListParams,
@@ -418,6 +427,7 @@ export async function serializeOrders(
                 : null,
             }
           : null,
+      attribution: wireAttribution(o.attributionJson, customerVisible),
       lines: oItems.map((i) => {
         const v = i.variantId ? variantById.get(i.variantId) : undefined;
         return {
@@ -494,4 +504,36 @@ export async function serializeOrders(
       refunded_at: o.refundedAt ?? null,
     };
   });
+}
+
+function wireTouch(t: AttributionTouch | null, withClickId: boolean) {
+  if (!t) return null;
+  return {
+    channel: t.channel,
+    source: t.source,
+    medium: t.medium,
+    campaign: t.campaign,
+    content: t.content,
+    term: t.term,
+    referrer_host: t.referrer_host,
+    landing_path: t.landing_path,
+    click_id_type: t.click_id_type,
+    click_id: withClickId ? t.click_id : null,
+    at: t.at,
+  };
+}
+
+/** The order's attribution on the wire; null when none was captured. */
+export function wireAttribution(
+  raw: string | null | undefined,
+  customerVisible: boolean,
+) {
+  const a = parseOrderAttribution(raw);
+  if (!a || (!a.first_touch && !a.last_touch)) return null;
+  return {
+    first_touch: wireTouch(a.first_touch, customerVisible),
+    last_touch: wireTouch(a.last_touch, customerVisible),
+    discount_code: a.discount_code,
+    referring_article_id: a.referring_article_id,
+  };
 }

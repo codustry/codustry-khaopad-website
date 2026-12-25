@@ -87,9 +87,13 @@ describe("IndexTable", () => {
 describe("Modal", () => {
   const src = read("Modal.svelte");
 
-  it("traps focus and closes on Escape", () => {
-    expect(src).toContain("use:focusTrap={{ onEscape: close }}");
-    expect(src).toContain('aria-modal="true"');
+  it("delegates focus trap, Escape and ARIA to the bits-ui Dialog primitive", () => {
+    // The hand-rolled focusTrap version is gone; one tested primitive
+    // owns modal mechanics for every dialog in the admin.
+    expect(src).toContain("$lib/components/ui/dialog");
+    expect(src).toContain("<Dialog.Root");
+    expect(src).toContain("<Dialog.Title>");
+    expect(src).not.toContain("use:focusTrap");
   });
 });
 
@@ -136,5 +140,37 @@ describe("index screens", () => {
     expect(tax).toContain("<IndexTable");
     expect(tax).toContain("<Modal");
     expect(tax).toContain("<LocaleTabs");
+  });
+});
+
+describe("IndexTable v2", () => {
+  const src = read("IndexTable.svelte");
+  const chips = read("FilterChips.svelte");
+  const toolbar = read("TableToolbar.svelte");
+
+  it("renders filters as chips with popovers, and a sheet on phones", () => {
+    expect(toolbar).toContain("<FilterChips");
+    expect(chips).toContain("<Popover.Root");
+    expect(chips).toContain("<Sheet.Root");
+    // Native radios: arrow keys and group semantics for free.
+    expect(chips).toMatch(/type="radio"/);
+    expect(chips).toContain("admin_filter_clear_named");
+  });
+
+  it("matches saved views by normalised query and undoes a delete", () => {
+    expect(src).toContain("normaliseViewQuery(params)");
+    expect(src).toContain("/api/admin/saved-views");
+    expect(src).toMatch(/toast\.undoable\(m\.admin_view_deleted\(\)/);
+  });
+
+  it("offers sort and bulk selection on phones, where headers are hidden", () => {
+    expect(src).toContain("m.admin_sort_by()");
+    expect(src).toMatch(
+      /selectMode \? m\.admin_done\(\) : m\.admin_select\(\)/,
+    );
+  });
+
+  it("focuses the list search on /", () => {
+    expect(toolbar).toMatch(/event\.key !== '\/'/);
   });
 });

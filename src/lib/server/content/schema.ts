@@ -1003,3 +1003,77 @@ export const authResetThrottle = sqliteTable("auth_reset_throttle", {
 });
 
 export type AuthResetThrottle = typeof authResetThrottle.$inferSelect;
+
+// ─── URL redirects + 404 log (SEO discovery) ─────────────
+// Path-level redirects, applied by `redirectsHook` only to a public
+// request that would otherwise 404 (an existing page always wins). Rows
+// are written by hand in /admin/redirects, by CSV import, or
+// automatically when a product, collection or page slug changes.
+//
+// `from_path` is normalized (leading slash, lowercase, no trailing slash,
+// no query). A locale-less row also matches under every locale prefix:
+// `/products/old` → `/products/new` serves `/th/products/old` →
+// `/th/products/new`. See $lib/server/seo/redirects.ts.
+
+export const redirects = sqliteTable("redirects", {
+  id: text("id").primaryKey(),
+  fromPath: text("from_path").notNull().unique(),
+  /** A site path ("/th/sale?x=1") or an absolute http(s) URL. */
+  toPath: text("to_path").notNull(),
+  /** 301 (permanent) or 302 (temporary). */
+  statusCode: integer("status_code").notNull().default(301),
+  source: text("source", { enum: ["manual", "auto", "import"] })
+    .notNull()
+    .default("manual"),
+  hits: integer("hits").notNull().default(0),
+  lastHitAt: text("last_hit_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export type RedirectRow = typeof redirects.$inferSelect;
+
+// One counter per (UTC day, path). Path only: no query string, referrer,
+// IP or user agent, so the log holds no personal data.
+export const notFoundDaily = sqliteTable(
+  "not_found_daily",
+  {
+    day: text("day").notNull(),
+    path: text("path").notNull(),
+    hits: integer("hits").notNull().default(1),
+  },
+  (t) => [
+    primaryKey({ columns: [t.day, t.path] }),
+    index("not_found_daily_path_idx").on(t.path),
+  ],
+);
+
+// ─── Admin saved views (IndexTable v2) ─────────────────────────────
+// A saved view is a named query string for one admin index (orders,
+// articles, …), stored per user so it follows the operator across
+// devices. `query` is the list's URL search string without `page`
+// (e.g. "view=unpaid&payment=pending"); it is only ever parsed by the
+// same loader that parses the address bar, never interpolated into SQL.
+
+export const adminSavedViews = sqliteTable(
+  "admin_saved_views",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Which index the view belongs to, e.g. "orders". */
+    resource: text("resource").notNull(),
+    name: text("name").notNull(),
+    query: text("query").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    userResourceIdx: index("admin_saved_views_user_resource_idx").on(
+      table.userId,
+      table.resource,
+    ),
+  }),
+);
+
+export type AdminSavedView = typeof adminSavedViews.$inferSelect;

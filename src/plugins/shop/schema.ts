@@ -92,8 +92,13 @@ export const shopProducts = sqliteTable(
       .default(false),
     tags: text("tags"), // JSON string array
     featuredMediaId: text("featured_media_id"),
+    // Legacy, non-localized overrides. Superseded by the per-locale
+    // columns on shop_product_localizations (0051); still read as the
+    // English fallback.
     seoTitle: text("seo_title"),
     seoDescription: text("seo_description"),
+    // 0051: hide this product from search engines (noindex,follow).
+    noindex: integer("noindex", { mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
     publishedAt: text("published_at"),
@@ -115,9 +120,41 @@ export const shopProductLocalizations = sqliteTable(
     locale: text("locale").notNull(),
     title: text("title").notNull(),
     descriptionMarkdown: text("description_markdown"),
+    // 0051: per-locale search-listing overrides. NULL = fall back to
+    // the title / description (English also to the legacy product-level
+    // columns).
+    seoTitle: text("seo_title"),
+    seoDescription: text("seo_description"),
   },
   (t) => ({
     pk: primaryKey({ columns: [t.productId, t.locale] }),
+  }),
+);
+
+// ─── Product gallery (0057) ─────────────────────────────────
+
+/**
+ * Ordered gallery images for a product. `position` 0 is the first image
+ * and is mirrored into `shop_products.featured_media_id` by the service,
+ * so readers of the featured column need not know about this table.
+ * `alt` overrides the media library's alt text for this product.
+ */
+export const shopProductMedia = sqliteTable(
+  "shop_product_media",
+  {
+    productId: text("product_id")
+      .notNull()
+      .references(() => shopProducts.id, { onDelete: "cascade" }),
+    mediaId: text("media_id").notNull(),
+    position: integer("position").notNull().default(0),
+    alt: text("alt"),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.productId, t.mediaId] }),
+    positionIdx: index("shop_product_media_product_position_idx").on(
+      t.productId,
+      t.position,
+    ),
   }),
 );
 
@@ -318,6 +355,9 @@ export const shopCollectionLocalizations = sqliteTable(
     locale: text("locale").notNull(),
     title: text("title").notNull(),
     descriptionMarkdown: text("description_markdown"),
+    // 0051: per-locale search-listing overrides (see products above).
+    seoTitle: text("seo_title"),
+    seoDescription: text("seo_description"),
   },
   (t) => ({
     pk: primaryKey({ columns: [t.collectionId, t.locale] }),
@@ -353,6 +393,7 @@ export type ShopInventoryItem = typeof shopInventoryItems.$inferSelect;
 export type ShopInventoryLevel = typeof shopInventoryLevels.$inferSelect;
 export type ShopCollection = typeof shopCollections.$inferSelect;
 export type ShopBundleComponent = typeof shopBundleComponents.$inferSelect;
+export type ShopProductMedia = typeof shopProductMedia.$inferSelect;
 
 /**
  * Locale is free text (validated at write time against
