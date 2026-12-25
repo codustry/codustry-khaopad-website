@@ -15,6 +15,7 @@ import { ShopService, ShopValidationError } from "$plugins/shop/service";
 import { notifyBackInStock } from "$plugins/shop/back-in-stock";
 import { parseBahtToSatang } from "$plugins/shop/money";
 import { dispatchEvent } from "$lib/server/webhooks";
+import { stockOwner } from "$lib/server/connectors/tonbab";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, platform, params }) => {
@@ -34,7 +35,10 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
   // product's own variants and every bundle product, so the picker
   // cannot offer a choice setBundleComponents would reject.
   const bundleCandidates = await svc.listBundleCandidateVariants(params.id);
-  return { product, bundleCandidates };
+  // Connectors phase 1: while a connector owns stock (Tonbab paired),
+  // counts for variants with a SKU are changed there, not here.
+  const owner = await stockOwner(env.DB);
+  return { product, bundleCandidates, stockOwner: owner?.name ?? null };
 };
 
 export const actions: Actions = {
@@ -244,6 +248,19 @@ export const actions: Actions = {
       return fail(400, { error: "Delta must be a reasonable integer" });
     }
     const svc = new ShopService(env.DB);
+    const owner = await stockOwner(env.DB);
+    if (owner) {
+      const variant = await env.DB.prepare(
+        `SELECT sku FROM shop_product_variants WHERE id = ?1`,
+      )
+        .bind(variantId)
+        .first<{ sku: string | null }>();
+      if (variant?.sku) {
+        return fail(409, {
+          error: `Stock for ${variant.sku} is managed in ${owner.name}. Change it there.`,
+        });
+      }
+    }
     try {
       const result = await svc.adjustInventory(variantId, Math.trunc(delta));
       await logAudit(env.DB, locals.user.id, "inventory.adjusted", variantId, {
