@@ -501,7 +501,36 @@ export async function setBundleComponents(
   components: readonly BundleComponentInput[],
 ): Promise<void> {
   const db = drizzle(d1);
+  await validateBundleComponents(d1, bundleVariantId, components);
 
+  await db
+    .delete(shopBundleComponents)
+    .where(eq(shopBundleComponents.bundleVariantId, bundleVariantId));
+
+  if (components.length === 0) return;
+
+  // 4 binds per row → chunk well inside D1's 100-bind ceiling.
+  const rows = components.map((c, i) => ({
+    bundleVariantId,
+    componentVariantId: c.componentVariantId,
+    quantity: c.quantity,
+    position: i,
+  }));
+  for (const part of chunk(rows, 20)) {
+    await db.insert(shopBundleComponents).values(part);
+  }
+}
+
+/**
+ * Every check `setBundleComponents` makes, without writing anything.
+ * The product editor runs it before its first write, so an invalid
+ * component list cannot fail the save halfway through.
+ */
+export async function validateBundleComponents(
+  d1: D1Database,
+  bundleVariantId: string,
+  components: readonly BundleComponentInput[],
+): Promise<void> {
   for (const c of components) {
     if (!Number.isInteger(c.quantity) || c.quantity <= 0) {
       throw new ShopValidationError(
@@ -528,23 +557,6 @@ export async function setBundleComponents(
 
   if (ids.length > 0) {
     await assertComponentsAreNotBundles(d1, ids);
-  }
-
-  await db
-    .delete(shopBundleComponents)
-    .where(eq(shopBundleComponents.bundleVariantId, bundleVariantId));
-
-  if (components.length === 0) return;
-
-  // 4 binds per row → chunk well inside D1's 100-bind ceiling.
-  const rows = components.map((c, i) => ({
-    bundleVariantId,
-    componentVariantId: c.componentVariantId,
-    quantity: c.quantity,
-    position: i,
-  }));
-  for (const part of chunk(rows, 20)) {
-    await db.insert(shopBundleComponents).values(part);
   }
 }
 

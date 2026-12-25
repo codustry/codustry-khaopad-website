@@ -464,9 +464,26 @@ export const actions: Actions = {
       }
     }
 
+    const bundleVariantId = product.variants[0]?.id;
     let renamed: { from: string; to: string } | null = null;
     try {
-      // First, so a slug clash fails the save before anything is written.
+      // Validate everything the writes below can refuse BEFORE the first
+      // write. The writes are separate statements with no rollback, so a
+      // refusal halfway (a duplicate SKU, a bad bundle component or
+      // image) would otherwise leave the slug renamed, its 301 recorded
+      // and the product fields saved while the editor reports a failure.
+      await svc.assertVariantSkusAvailable(variantUpdates);
+      if (gallery !== null) {
+        await svc.validateProductMedia(params.id, gallery);
+      }
+      if (bundleVariantId) {
+        await svc.validateBundleComponents(
+          bundleVariantId,
+          isBundle ? bundleComponents : [],
+        );
+      }
+      // First write, so a slug clash fails the save before anything is
+      // written.
       if (slugInput) {
         renamed = await renameProductSlug(env.DB, params.id, slugInput);
       }
@@ -551,7 +568,6 @@ export const actions: Actions = {
       // Turning the bundle flag OFF clears the component rows too:
       // leaving them behind would keep the expansion path live for a
       // product the merchant has decided is no longer a bundle.
-      const bundleVariantId = product.variants[0]?.id;
       if (bundleVariantId) {
         await svc.setBundleComponents(
           bundleVariantId,

@@ -135,15 +135,15 @@ async function assertMediaExist(
 }
 
 /**
- * Replaces the whole gallery with `items`, in order, and sets the
- * featured image to the first one (NULL when empty). The editor's save
- * uses this; the granular methods below are built on it.
+ * Every check `setProductMedia` makes, without writing anything; returns
+ * the normalised list. The product editor runs it before its first
+ * write, so a bad gallery cannot fail the save halfway through.
  */
-export async function setProductMedia(
+export async function validateProductMedia(
   d1: D1Database,
   productId: string,
   items: readonly ProductMediaInput[],
-): Promise<GalleryImage[]> {
+): Promise<Array<{ mediaId: string; alt: string | null }>> {
   const db = drizzle(d1);
   const product = await productRow(db, productId);
   const list = normalizeMediaInput(items);
@@ -155,6 +155,20 @@ export async function setProductMedia(
     list.map((l) => l.mediaId),
     known,
   );
+  return list;
+}
+
+/**
+ * Replaces the whole gallery with `items`, in order, and sets the
+ * featured image to the first one (NULL when empty). The editor's save
+ * uses this; the granular methods below are built on it.
+ */
+export async function setProductMedia(
+  d1: D1Database,
+  productId: string,
+  items: readonly ProductMediaInput[],
+): Promise<GalleryImage[]> {
+  const list = await validateProductMedia(d1, productId, items);
 
   const statements = [
     d1

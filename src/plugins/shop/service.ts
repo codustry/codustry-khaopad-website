@@ -45,9 +45,11 @@ import { refreshProductIndex } from "./search";
 // in service.ts preserves the import path 13 other modules already use.
 import {
   bundleAvailability,
+  chunk,
   componentValueSatang,
   getBundleComponents,
   setBundleComponents,
+  validateBundleComponents,
   type BundleComponentDetail,
   type BundleComponentInput,
 } from "./bundles";
@@ -61,6 +63,7 @@ import {
   setFeaturedMedia,
   setProductMedia,
   syncFeaturedIntoGallery,
+  validateProductMedia,
   type ProductMediaInput,
 } from "./product-media";
 import type { GalleryImage } from "$lib/shop/gallery";
@@ -900,6 +903,14 @@ export class ShopService {
     return setProductMedia(this.d1, productId, items);
   }
 
+  /** `setProductMedia`'s checks, without writing (pre-save validation). */
+  async validateProductMedia(
+    productId: string,
+    items: ProductMediaInput[],
+  ): Promise<void> {
+    await validateProductMedia(this.d1, productId, items);
+  }
+
   addProductMedia(
     productId: string,
     items: ProductMediaInput[],
@@ -1009,6 +1020,14 @@ export class ShopService {
   ): Promise<void> {
     markVariantChanged(bundleVariantId);
     await setBundleComponents(this.d1, bundleVariantId, components);
+  }
+
+  /** `setBundleComponents`' checks, without writing (pre-save validation). */
+  async validateBundleComponents(
+    bundleVariantId: string,
+    components: readonly BundleComponentInput[],
+  ): Promise<void> {
+    await validateBundleComponents(this.d1, bundleVariantId, components);
   }
 
   /** Hydrated component list for one bundle variant (#165). */
@@ -1219,6 +1238,66 @@ export class ShopService {
     // method exists to prevent, and the caller (an admin form action)
     // can surface the failure.
     await refreshProductIndex(this.db, productId);
+  }
+
+  /**
+   * Throws the same "SKU already used" error `updateVariant` would, but
+   * before anything is written. `updates` are applied in order, as the
+   * product editor applies them, so a SKU moving between two variants
+   * of the same save is judged exactly as the sequential UPDATEs would
+   * judge it. A null / blank SKU never clashes.
+   */
+  async assertVariantSkusAvailable(
+    updates: ReadonlyArray<{ id: string; sku?: string | null }>,
+  ): Promise<void> {
+    const wanted = updates
+      .filter((u) => "sku" in u)
+      .map((u) => ({ id: u.id, sku: u.sku?.trim() || null }));
+    if (wanted.length === 0) return;
+    const skus = [
+      ...new Set(wanted.map((u) => u.sku).filter((v): v is string => !!v)),
+    ];
+    const ids = [...new Set(wanted.map((u) => u.id))];
+    const rows: Array<{ id: string; sku: string | null }> = [];
+    for (const part of chunk(ids)) {
+      rows.push(
+        ...(await this.db
+          .select({ id: shopProductVariants.id, sku: shopProductVariants.sku })
+          .from(shopProductVariants)
+          .where(inArray(shopProductVariants.id, part))
+          .all()),
+      );
+    }
+    for (const part of chunk(skus)) {
+      rows.push(
+        ...(await this.db
+          .select({ id: shopProductVariants.id, sku: shopProductVariants.sku })
+          .from(shopProductVariants)
+          .where(inArray(shopProductVariants.sku, part))
+          .all()),
+      );
+    }
+    const holder = new Map<string, string>(); // sku → variant id
+    const skuOf = new Map<string, string | null>(); // variant id → sku
+    for (const r of rows) {
+      skuOf.set(r.id, r.sku);
+      if (r.sku) holder.set(r.sku, r.id);
+    }
+    for (const u of wanted) {
+      if (u.sku) {
+        const owner = holder.get(u.sku);
+        if (owner && owner !== u.id) {
+          throw new ShopValidationError(
+            `SKU "${u.sku}" is already used by another variant.`,
+            "sku",
+          );
+        }
+      }
+      const prev = skuOf.get(u.id);
+      if (prev && holder.get(prev) === u.id) holder.delete(prev);
+      if (u.sku) holder.set(u.sku, u.id);
+      skuOf.set(u.id, u.sku);
+    }
   }
 
   /**
