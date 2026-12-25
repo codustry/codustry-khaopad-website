@@ -220,6 +220,14 @@ export type CreateOrderFromCartInput = {
    */
   discountId?: string | null;
   /**
+   * 0052: the redeem code typed for that discount (null for automatic
+   * discounts). The reservation then also enforces the code's own usage
+   * limit, expiry and customer binding in the same atomic statement.
+   */
+  discountRedeemCodeId?: string | null;
+  /** 0052: checkout phone, for phone-bound codes and per-customer caps. */
+  userPhone?: string | null;
+  /**
    * The signed-in customer placing the order, from the request — NOT
    * from the cart, which may still be bound to whoever used the browser
    * before. `undefined` falls back to the cart's user (legacy callers);
@@ -613,6 +621,8 @@ export class OrderService {
         orderId,
         userId,
         userEmail: input.email,
+        userPhone: input.userPhone ?? null,
+        redeemCodeId: input.discountRedeemCodeId ?? null,
         amountSatang: discountSatang,
       });
       if (!claimed) throw new DiscountUnavailableError(discountId);
@@ -1292,6 +1302,8 @@ export class OrderService {
           orderId: order.id,
           userId: order.userId,
           userEmail: order.email,
+          // 0052: lets a re-inserted use record its redeem code.
+          code: order.discountCodeSnapshot,
           amountSatang: order.discountSatang,
         });
       } catch (err) {

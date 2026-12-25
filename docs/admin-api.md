@@ -202,3 +202,11 @@ functions:
 
 Scope names and `scopeAllows()` are in `src/lib/api-scopes.ts`. Response
 shapes are pinned by the fixtures in `contracts/connectors/fixtures/`.
+
+## Promotions (draft)
+
+Discount endpoints for connectors (`discounts:read`, `discounts:write`)
+are specified in
+[`contracts/connectors/promotions.md`](../contracts/connectors/promotions.md),
+with fixtures in `contracts/connectors/fixtures/`. They are a contract
+draft: no route serves them yet.
