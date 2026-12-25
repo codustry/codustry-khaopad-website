@@ -614,6 +614,22 @@ describe("fulfillments", () => {
 });
 
 describe("products and inventory", () => {
+  it("embeds the gallery as images[] in order, matching the fixture", async () => {
+    seedVariant("var_a1", "SKU-A", 1);
+    sqlite.exec(`INSERT INTO shop_product_media (product_id, media_id, position, alt) VALUES
+      ('prd_tee', 'med_b', 1, NULL), ('prd_tee', 'med_a', 0, 'Front')`);
+    const key = seedKey(["products:read"]);
+    const list = await call(listProductsRoute, {
+      key,
+      path: "/api/v1/admin/products",
+    });
+    expectSameKeys(list.body, fixture("products.list.json"));
+    expect(list.body?.data[0].images).toEqual([
+      { media_id: "med_a", position: 0, alt: "Front", url: "/api/media/med_a" },
+      { media_id: "med_b", position: 1, alt: null, url: "/api/media/med_b" },
+    ]);
+  });
+
   it("lists products and reads one by id or handle, matching the products fixture", async () => {
     seedVariant("var_a1", "SKU-A", 37, 2);
     seedVariant("var_a2", "SKU-B", 0);
@@ -624,6 +640,8 @@ describe("products and inventory", () => {
     });
     expectSameKeys(list.body, fixture("products.list.json"));
     expect(list.body?.data[0].variants).toHaveLength(2);
+    // No gallery and no featured image: an empty list, never missing.
+    expect(list.body?.data[0].images).toEqual([]);
     expect(list.body?.data[0].variants[0].inventory).toEqual({
       tracked: true,
       on_hand: 37,

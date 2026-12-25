@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   existingVariantIds,
+  parseGallery,
   parseIdList,
   parseNewVariants,
   parseOptions,
   parseStockInt,
   parseTags,
+  parseVariantExtras,
   parseVariantFields,
 } from "./product-form";
 
@@ -214,5 +216,76 @@ describe("existingVariantIds", () => {
       ["variant_x_y_price", "2"],
     ]);
     expect(existingVariantIds(fd)).toEqual(["abc", "x_y"]);
+  });
+});
+
+describe("parseVariantExtras", () => {
+  it("parses cost, weight with its unit and the overselling switch", () => {
+    const fd = form([
+      ["v_cost", "80.50"],
+      ["v_weight", "1.2"],
+      ["v_weight_unit", "kg"],
+      ["v_continue_selling_present", "1"],
+      ["v_continue_selling", "on"],
+    ]);
+    expect(parseVariantExtras(fd, "v")).toEqual({
+      costSatang: 8050,
+      weightGrams: 1200,
+      continueSelling: true,
+    });
+  });
+
+  it("only returns the keys that were posted, and clears blanks", () => {
+    expect(parseVariantExtras(form([]), "v")).toEqual({});
+    expect(
+      parseVariantExtras(
+        form([
+          ["v_cost", ""],
+          ["v_weight", ""],
+          ["v_continue_selling_present", "1"],
+        ]),
+        "v",
+      ),
+    ).toEqual({ costSatang: null, weightGrams: null, continueSelling: false });
+  });
+
+  it("accepts a zero cost and rejects junk", () => {
+    expect(parseVariantExtras(form([["v_cost", "0"]]), "v")).toEqual({
+      costSatang: 0,
+    });
+    expect(parseVariantExtras(form([["v_cost", "-5"]]), "v")).toMatchObject({
+      field: "v_cost",
+    });
+    expect(
+      parseVariantExtras(form([["v_weight", "heavy"]]), "v"),
+    ).toMatchObject({ field: "v_weight" });
+  });
+});
+
+describe("parseGallery", () => {
+  it("is null when the form has no gallery", () => {
+    expect(parseGallery(form([["gallery_media_id", "m1"]]))).toBeNull();
+  });
+
+  it("keeps order, pairs alt text, drops junk and duplicates", () => {
+    const fd = form([
+      ["gallery_present", "1"],
+      ["gallery_media_id", "m2"],
+      ["gallery_alt", "  Back   view "],
+      ["gallery_media_id", "bad id!"],
+      ["gallery_alt", "x"],
+      ["gallery_media_id", "m1"],
+      ["gallery_alt", ""],
+      ["gallery_media_id", "m2"],
+      ["gallery_alt", "dupe"],
+    ]);
+    expect(parseGallery(fd)).toEqual([
+      { mediaId: "m2", alt: "Back view" },
+      { mediaId: "m1", alt: null },
+    ]);
+  });
+
+  it("an empty gallery is an empty list (clears it)", () => {
+    expect(parseGallery(form([["gallery_present", "1"]]))).toEqual([]);
   });
 });

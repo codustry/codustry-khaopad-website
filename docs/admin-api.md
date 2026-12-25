@@ -115,6 +115,14 @@ Filters: `updated_since`, `status` (`draft`, `active`, `archived`), `sku`.
 `{id}` is the product id or handle. Variants are embedded with their
 stock at the default location.
 
+`images` lists the product gallery in display order. The first entry is
+the featured image. Each entry has `media_id`, `position` (0-based),
+`alt` (the product-specific alt text, or `null` to use the media
+library's) and `url`, a path on the site's origin
+(`/api/media/{media_id}`). A product with no gallery lists its featured
+image alone; a product with no images has `[]`. Added in 0057; clients
+that ignore unknown fields are unaffected.
+
 ### `GET /inventory`
 
 Stock per SKU at the default location. Filters: `updated_since`, `sku`

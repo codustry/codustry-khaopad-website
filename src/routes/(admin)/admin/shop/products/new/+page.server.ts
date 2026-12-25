@@ -24,12 +24,16 @@ import {
   setProductCollections,
 } from "$lib/server/shop/admin-products";
 import {
+  parseGallery,
   parseIdList,
   parseMediaId,
   parseNewVariants,
   parseOptions,
   parseTags,
+  parseVariantExtras,
+  type VariantExtras,
 } from "$lib/server/shop/product-form";
+import { comboKey } from "$lib/shop/variant-matrix";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, platform }) => {
@@ -96,6 +100,13 @@ export const actions: Actions = {
     if ("error" in options) return fail(400, options);
     const rows = parseNewVariants(fd, options);
     if ("error" in rows) return fail(400, rows);
+    const extras: VariantExtras[] = [];
+    for (const row of rows) {
+      const parsed = parseVariantExtras(fd, `variant_${comboKey(row.combo)}`);
+      if ("error" in parsed) return fail(400, parsed);
+      extras.push(parsed);
+    }
+    const gallery = parseGallery(fd);
 
     // createProduct writes the product row before its variants, so a
     // taken SKU must be caught first or it would leave a product with
@@ -137,7 +148,9 @@ export const actions: Actions = {
         vendor: vendor || null,
         productType: productType || null,
         tags: parseTags(fd),
-        featuredMediaId: parseMediaId(fd, "featured_media_id"),
+        featuredMediaId: gallery
+          ? (gallery[0]?.mediaId ?? null)
+          : parseMediaId(fd, "featured_media_id"),
         localizations: {
           en: { title: titleEn, descriptionMarkdown: descEn || null },
           ...(titleTh
@@ -156,6 +169,9 @@ export const actions: Actions = {
             (vi, oi) => optionInputs[oi].values[vi].id,
           ),
           initialOnHand: row.initialOnHand,
+          weightGrams: extras[i].weightGrams ?? null,
+          costSatang: extras[i].costSatang ?? null,
+          continueSellingWhenOutOfStock: extras[i].continueSelling ?? false,
         })),
       });
     } catch (err) {
@@ -172,6 +188,16 @@ export const actions: Actions = {
       throw err;
     }
 
+    // The rest of the gallery (createProduct stored the first image).
+    if (gallery && gallery.length > 1) {
+      try {
+        await svc.setProductMedia(productId, gallery);
+      } catch (err) {
+        // The product exists by now; a bad gallery must not lose it.
+        if (!(err instanceof ShopValidationError)) throw err;
+        console.error("gallery on create failed", err.message);
+      }
+    }
     await setProductCollections(
       drizzle(env.DB),
       productId,

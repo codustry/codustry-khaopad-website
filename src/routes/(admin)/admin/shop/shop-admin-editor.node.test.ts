@@ -196,9 +196,44 @@ describe("product screens (M2b source pins)", () => {
     expect(editServer).toMatch(/for \(const a of adjustments\)/);
   });
 
-  it("shows media: featured image and per-variant images", () => {
-    expect(form).toMatch(/<MediaField[\s\S]*name="featured_media_id"/);
-    expect(form).toMatch(/<MediaPicker/);
+  it("shows media: an ordered gallery (first = featured) and per-variant images", () => {
+    expect(form).toMatch(/name="gallery_media_id"/);
+    expect(form).toMatch(
+      /name="featured_media_id" value=\{images\[0\]\?\.mediaId \?\? ''\}/,
+    );
+    // Several images at once from the library.
+    expect(form).toMatch(/<MediaPicker[\s\S]*multiple[\s\S]*onSelectMany=/);
+    // Reorder works without a mouse: labelled move buttons and a live
+    // announcement, alongside drag and drop.
+    expect(form).toContain("m.shop_prod_gallery_move_earlier(");
+    expect(form).toContain("m.shop_prod_gallery_move_later(");
+    expect(form).toMatch(/aria-live="polite">\{galleryStatus\}/);
+    expect(form).toMatch(/draggable="true"/);
+    expect(editServer).toMatch(/svc\.setProductMedia\(params\.id, gallery\)/);
+  });
+
+  it("edits variant structure through dedicated actions, never mid-edit", () => {
+    for (const action of [
+      "addOption",
+      "addOptionValue",
+      "removeOptionValue",
+      "addVariant",
+      "archiveVariant",
+      "restoreVariant",
+      "deleteVariant",
+    ]) {
+      expect(editServer, action).toMatch(new RegExp(`\\b${action}: async`));
+    }
+    expect(form).toMatch(
+      /if \(dirty\.dirty\) \{\s*toast\.error\(m\.shop_prod_structure_save_first/,
+    );
+  });
+
+  it("has cost (with margin), weight and the overselling switch", () => {
+    expect(form).toMatch(/name=\{`\$\{row\.prefix\}_cost`\}/);
+    expect(form).toMatch(/_weight_unit`/);
+    expect(form).toMatch(/_continue_selling_present`/);
+    expect(form).toContain("marginOf(");
   });
 
   it("lists products with thumbnails, phone cards and one row menu", () => {

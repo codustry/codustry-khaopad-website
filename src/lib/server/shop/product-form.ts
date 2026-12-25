@@ -18,6 +18,8 @@ import {
   parseOptionValues,
   type OptionDraft,
 } from "$lib/shop/variant-matrix";
+import { MAX_PRODUCT_MEDIA } from "$lib/shop/gallery";
+import { toGrams, type WeightUnit } from "$lib/shop/pricing";
 
 export const MAX_TAGS = 50;
 export const MAX_TAG_LENGTH = 60;
@@ -237,4 +239,77 @@ export function existingVariantIds(fd: FormData): string[] {
     if (match) ids.push(match[1]);
   }
   return ids;
+}
+
+/**
+ * Cost per item, weight and the overselling switch for one variant row.
+ * Each key is present only when its field was posted, so a form that
+ * does not render a field never clears it.
+ */
+export type VariantExtras = {
+  costSatang?: number | null;
+  weightGrams?: number | null;
+  continueSelling?: boolean;
+};
+
+export function parseVariantExtras(
+  fd: FormData,
+  prefix: string,
+): VariantExtras | FieldError {
+  const out: VariantExtras = {};
+  if (fd.has(`${prefix}_cost`)) {
+    const raw = str(fd, `${prefix}_cost`);
+    if (raw === "") {
+      out.costSatang = null;
+    } else {
+      const cost = parseBahtToSatang(raw);
+      if (cost === null) {
+        return {
+          error: "Cost per item must be a number of 0 or more (e.g. 80.00)",
+          field: `${prefix}_cost`,
+        };
+      }
+      out.costSatang = cost;
+    }
+  }
+  if (fd.has(`${prefix}_weight`)) {
+    const unitRaw = str(fd, `${prefix}_weight_unit`);
+    const unit: WeightUnit = unitRaw === "kg" ? "kg" : "g";
+    const grams = toGrams(str(fd, `${prefix}_weight`), unit);
+    if (grams === undefined) {
+      return {
+        error: "Weight must be a number of 0 or more, up to 1,000 kg",
+        field: `${prefix}_weight`,
+      };
+    }
+    out.weightGrams = grams;
+  }
+  // A checkbox posts nothing when off, so a hidden marker says the
+  // switch was on the form.
+  if (fd.has(`${prefix}_continue_selling_present`)) {
+    out.continueSelling = fd.get(`${prefix}_continue_selling`) === "on";
+  }
+  return out;
+}
+
+/**
+ * The gallery as posted: repeated `gallery_media_id` with a parallel
+ * `gallery_alt`, in display order. Null when the form has no gallery
+ * (`gallery_present` missing), so the save leaves it alone.
+ */
+export function parseGallery(
+  fd: FormData,
+): Array<{ mediaId: string; alt: string | null }> | null {
+  if (!fd.has("gallery_present")) return null;
+  const ids = fd.getAll("gallery_media_id").map((v) => String(v).trim());
+  const alts = fd.getAll("gallery_alt").map((v) => String(v));
+  const seen = new Set<string>();
+  const out: Array<{ mediaId: string; alt: string | null }> = [];
+  ids.forEach((mediaId, i) => {
+    if (!MEDIA_ID.test(mediaId) || seen.has(mediaId)) return;
+    seen.add(mediaId);
+    const alt = (alts[i] ?? "").replace(/\s+/g, " ").trim().slice(0, 500);
+    out.push({ mediaId, alt: alt || null });
+  });
+  return out.slice(0, MAX_PRODUCT_MEDIA);
 }

@@ -17,6 +17,7 @@ import { error, fail, redirect } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { hasRole } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
+import { resolveOrigin } from "$lib/seo";
 import { ShopService, ShopValidationError } from "$plugins/shop/service";
 import { notifyBackInStock } from "$plugins/shop/back-in-stock";
 import { dispatchEvent } from "$lib/server/webhooks";
@@ -29,20 +30,30 @@ import {
 } from "$lib/server/shop/admin-products";
 import {
   existingVariantIds,
+  parseGallery,
   parseIdList,
   parseMediaId,
   parseStockInt,
   parseTags,
+  parseVariantExtras,
   parseVariantFields,
+  type VariantExtras,
   type VariantFields,
 } from "$lib/server/shop/product-form";
+import { parseBahtToSatang } from "$plugins/shop/money";
+import { isDeletable } from "$plugins/shop/variant-editing";
 import { shopProducts } from "$plugins/shop/schema";
 import type { Actions, PageServerLoad } from "./$types";
 
 const STATUSES = ["draft", "active", "archived"] as const;
 type Status = (typeof STATUSES)[number];
 
-export const load: PageServerLoad = async ({ locals, platform, params }) => {
+export const load: PageServerLoad = async ({
+  locals,
+  platform,
+  params,
+  url,
+}) => {
   if (!locals.user) throw redirect(302, "/admin/login");
   if (!hasRole(locals.user, "editor")) {
     throw error(
@@ -56,25 +67,47 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
   const db = drizzle(env.DB);
   const product = await svc.getProduct(params.id);
   if (!product) throw error(404, "Product not found");
-  const [bundleCandidates, owner, collections, memberOf, facets] =
-    await Promise.all([
-      // #165: options for the bundle component picker. Excludes this
-      // product's own variants and every bundle product, so the picker
-      // cannot offer a choice setBundleComponents would reject.
-      svc.listBundleCandidateVariants(params.id),
-      // Connectors phase 1: while a connector owns stock (Tonbab paired),
-      // counts for variants with a SKU are changed there, not here.
-      stockOwner(env.DB),
-      listCollectionOptions(db),
-      productCollectionIds(db, params.id),
-      db
-        .select({
-          vendor: shopProducts.vendor,
-          productType: shopProducts.productType,
-        })
-        .from(shopProducts)
-        .all(),
-    ]);
+  const variantIds = product.variants.map((v) => v.id);
+  const [
+    bundleCandidates,
+    owner,
+    collections,
+    memberOf,
+    facets,
+    gallery,
+    inventorySettings,
+    usage,
+    settings,
+  ] = await Promise.all([
+    // #165: options for the bundle component picker. Excludes this
+    // product's own variants and every bundle product, so the picker
+    // cannot offer a choice setBundleComponents would reject.
+    svc.listBundleCandidateVariants(params.id),
+    // Connectors phase 1: while a connector owns stock (Tonbab paired),
+    // counts for variants with a SKU are changed there, not here.
+    stockOwner(env.DB),
+    listCollectionOptions(db),
+    productCollectionIds(db, params.id),
+    db
+      .select({
+        vendor: shopProducts.vendor,
+        productType: shopProducts.productType,
+      })
+      .from(shopProducts)
+      .all(),
+    svc.listProductMedia(params.id),
+    svc.getInventorySettings(variantIds),
+    svc.variantUsage(variantIds),
+    // Search-listing preview context (SeoPanel): public origin, site
+    // name and title template, so the preview matches the real <head>.
+    locals.content.getSettings().catch(() => null),
+  ]);
+  // Products saved before the gallery existed open with their featured
+  // image as the only gallery image.
+  const galleryOrFeatured =
+    gallery.length > 0 || !product.featuredMediaId
+      ? gallery
+      : [{ mediaId: product.featuredMediaId, alt: null }];
   return {
     product,
     bundleCandidates,
@@ -83,8 +116,82 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
     collectionIds: memberOf,
     vendors: distinctValues(facets, "vendor"),
     productTypes: distinctValues(facets, "productType"),
+    gallery: galleryOrFeatured,
+    // Admin-only per-variant data, kept out of the product graph.
+    variantExtras: Object.fromEntries(
+      variantIds.map((id) => {
+        const inv = inventorySettings.get(id);
+        return [
+          id,
+          {
+            costSatang: inv?.costSatang ?? null,
+            continueSelling: inv?.continueSellingWhenOutOfStock ?? false,
+            deletable: isDeletable(usage.get(id)),
+            orders: usage.get(id)?.orders ?? 0,
+          },
+        ];
+      }),
+    ),
+    seoContext: {
+      origin: resolveOrigin(url, env.PUBLIC_SITE_URL),
+      siteName: settings?.siteName ?? "",
+      titleTemplate: settings?.seoTitleTemplate ?? "",
+    },
   };
 };
+
+/** Shared guard for the variant-structure actions. */
+async function structureContext(
+  locals: App.Locals,
+  platform: App.Platform | undefined,
+) {
+  if (!locals.user) throw redirect(302, "/admin/login");
+  if (!hasRole(locals.user, "editor")) {
+    return { failure: fail(403, { error: "Forbidden" }) } as const;
+  }
+  const env = platform?.env;
+  if (!env) {
+    return { failure: fail(503, { error: "Platform not ready" }) } as const;
+  }
+  return { env, user: locals.user, svc: new ShopService(env.DB) } as const;
+}
+
+/**
+ * Runs one variant-structure change, logs it, and turns a validation
+ * error into a 400 the editor shows in a toast.
+ */
+async function structureChange(
+  event: {
+    locals: App.Locals;
+    platform: App.Platform | undefined;
+    params: { id: string };
+  },
+  change: string,
+  run: (svc: ShopService) => Promise<unknown>,
+  message: string,
+) {
+  const ctx = await structureContext(event.locals, event.platform);
+  if ("failure" in ctx) return ctx.failure;
+  try {
+    await run(ctx.svc);
+  } catch (err) {
+    if (err instanceof ShopValidationError) {
+      return fail(400, { error: err.message, field: err.field });
+    }
+    throw err;
+  }
+  await logAudit(ctx.env.DB, ctx.user.id, "product.updated", event.params.id, {
+    change,
+  });
+  background(
+    event.platform,
+    dispatchEvent(event.locals.content, {
+      event: "product.updated",
+      payload: { id: event.params.id, change: "variants" },
+    }),
+  );
+  return { success: true, message };
+}
 
 type Env = NonNullable<App.Platform["env"]>;
 
@@ -164,6 +271,20 @@ export const actions: Actions = {
     const tags = parseTags(fd);
     const collectionIds = parseIdList(fd, "collection_ids");
     const featuredMediaId = parseMediaId(fd, "featured_media_id");
+    const gallery = parseGallery(fd);
+    // Search-engine listing (0051): per-locale overrides + noindex.
+    // Written only when the SEO card was on the form.
+    const seoPresent = fd.has("seo_present");
+    const seoText = (key: string, max: number) =>
+      String(fd.get(key) ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, max);
+    const seoTitleEn = seoText("seo_title_en", 200);
+    const seoDescEn = seoText("seo_description_en", 500);
+    const seoTitleTh = seoText("seo_title_th", 200);
+    const seoDescTh = seoText("seo_description_th", 500);
+    const noindex = fd.get("noindex") === "on";
 
     if (!titleEn) {
       return fail(400, {
@@ -174,12 +295,16 @@ export const actions: Actions = {
 
     // Per-variant fields arrive as variant_<id>_price / _compare_at /
     // _sku / _barcode / _media, plus a staged stock delta in _adjust.
-    const variantUpdates: Array<VariantFields & { id: string }> = [];
+    const variantUpdates: Array<
+      VariantFields & { id: string; extras: VariantExtras }
+    > = [];
     const adjustments: Array<{ id: string; delta: number }> = [];
     for (const id of existingVariantIds(fd)) {
       const fields = parseVariantFields(fd, `variant_${id}`);
       if ("error" in fields) return fail(400, fields);
-      variantUpdates.push({ id, ...fields });
+      const extras = parseVariantExtras(fd, `variant_${id}`);
+      if ("error" in extras) return fail(400, extras);
+      variantUpdates.push({ id, ...fields, extras });
       const delta = parseStockInt(
         String(fd.get(`variant_${id}_adjust`) ?? ""),
         -1_000_000,
@@ -271,17 +396,40 @@ export const actions: Actions = {
         productType: productType || null,
         isBundle,
         tags,
-        featuredMediaId,
+        // With a gallery on the form, the featured image is its first
+        // image (setProductMedia below writes both).
+        ...(gallery === null ? { featuredMediaId } : {}),
+        ...(seoPresent
+          ? {
+              noindex,
+              // The editor shows and saves SEO per locale (seeded from
+              // the legacy product-level values), so the legacy columns
+              // are cleared: otherwise emptying a locale's override
+              // would bring the old shared value back through the
+              // storefront fallback.
+              seoTitle: null,
+              seoDescription: null,
+            }
+          : {}),
       });
+      if (gallery !== null) {
+        await svc.setProductMedia(params.id, gallery);
+      }
       // upsertLocalization refreshes products_fts after each write —
       // the reason edited titles don't go stale in search (#160 A3).
       await svc.upsertLocalization(params.id, "en", {
         title: titleEn,
         descriptionMarkdown: descEn || null,
+        ...(seoPresent
+          ? { seoTitle: seoTitleEn || null, seoDescription: seoDescEn || null }
+          : {}),
       });
       await svc.upsertLocalization(params.id, "th", {
         title: titleTh,
         descriptionMarkdown: descTh || null,
+        ...(seoPresent
+          ? { seoTitle: seoTitleTh || null, seoDescription: seoDescTh || null }
+          : {}),
       });
       for (const v of variantUpdates) {
         await svc.updateVariant(v.id, {
@@ -290,7 +438,20 @@ export const actions: Actions = {
           sku: v.sku,
           barcode: v.barcode,
           mediaId: v.mediaId,
+          ...("weightGrams" in v.extras
+            ? { weightGrams: v.extras.weightGrams }
+            : {}),
         });
+        const inventory: {
+          costSatang?: number | null;
+          continueSellingWhenOutOfStock?: boolean;
+        } = {};
+        if ("costSatang" in v.extras)
+          inventory.costSatang = v.extras.costSatang;
+        if ("continueSelling" in v.extras) {
+          inventory.continueSellingWhenOutOfStock = v.extras.continueSelling;
+        }
+        await svc.updateInventorySettings(v.id, inventory);
       }
       await setProductCollections(drizzle(env.DB), params.id, collectionIds);
       if (statusChanged && status) {
@@ -418,6 +579,136 @@ export const actions: Actions = {
       success: true,
       message: `Inventory adjusted (+${delta}, on_hand=${result.onHand})`,
     };
+  },
+
+  // ── Variant structure (applied at once, not on save) ──────────────
+  // The editor only offers these while the form has no unsaved edits,
+  // then reloads, so a structure change never mixes with staged fields.
+
+  addOption: async (event) => {
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "option added",
+      (svc) =>
+        svc.addOption(
+          event.params.id,
+          String(fd.get("option_name") ?? ""),
+          String(fd.get("option_value") ?? ""),
+        ),
+      "Option added",
+    );
+  },
+
+  addOptionValue: async (event) => {
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "option value added",
+      (svc) =>
+        svc.addOptionValue(
+          event.params.id,
+          String(fd.get("option_id") ?? ""),
+          String(fd.get("option_value") ?? ""),
+        ),
+      "Value added",
+    );
+  },
+
+  removeOptionValue: async (event) => {
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "option value removed",
+      (svc) =>
+        svc.removeOptionValue(
+          event.params.id,
+          String(fd.get("value_id") ?? ""),
+        ),
+      "Value removed",
+    );
+  },
+
+  addVariant: async (event) => {
+    const fd = await event.request.formData();
+    const priceSatang = parseBahtToSatang(String(fd.get("price") ?? ""));
+    if (priceSatang === null || priceSatang <= 0) {
+      return fail(400, {
+        error: "Variant price must be a positive number (e.g. 199.50)",
+        field: "price",
+      });
+    }
+    const stock = parseStockInt(String(fd.get("stock") ?? ""), 0);
+    if (stock === null) {
+      return fail(400, {
+        error: "Stock must be a whole number of 0 or more",
+        field: "stock",
+      });
+    }
+    const optionValueIds = fd
+      .getAll("option_value_id")
+      .map((v) => String(v).trim())
+      .filter(Boolean);
+    // Opening stock while a connector owns stock would bypass it.
+    const ctx = await structureContext(event.locals, event.platform);
+    if ("failure" in ctx) return ctx.failure;
+    const sku = String(fd.get("sku") ?? "").trim();
+    if (stock > 0 && sku && (await stockOwner(ctx.env.DB))) {
+      return fail(409, {
+        error:
+          "Stock for this SKU is managed by a connected app. Add the variant with 0 and set stock there.",
+        field: "stock",
+      });
+    }
+    return structureChange(
+      event,
+      "variant added",
+      (svc) =>
+        svc.addVariant(event.params.id, {
+          optionValueIds,
+          priceSatang,
+          sku: sku || null,
+          initialOnHand: stock,
+        }),
+      "Variant added",
+    );
+  },
+
+  archiveVariant: async (event) => {
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "variant archived",
+      (svc) =>
+        svc.archiveVariant(event.params.id, String(fd.get("variant_id") ?? "")),
+      "Variant archived",
+    );
+  },
+
+  restoreVariant: async (event) => {
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "variant restored",
+      (svc) =>
+        svc.restoreVariant(event.params.id, String(fd.get("variant_id") ?? "")),
+      "Variant restored",
+    );
+  },
+
+  deleteVariant: async (event) => {
+    if (!event.locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(event.locals.user, "admin")) {
+      return fail(403, { error: "Only admins can delete variants" });
+    }
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "variant deleted",
+      (svc) =>
+        svc.deleteVariant(event.params.id, String(fd.get("variant_id") ?? "")),
+      "Variant deleted",
+    );
   },
 
   delete: async ({ locals, platform, params }) => {

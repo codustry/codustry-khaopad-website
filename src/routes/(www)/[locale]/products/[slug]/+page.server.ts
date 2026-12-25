@@ -26,6 +26,7 @@ import type { Locale } from "$lib/server/content/types";
 import { ShopService } from "$plugins/shop/service";
 import { relatedProducts } from "$plugins/shop/related";
 import { buildProductJsonLd } from "$plugins/shop/jsonld";
+import { storefrontGallery } from "$lib/shop/gallery";
 import { ReviewService } from "$plugins/reviews/service";
 import type { PageServerLoad } from "./$types";
 
@@ -76,7 +77,7 @@ export const load: PageServerLoad = async ({
   // Reviews (#160 D2) degrade the same way as recommendations: a
   // broken reviews query must never take down the product page.
   const reviewSvc = new ReviewService(env.DB);
-  const [descriptionHtml, related, reviews, reviewAggregate] =
+  const [descriptionHtml, related, reviews, reviewAggregate, gallery] =
     await Promise.all([
       localization.descriptionMarkdown
         ? Promise.resolve(renderMarkdown(localization.descriptionMarkdown))
@@ -92,6 +93,12 @@ export const load: PageServerLoad = async ({
       reviewSvc.getAggregate(product.id).catch((err) => {
         console.error("review aggregate failed", err);
         return { average: null, count: 0 };
+      }),
+      // Gallery (0057). Degrades to the featured image alone, never to
+      // a broken page.
+      svc.listProductMedia(product.id).catch((err) => {
+        console.error("listProductMedia failed", err);
+        return [];
       }),
     ]);
 
@@ -196,6 +203,8 @@ export const load: PageServerLoad = async ({
       // For the recently-viewed capture (#160 A6) — the client stores
       // the thumbnail media id alongside title/price at view time.
       featuredMediaId: product.featuredMediaId,
+      // Ordered gallery; the featured image alone when there is none.
+      images: storefrontGallery(gallery, product.featuredMediaId),
       variants: activeVariants.map((v) => ({
         id: v.id,
         sku: v.sku,
