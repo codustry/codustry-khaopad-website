@@ -651,6 +651,19 @@ export class OrderService {
     const shippingSatang = input.shippingSatang ?? 0;
     const taxSatang = input.taxSatang ?? 0;
     const engineDiscounts = input.discounts?.length ? input.discounts : null;
+    // One entry per promotion: a second claim for the same discount would
+    // replay the first reservation (same discount_id + order_id) and then
+    // collide on shop_order_discounts. The engine never sends this; refuse
+    // before anything is written.
+    if (engineDiscounts) {
+      const ids = engineDiscounts.map((d) => d.discountId);
+      if (new Set(ids).size !== ids.length) {
+        throw new ShopValidationError(
+          "A promotion appears twice in the order's discounts",
+          "discounts",
+        );
+      }
+    }
     const discountSatang = engineDiscounts
       ? engineDiscounts.reduce((sum, d) => sum + d.amountSatang, 0)
       : (input.discountSatang ?? 0);
@@ -874,6 +887,50 @@ export class OrderService {
         giftDiscountId: item.giftDiscountId ?? null,
       };
     });
+    // From here the order row exists. D1 has no transaction, so if a
+    // later insert fails, undo the partial order (rows, then the claim):
+    // the caller reopens the cart, which must not be owned by a pending
+    // order it can't see.
+    try {
+      await this.insertOrderLines(
+        orderId,
+        nowIso,
+        items,
+        orderItemRows,
+        engineDiscounts,
+      );
+    } catch (err) {
+      await this.discardPartialOrder(orderId);
+      await releaseClaim();
+      throw err;
+    }
+
+    const created = await this.db
+      .select()
+      .from(shopOrders)
+      .where(eq(shopOrders.id, orderId))
+      .limit(1)
+      .get();
+    if (created) this.emit("order.created", this.eventPayload(created));
+    if (discountId) await this.emitDiscountUses("discount.reserved", orderId);
+    await this.logEvent({
+      orderId,
+      kind: "created",
+      message: `Order ${orderNumber} created (${formatSatang(totalSatang as Satang)})`,
+      at: nowIso,
+    });
+
+    return { orderId, orderNumber };
+  }
+
+  /** Items, discounts and per-line allocations of a new order. */
+  private async insertOrderLines(
+    orderId: string,
+    nowIso: string,
+    items: { id: string }[],
+    orderItemRows: (typeof shopOrderItems.$inferInsert & { id: string })[],
+    engineDiscounts: OrderDiscountInput[] | null,
+  ): Promise<void> {
     await this.db.insert(shopOrderItems).values(orderItemRows);
     if (engineDiscounts) {
       const orderItemIdByCartItem = new Map(
@@ -911,23 +968,26 @@ export class OrderService {
           .insert(shopOrderItemDiscounts)
           .values(itemRows.slice(k, k + 25));
     }
+  }
 
-    const created = await this.db
-      .select()
-      .from(shopOrders)
-      .where(eq(shopOrders.id, orderId))
-      .limit(1)
-      .get();
-    if (created) this.emit("order.created", this.eventPayload(created));
-    if (discountId) await this.emitDiscountUses("discount.reserved", orderId);
-    await this.logEvent({
-      orderId,
-      kind: "created",
-      message: `Order ${orderNumber} created (${formatSatang(totalSatang as Satang)})`,
-      at: nowIso,
-    });
-
-    return { orderId, orderNumber };
+  /** Delete what createFromCart wrote for an order it couldn't finish. */
+  private async discardPartialOrder(orderId: string): Promise<void> {
+    for (const q of [
+      `DELETE FROM shop_order_item_discounts WHERE order_discount_id IN
+         (SELECT id FROM shop_order_discounts WHERE order_id = ?1)`,
+      `DELETE FROM shop_order_discounts WHERE order_id = ?1`,
+      `DELETE FROM shop_order_items WHERE order_id = ?1`,
+      `DELETE FROM shop_orders WHERE id = ?1`,
+    ]) {
+      try {
+        await this.d1.prepare(q).bind(orderId).run();
+      } catch (e) {
+        console.warn(
+          "[shop.order] discardPartialOrder:",
+          e instanceof Error ? e.message : e,
+        );
+      }
+    }
   }
 
   /** Locate an order by its external identity (#160 Phase E). */

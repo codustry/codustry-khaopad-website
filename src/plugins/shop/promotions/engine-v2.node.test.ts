@@ -359,6 +359,23 @@ describe("gifts", () => {
     expect(t.totalSatang).toBe(160000 + 5000);
   });
 
+  it("a gift line above the reward quantity: only the reward's units are free", () => {
+    const lines = [
+      line("a", 160000),
+      line("gift", 35000, 3, {
+        variantId: "v_mini",
+        isGift: true,
+        giftDiscountId: "g1",
+      }),
+    ];
+    const r = evaluatePromotions(input(lines, [cand(gwp())]));
+    expect(r.applied[0].lineAllocations).toEqual([
+      { lineId: "a", satang: 0 },
+      { lineId: "gift", satang: 35000 },
+    ]);
+    expect(r.discountSatang).toBe(35000);
+  });
+
   it("the condition fails: the gift line is removed", () => {
     const lines = [
       line("a", 100000),
@@ -540,6 +557,32 @@ describe("stacking", () => {
       { lineId: "a", satang: 0 },
       { lineId: "b", satang: 10000 },
     ]);
+  });
+
+  it("a promotion never stacks with itself (two of its codes)", () => {
+    const p20 = order("p20", ALL, { method: "code", value: pct(20) });
+    const ref = (id: string, code: string) => ({
+      redeemCode: {
+        id,
+        code,
+        status: "active" as const,
+        maxUses: 1,
+        expiresAt: null,
+        customerId: null,
+        customerEmail: null,
+        customerPhone: null,
+      },
+    });
+    const r = evaluatePromotions(
+      input(cart, [
+        cand(p20, ref("rca", "RCA")),
+        cand(p20, ref("rcb", "RCB")),
+        cand(p20, ref("rcc", "RCC")),
+      ]),
+    );
+    // 20% of 2,000.00 once, not three times.
+    expect(r.applied).toHaveLength(1);
+    expect(r.discountSatang).toBe(40000);
   });
 
   it("never two shipping discounts", () => {

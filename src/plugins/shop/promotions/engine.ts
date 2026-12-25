@@ -177,11 +177,24 @@ function evaluateMember(
         (l) => l.isGift && l.giftDiscountId === p.id,
       );
       if (giftLines.length > 0) {
+        // Free units are capped at the reward's quantity: a gift line the
+        // shopper (or a stale reconcile) raised above it pays for the rest.
+        let freeUnits = Math.max(0, p.gift?.quantity ?? 1);
+        const free = new Map<string, number>();
+        for (const g of giftLines) {
+          const n = Math.min(g.quantity, freeUnits);
+          freeUnits -= n;
+          free.set(g.id, n);
+        }
         const lineAllocations = ctx.lines.map((l) => ({
           lineId: l.id,
-          satang: giftLines.includes(l) ? l.unitPriceSatang * l.quantity : 0,
+          satang: l.unitPriceSatang * (free.get(l.id) ?? 0),
         }));
-        for (const g of giftLines) ctx.remaining.set(g.id, 0);
+        for (const g of giftLines)
+          ctx.remaining.set(
+            g.id,
+            g.unitPriceSatang * (g.quantity - (free.get(g.id) ?? 0)),
+          );
         return {
           ok: true,
           amountSatang: lineAllocations.reduce((s, a) => s + a.satang, 0),

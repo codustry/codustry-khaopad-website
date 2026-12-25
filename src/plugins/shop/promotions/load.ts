@@ -548,6 +548,10 @@ export async function loadCandidates(
       usage: usageOf(row.id, null),
     });
   }
+  // One candidate per promotion: several codes of one promotion (a
+  // customer holding RCA and RCB from the same batch) must not stack the
+  // promotion with itself. The first code typed wins.
+  const seen = new Set<string>(autos.map((r) => r.id));
   for (const code of typed) {
     const rc = redeem.find((r) => r.code === code);
     const promotion = rc ? promos.get(rc.discountId) : undefined;
@@ -555,6 +559,11 @@ export async function loadCandidates(
       problems.push({ code, reason: "NOT_FOUND" });
       continue;
     }
+    if (seen.has(promotion.id)) {
+      problems.push({ code, reason: "NOT_COMBINABLE" });
+      continue;
+    }
+    seen.add(promotion.id);
     const ref: RedeemCodeRef = {
       id: rc.id,
       code: rc.code,

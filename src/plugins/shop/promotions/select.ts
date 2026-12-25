@@ -31,6 +31,8 @@ export type Outcome = {
 export type Evaluated = { candidate: Candidate; applied: AppliedDiscount };
 
 export function compatible(a: Candidate, b: Candidate): boolean {
+  // A promotion never combines with itself (two of its codes).
+  if (a.promotion.id === b.promotion.id) return false;
   const ca = a.promotion.combinesWith;
   const cb = b.promotion.combinesWith;
   if (!ca || !cb) return false;

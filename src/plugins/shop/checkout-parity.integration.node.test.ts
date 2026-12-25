@@ -403,4 +403,99 @@ describe("one total from the cart to the Admin API", () => {
       sqlite.prepare(`SELECT status FROM shop_carts WHERE id = ?`).get(CART),
     ).toEqual({ status: "open" });
   });
+  it("three codes of one promotion: applied once, the order is written, nothing locked", async () => {
+    const pId = await promo("p20u", {
+      type: "amount_off_order",
+      method: "code",
+      value: { kind: "percent", percent: 20 },
+      combines_with: ALL,
+      code_set: { kind: "unique", unique: { max_uses_per_code: 1 } },
+    });
+    await addCodes(d1, { id: "key_test" }, "p20u", {
+      codes: [
+        { code: "RC-A1", external_ref: "c-a" },
+        { code: "RC-B1", external_ref: "c-b" },
+        { code: "RC-C1", external_ref: "c-c" },
+      ],
+    });
+    exec(
+      `UPDATE shop_carts SET discount_code = 'RC-A1 RC-B1 RC-C1' WHERE id = ?`,
+      CART,
+    );
+    const summary = await post(summaryRoute, "/api/shop/checkout/summary", {
+      shippingMethod: "m1",
+      address: ADDRESS,
+    });
+    const s = summary.json.summary as {
+      discounts: { id: string; amountSatang: number }[];
+      codes: { code: string; ok: boolean; reason?: string }[];
+    };
+    // 20% of 1,900.00 once.
+    expect(s.discounts.filter((d) => d.id === pId)).toEqual([
+      expect.objectContaining({ amountSatang: 38000 }),
+    ]);
+    expect(s.codes.map((c) => [c.code, c.ok, c.reason ?? null])).toEqual([
+      ["RC-A1", true, null],
+      ["RC-B1", false, "NOT_COMBINABLE"],
+      ["RC-C1", false, "NOT_COMBINABLE"],
+    ]);
+    const res = await post(startRoute, "/api/shop/checkout/start", {
+      email: "buyer@example.com",
+      shippingAddress: ADDRESS,
+      shippingMethod: "m1",
+      paymentMethod: "cod",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(
+      sqlite
+        .prepare(`SELECT discount_id, amount_satang FROM shop_order_discounts`)
+        .all(),
+    ).toEqual([{ discount_id: pId, amount_satang: 38000 }]);
+    expect(
+      sqlite
+        .prepare(`SELECT COUNT(*) AS n FROM shop_discount_redemptions`)
+        .get(),
+    ).toEqual({ n: 1 });
+  });
+
+  it("a failure after the order row is written undoes the order and reopens the cart", async () => {
+    await promo("o10b", {
+      type: "amount_off_order",
+      method: "code",
+      value: { kind: "percent", percent: 10 },
+      combines_with: ALL,
+      code_set: { kind: "shared", shared_code: "STACK10" },
+    });
+    // Simulate a D1 write failing part-way (after shop_orders).
+    sqlite.exec(`CREATE TRIGGER promo_fail BEFORE INSERT ON shop_order_discounts
+      BEGIN SELECT RAISE(ABORT, 'injected failure'); END`);
+    const failed = await post(startRoute, "/api/shop/checkout/start", {
+      email: "buyer@example.com",
+      shippingAddress: ADDRESS,
+      shippingMethod: "m1",
+      paymentMethod: "cod",
+    });
+    expect(failed.status).toBe(500);
+    for (const t of [
+      "shop_orders",
+      "shop_order_items",
+      "shop_order_discounts",
+      "shop_discount_redemptions",
+    ])
+      expect(sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get(), t).toEqual(
+        { n: 0 },
+      );
+    expect(
+      sqlite.prepare(`SELECT status FROM shop_carts WHERE id = ?`).get(CART),
+    ).toEqual({ status: "open" });
+    // And the shopper can simply submit again.
+    sqlite.exec(`DROP TRIGGER promo_fail`);
+    const again = await post(startRoute, "/api/shop/checkout/start", {
+      email: "buyer@example.com",
+      shippingAddress: ADDRESS,
+      shippingMethod: "m1",
+      paymentMethod: "cod",
+    });
+    expect(again.status, JSON.stringify(again.json)).toBe(200);
+  });
 });
