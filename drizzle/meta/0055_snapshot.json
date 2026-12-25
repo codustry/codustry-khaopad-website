@@ -2,7 +2,7 @@
   "version": "6",
   "dialect": "sqlite",
   "id": "53c0b137-6646-41e6-8ef9-5dd4d2ed524a",
-  "prevId": "0e217575-eca0-4732-801a-8c7d8b3216b9",
+  "prevId": "be31729a-c7da-489d-b12d-922a4c755e92",
   "tables": {
     "accounts": {
       "name": "accounts",
@@ -2280,6 +2280,44 @@
         },
         "created_at": {
           "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "search_synonyms": {
+      "name": "search_synonyms",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "terms": {
+          "name": "terms",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
