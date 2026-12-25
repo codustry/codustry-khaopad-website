@@ -23,6 +23,8 @@ import {
   shopProductLocalizations,
 } from "$plugins/shop/schema";
 import { hasRole } from "$lib/server/auth/permissions";
+import { payLinkUrl, payLinkUsable } from "$lib/server/shop/order-access";
+import { DEFAULT_LOCALE } from "$lib/i18n";
 import { logAudit } from "$lib/server/audit";
 import { OrderService, orderHasBeenPaid } from "$plugins/shop/order-service";
 import { ShopValidationError } from "$plugins/shop/service";
@@ -142,6 +144,16 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
           }
         : null,
     slipsWaiting,
+    // PR 8: "Copy pay link" — offered while the order awaits payment.
+    // The link itself is made on request (audit-logged), never rendered.
+    payLink: payLinkUsable(order)
+      ? {
+          locales: await locals.content
+            .getSettings()
+            .then((s) => s.supportedLocales)
+            .catch(() => [DEFAULT_LOCALE]),
+        }
+      : null,
     // Refunds of offline payments send no money (see promptpay-direct).
     offlineRefund: isOfflineProvider(order.providerName),
     payments: payments.map((p) => ({
@@ -543,6 +555,53 @@ export const actions: Actions = {
       reason,
     });
     return { codCancelled: true };
+  },
+
+  /**
+   * PR 8: the order's pay link — its customer page carrying the same
+   * signed access proof as the "placed in this browser" cookie. Opening
+   * it while the order awaits payment lets the customer pay (or upload a
+   * slip) without their email; once paid it proves nothing.
+   */
+  payLink: async ({ request, locals, platform, params, url }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "admin"))
+      return fail(403, { payLinkError: "Forbidden" });
+    const env = platform?.env;
+    if (!env) return fail(503, { payLinkError: "Platform not ready" });
+    if (!env.BETTER_AUTH_SECRET) {
+      return fail(503, { payLinkError: m.shop_pay_link_unavailable() });
+    }
+    const fd = await request.formData();
+    const order = await drizzle(env.DB)
+      .select({
+        id: shopOrders.id,
+        orderNumber: shopOrders.orderNumber,
+        financialStatus: shopOrders.financialStatus,
+      })
+      .from(shopOrders)
+      .where(eq(shopOrders.id, params.id))
+      .get();
+    if (!order) throw error(404, "Order not found");
+    if (!payLinkUsable(order)) {
+      return fail(409, { payLinkError: m.shop_pay_link_not_pending() });
+    }
+    const supported = await locals.content
+      .getSettings()
+      .then((s) => s.supportedLocales)
+      .catch(() => [DEFAULT_LOCALE]);
+    const asked = String(fd.get("locale") ?? "");
+    const locale = supported.includes(asked as never) ? asked : DEFAULT_LOCALE;
+    const link = await payLinkUrl({
+      origin: url.origin,
+      locale,
+      orderNumber: order.orderNumber,
+      secret: env.BETTER_AUTH_SECRET,
+    });
+    await logAudit(env.DB, locals.user.id, "order.pay_link_created", order.id, {
+      locale,
+    });
+    return { payLink: link };
   },
 
   deliver: async ({ locals, platform, params }) => {

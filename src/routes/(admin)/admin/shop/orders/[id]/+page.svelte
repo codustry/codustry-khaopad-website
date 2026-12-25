@@ -9,6 +9,7 @@
 	import type { PageData, ActionData } from './$types';
 	import PaymentsCard from './PaymentsCard.svelte';
 	import RecordPaymentForm from './RecordPaymentForm.svelte';
+	import PayLinkForm from './PayLinkForm.svelte';
 	import * as m from '$lib/paraglide/messages';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -293,6 +294,13 @@
 						: 'bank_transfer'}
 				allowCod={!!data.cod}
 				error={form && 'recordError' in form ? (form.recordError as string) : null}
+			/>
+		{/if}
+		{#if data.payLink}
+			<PayLinkForm
+				locales={data.payLink.locales}
+				link={form && 'payLink' in form ? (form.payLink as string) : null}
+				error={form && 'payLinkError' in form ? (form.payLinkError as string) : null}
 			/>
 		{/if}
 	</PaymentsCard>

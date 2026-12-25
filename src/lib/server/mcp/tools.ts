@@ -34,6 +34,8 @@ import {
 } from "./args";
 import { keyAllows, principalHasRole, type McpPrincipal } from "./principal";
 import { WRITE_TOOLS } from "./write-tools";
+import { payLinkUrl, payLinkUsable } from "$lib/server/shop/order-access";
+import { DEFAULT_LOCALE } from "$lib/i18n";
 
 export interface ToolContext {
   principal: McpPrincipal;
@@ -760,7 +762,8 @@ const getOrder: McpTool = {
   name: "get_order",
   title: "Get an order",
   description:
-    "One order with its lines, totals, adjustments (refunds) and timeline. Addresses only for admins.",
+    "One order with its lines, totals, adjustments (refunds) and timeline. Addresses only for admins. " +
+    "For an order awaiting payment, admins with customer access also get pay_link: the customer's order page, signed so it opens without their email until the order is paid. Share it only with that customer.",
   inputSchema: obj({
     id: { type: "string" },
     order_number: { type: "string" },
@@ -778,6 +781,18 @@ const getOrder: McpTool = {
     if (!o) throw new ToolInputError("not found");
     const pii = canSeeCustomerData(ctx.principal);
     const events = await svc.listOrderEvents(o.id);
+    // PR 8: the same link as the admin "Copy pay link" (it opens the
+    // page with the buyer's details, so customer access is required).
+    const secret = ctx.platform?.env?.BETTER_AUTH_SECRET;
+    const payLink =
+      pii && secret && payLinkUsable(o)
+        ? await payLinkUrl({
+            origin: ctx.origin,
+            locale: DEFAULT_LOCALE,
+            orderNumber: o.orderNumber,
+            secret,
+          })
+        : null;
     const structured = {
       ...orderSummary(o, pii),
       subtotal_satang: o.subtotalSatang,
@@ -786,6 +801,7 @@ const getOrder: McpTool = {
       discount_satang: o.discountSatang,
       currency: "THB",
       provider: o.providerName,
+      ...(payLink ? { pay_link: payLink } : {}),
       lines: o.items.map((i) => ({
         title: i.titleSnapshot,
         sku: i.skuSnapshot,

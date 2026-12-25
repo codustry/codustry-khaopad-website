@@ -85,18 +85,20 @@ Tools you can't use are not listed and cannot be called, so the AI only sees wha
 
 ### Read
 
-| Tool                            | What it does                                                           | Minimum role | API key scope     |
-| ------------------------------- | ---------------------------------------------------------------------- | ------------ | ----------------- |
-| `site_info`                     | Site name, languages, plugins, your access                             | any          | any key           |
-| `search`                        | Search articles, pages and products                                    | any          | `articles:read`   |
-| `fetch`                         | Full text of a search result                                           | any          | `articles:read`   |
-| `list_articles` / `get_article` | Articles, both languages, including drafts you may see                 | author       | `articles:read`   |
-| `list_pages` / `get_page`       | Static pages                                                           | author       | `pages:read`      |
-| `list_categories_and_tags`      | Taxonomy                                                               | author       | `categories:read` |
-| `list_products` / `get_product` | Products, variants, prices, stock                                      | editor       | `products:read`   |
-| `get_inventory`                 | Stock by SKU                                                           | admin        | `inventory:read`  |
-| `list_orders` / `get_order`     | Orders, lines, timeline (customer details only with PII access)        | admin        | `orders:read`     |
-| `sales_summary`                 | Paid orders, gross sales, average order, top products for a date range | admin        | `orders:read`     |
+| Tool                            | What it does                                                                     | Minimum role | API key scope     |
+| ------------------------------- | -------------------------------------------------------------------------------- | ------------ | ----------------- |
+| `site_info`                     | Site name, languages, plugins, your access                                       | any          | any key           |
+| `search`                        | Search articles, pages and products                                              | any          | `articles:read`   |
+| `fetch`                         | Full text of a search result                                                     | any          | `articles:read`   |
+| `list_articles` / `get_article` | Articles, both languages, including drafts you may see                           | author       | `articles:read`   |
+| `list_pages` / `get_page`       | Static pages                                                                     | author       | `pages:read`      |
+| `list_categories_and_tags`      | Taxonomy                                                                         | author       | `categories:read` |
+| `list_products` / `get_product` | Products, variants, prices, stock                                                | editor       | `products:read`   |
+| `get_inventory`                 | Stock by SKU                                                                     | admin        | `inventory:read`  |
+| `list_orders` / `get_order`     | Orders, lines, timeline (customer details and the pay link only with PII access) | admin        | `orders:read`     |
+| `sales_summary`                 | Paid orders, gross sales, average order, top products for a date range           | admin        | `orders:read`     |
+
+`get_order` includes `pay_link` for an order still awaiting payment, when the caller may see customer details: the customer's order page, signed so it opens without their email until the order is paid (the same link as **Copy pay link** on the admin order page). Share it only with that customer.
 
 Authors see published articles and their own drafts only.
 

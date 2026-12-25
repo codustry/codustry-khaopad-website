@@ -18,7 +18,7 @@
  *     /lookup model; the action re-verifies the email against the
  *     order rather than trusting the page.
  */
-import { error, fail } from "@sveltejs/kit";
+import { error, fail, redirect } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { inArray } from "drizzle-orm";
 import { shopProducts, shopProductVariants } from "$plugins/shop/schema";
@@ -26,7 +26,7 @@ import { OrderService } from "$plugins/shop/order-service";
 import { ShopValidationError } from "$plugins/shop/service";
 import { clearCartSession } from "$plugins/shop/cart-cookie";
 import { carrierLabel, trackingUrl } from "$plugins/shop/carriers";
-import { canViewOrder } from "$lib/server/shop/order-access";
+import { canViewOrder, payLinkAccess } from "$lib/server/shop/order-access";
 import { orderEmailThrottle } from "$lib/server/shop/rate-limit";
 import {
   PROMPTPAY_DIRECT,
@@ -56,6 +56,18 @@ export const load: PageServerLoad = async ({
 
   const orderSvc = new OrderService(env.DB);
   const order = await orderSvc.getOrderByNumber(params.orderNumber);
+  // PR 8: a pay link staff sent (`?access=`, the access cookie's own
+  // HMAC). Valid only while the order awaits payment: this browser is
+  // then remembered and the token leaves the URL (history, referrers).
+  if (order) {
+    const clean = await payLinkAccess({
+      order,
+      url,
+      cookies,
+      secret: env.BETTER_AUTH_SECRET,
+    });
+    if (clean) throw redirect(303, clean);
+  }
   // v4.5.1: the number alone used to be enough — and numbers are
   // sequential. A refusal is the same 404 as a missing order.
   if (
