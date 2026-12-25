@@ -36,6 +36,9 @@ describe("managed secret registry", () => {
       "BEAM_WEBHOOK_SECRET",
       "RESEND_API_KEY",
       "RESEND_FROM",
+      "SLIP_VERIFY_API_KEY",
+      "SLIP_VERIFY_BRANCH_ID",
+      "SLIP_VERIFY_PROVIDER",
       "STRIPE_SECRET_KEY",
       "STRIPE_WEBHOOK_SECRET",
       "TONBAB_API_KEY",
@@ -77,7 +80,14 @@ describe("managed secret registry", () => {
     // against the Lighthouse dashboard), and RESEND_FROM is the From
     // header stamped on every outbound email — visible to every
     // recipient, so masking it in the admin hides nothing from anyone.
-    const PUBLIC_KEYS = new Set(["BEAM_MERCHANT_ID", "RESEND_FROM"]);
+    // The slip service name and the SlipOK branch id are identifiers, not
+    // credentials; the slip API key stays masked.
+    const PUBLIC_KEYS = new Set([
+      "BEAM_MERCHANT_ID",
+      "RESEND_FROM",
+      "SLIP_VERIFY_PROVIDER",
+      "SLIP_VERIFY_BRANCH_ID",
+    ]);
     for (const def of MANAGED_SECRETS) {
       const expected = !PUBLIC_KEYS.has(def.key);
       expect(def.sensitive, `${def.key}.sensitive`).toBe(expected);

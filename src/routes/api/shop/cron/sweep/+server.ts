@@ -104,6 +104,10 @@ async function runSweep(ctx: SettleContext) {
     // 0059: gateway event log retention (180 days).
     const { prunePaymentEvents } = await import("$plugins/shop/payment-events");
     await prunePaymentEvents(env.DB, now);
+    // 0060: transfer-slip images past their retention period (PDPA).
+    const { pruneSlipImages } =
+      await import("$plugins/shop/slip-service.server");
+    await pruneSlipImages(env, now);
   } catch (err) {
     // eslint-disable-next-line no-console
     console.warn(

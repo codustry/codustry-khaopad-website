@@ -147,6 +147,35 @@ IMAGE_TRANSFORMS = "true"
 
 Without it, the original image is served, still with width/height, `sizes`, lazy loading, and a high fetch priority on the product-page hero.
 
+## Transfer-slip verification (optional)
+
+Orders paid by direct PromptPay transfer can carry the customer's transfer slip. A slip service looks the transfer up with the banks; Khao Pad then checks the amount (it must equal the order total), the receiving PromptPay account, the date, and that the slip was never used before. Settings live under **Shop → Payments**; slips waiting for staff are under **Shop → Slip review**.
+
+Credentials are secrets, set like any other (`wrangler secret put … --env <env>`, or **Admin → Credentials**, which stores them encrypted). Never put them in `[vars]`.
+
+| Secret                  | Value                                                              |
+| ----------------------- | ------------------------------------------------------------------ |
+| `SLIP_VERIFY_PROVIDER`  | `easyslip`, `thunder` or `slipok`                                  |
+| `SLIP_VERIFY_API_KEY`   | The service's API key. Server-side only; each check may be billed. |
+| `SLIP_VERIFY_BRANCH_ID` | SlipOK only: the branch ID from the SlipOK API URL.                |
+
+Without a provider every slip waits for staff review. A provider outage, quota error or timeout (8 s) never rejects a payment: the slip goes to the queue. The provider is called with its own duplicate memory switched off; reuse is blocked by Khao Pad's unique index on the slip's transaction reference.
+
+A payment is recorded automatically only when **Record the payment automatically** is on and the provider confirmed the exact total, the shop's account and the date. Everything else (short or over amount, another account, an old slip, no readable QR) waits for staff. Approving records the order total through the same path as **Record payment**, once per slip.
+
+**Slip images are personal data** (payer name, bank, account). They are stored privately:
+
+- With a `SLIP_BUCKET` R2 binding, slips go there. Recommended, and **required when `MEDIA_PUBLIC_BASE_URL` is set**: a public custom domain would serve every key in the media bucket, so slip uploads stay off until a private bucket is bound.
+- Without one (and no public media domain), slips go to `MEDIA_BUCKET` under `private/slips/<order>/<check>`. Media is then reachable only through `/api/media/<id>`, which serves registered media rows, never arbitrary keys.
+
+```toml
+[[env.production.r2_buckets]]
+binding = "SLIP_BUCKET"
+bucket_name = "khaopad-slips"   # no public access, no custom domain
+```
+
+Images are served only to admins, with `Cache-Control: private, no-store`. They are deleted after the retention period (default 365 days, 30–1825) by the shop cron sweep, so schedule `/api/shop/cron/sweep` (see `CRON_SECRET` below). Staff can also delete one image at once from the review queue (for a deletion request). The check row stays after deletion, so the transaction reference keeps blocking reuse. The provider's raw answer is never stored.
+
 ## Monitoring
 
 - **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails.

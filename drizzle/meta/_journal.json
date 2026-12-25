@@ -351,6 +351,13 @@
       "when": 1798181000000,
       "tag": "0059_shop_payment_events",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1798182000000,
+      "tag": "0060_shop_slip_checks",
+      "breakpoints": true
     }
   ]
 }

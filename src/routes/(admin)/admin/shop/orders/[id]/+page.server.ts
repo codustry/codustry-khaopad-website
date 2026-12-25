@@ -81,6 +81,7 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
     payments,
     paymentEvents,
     unappliedOpen,
+    slipsWaiting,
   ] = await Promise.all([
     svc.listOrderEvents(params.id),
     svc.listReturns(params.id),
@@ -93,6 +94,15 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
     listOrderPayments(env.DB, params.id),
     listOrderPaymentEvents(env.DB, params.id, 30),
     unappliedSatang(env.DB, params.id),
+    // 0060: transfer slips of this order waiting for staff.
+    env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM shop_slip_checks
+        WHERE order_id = ?1 AND status IN ('needs_review','mismatch','duplicate')`,
+    )
+      .bind(params.id)
+      .first<{ n: number }>()
+      .then((r) => r?.n ?? 0)
+      .catch(() => 0),
   ]);
 
   // Line items carry historical SNAPSHOTS (title/sku/price), which is
@@ -121,6 +131,7 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
     // PR 4: "Record payment" dedupe nonce, minted per render — a double
     // submit records one payment, never two.
     recordPaymentNonce: nanoid(),
+    slipsWaiting,
     // Refunds of offline payments send no money (see promptpay-direct).
     offlineRefund: isOfflineProvider(order.providerName),
     payments: payments.map((p) => ({
@@ -247,9 +258,12 @@ export const actions: Actions = {
     const form = await request.formData();
     const method = String(form.get("method") ?? "");
     const amountStr = String(form.get("amount") ?? "").trim();
+    // `slip:` references belong to verified transfer slips (unique per
+    // slip, 0060); a typed one must never collide with them.
     const reference =
       String(form.get("reference") ?? "")
         .trim()
+        .replace(/^slip:/i, "")
         .slice(0, 100) || null;
     const note =
       String(form.get("note") ?? "")

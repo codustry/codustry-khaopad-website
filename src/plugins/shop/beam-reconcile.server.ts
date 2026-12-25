@@ -36,6 +36,7 @@ import { canViewOrder } from "$lib/server/shop/order-access";
 import { orderEmailThrottle } from "$lib/server/shop/rate-limit";
 import type { AuthUser } from "$lib/server/auth/types";
 import type { Cookies } from "@sveltejs/kit";
+import { unappliedNote } from "./unapplied-reason";
 
 type ShopOrderRow = typeof shopOrders.$inferSelect;
 
@@ -160,7 +161,10 @@ export async function reconcileBeamOrder(
           provider: "beam",
           captureId,
           amountSatang: result.amount as number,
-          reason: `unapplied: ${decision.reason}`,
+          reason: unappliedNote("amount_mismatch", {
+            reported: result.amount as number,
+            total: order.totalSatang,
+          }),
         });
         await log(
           txId ? "recorded" : "duplicate",
@@ -193,7 +197,9 @@ export async function reconcileBeamOrder(
           result.ok && Number.isInteger(result.amount)
             ? (result.amount as number)
             : order.totalSatang,
-        reason: `unapplied: paid after the order was ${paid.financialStatus}`,
+        reason: unappliedNote("not_payable", {
+          status: paid.financialStatus,
+        }),
       });
       await log(
         txId ? "recorded" : "duplicate",

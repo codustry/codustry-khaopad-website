@@ -24,6 +24,19 @@ import {
   promptpayPayload,
   promptpayTarget,
 } from "$plugins/shop/promptpay";
+import {
+  readSlipSettings,
+  resolveSlipVerifier,
+  saveSlipSettings,
+  slipBucket,
+} from "$plugins/shop/slip-service.server";
+import {
+  MAX_SLIP_AGE_HOURS,
+  MAX_SLIP_RETENTION_DAYS,
+  MIN_SLIP_RETENTION_DAYS,
+  parseSlipSettings,
+} from "$plugins/shop/slip-settings";
+import { OPEN_SLIP_STATUSES } from "$plugins/shop/slip-check";
 import * as m from "$lib/paraglide/messages";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -43,12 +56,32 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
   requireManager(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
-  const settings = await readPromptpayDirectSettings(env.DB);
+  const [settings, slips, verifier, openRow] = await Promise.all([
+    readPromptpayDirectSettings(env.DB),
+    readSlipSettings(env.DB),
+    resolveSlipVerifier(env),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM shop_slip_checks
+        WHERE status IN (${OPEN_SLIP_STATUSES.map((s) => `'${s}'`).join(",")})`,
+    )
+      .first<{ n: number }>()
+      .catch(() => null),
+  ]);
   return {
     settings,
     ready: promptpayDirectProblem(settings) === null,
     preview: previewFor(settings.promptpayId),
     maxHoldHours: MAX_HOLD_HOURS,
+    slips,
+    // Only the provider's name: the key never leaves the server.
+    slipProvider: verifier?.name ?? null,
+    slipStorageReady: slipBucket(env) !== null,
+    openSlips: openRow?.n ?? 0,
+    slipLimits: {
+      minRetention: MIN_SLIP_RETENTION_DAYS,
+      maxRetention: MAX_SLIP_RETENTION_DAYS,
+      maxAgeHours: MAX_SLIP_AGE_HOURS,
+    },
   };
 };
 
@@ -88,5 +121,50 @@ export const actions: Actions = {
       },
     );
     return { saved: true };
+  },
+
+  saveSlips: async ({ request, locals, platform }) => {
+    requireManager(locals);
+    const env = platform?.env;
+    if (!env) throw error(503, "Platform not ready");
+    const form = await request.formData();
+    const retention = Number(form.get("retentionDays") ?? "");
+    const maxAge = Number(form.get("maxAgeHours") ?? "");
+    if (
+      !Number.isInteger(retention) ||
+      retention < MIN_SLIP_RETENTION_DAYS ||
+      retention > MAX_SLIP_RETENTION_DAYS
+    ) {
+      return fail(400, {
+        slipError: m.shop_slip_err_retention({
+          min: MIN_SLIP_RETENTION_DAYS,
+          max: MAX_SLIP_RETENTION_DAYS,
+        }),
+      });
+    }
+    if (
+      !Number.isInteger(maxAge) ||
+      maxAge < 1 ||
+      maxAge > MAX_SLIP_AGE_HOURS
+    ) {
+      return fail(400, {
+        slipError: m.shop_slip_err_max_age({ max: MAX_SLIP_AGE_HOURS }),
+      });
+    }
+    const values = parseSlipSettings({
+      uploadsEnabled: form.get("uploadsEnabled") === "on",
+      autoApprove: form.get("autoApprove") === "on",
+      retentionDays: retention,
+      maxAgeHours: maxAge,
+    });
+    await saveSlipSettings(env.DB, values);
+    await logAudit(
+      env.DB,
+      locals.user!.id,
+      "settings.update",
+      "shop.payments.slips",
+      values,
+    );
+    return { slipSaved: true };
   },
 };

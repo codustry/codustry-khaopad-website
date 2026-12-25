@@ -6,6 +6,7 @@
 	 * this form only collects the facts and asks for confirmation.
 	 */
 	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
 	import { Banknote } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
@@ -68,8 +69,15 @@
 				return;
 			}
 			confirmed = false;
-			return async ({ update }) => {
-				await update();
+			return async ({ result, update }) => {
+				// Apply the result without the implicit reload, then reload the
+				// page data exactly once and explicitly: the Payments card, the
+				// order header and the lifecycle actions all come from it, so a
+				// recorded payment shows at once (never only after a refresh).
+				await update({ invalidateAll: false });
+				if (result.type === 'success' || result.type === 'failure') {
+					await invalidateAll();
+				}
 			};
 		}}
 		class="mt-3 space-y-3 rounded-md border border-input bg-muted/30 p-3"
@@ -120,7 +128,7 @@
 			</div>
 		</div>
 		{#if error}
-			<p role="alert" class="text-xs text-destructive">{error}</p>
+			<p role="alert" class="text-xs text-[color:var(--admin-critical-text)]">{error}</p>
 		{/if}
 		<div class="flex justify-end">
 			<Button type="submit" size="sm">{m.shop_record_submit()}</Button>

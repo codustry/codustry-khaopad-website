@@ -1778,6 +1778,11 @@ export class OrderService {
           eq(shopOrders.financialStatus, "pending"),
           isNull(shopOrders.externalSource),
           sql`${shopOrders.updatedAt} < ${cutoff}`,
+          // 0060: a transfer slip waiting for staff means the buyer says
+          // they paid. Never cancel under them; staff decide first.
+          sql`NOT EXISTS (SELECT 1 FROM shop_slip_checks sc
+                WHERE sc.order_id = ${shopOrders.id}
+                  AND sc.status IN ('needs_review','mismatch'))`,
         ),
       )
       .limit(opts.limit ?? 50)

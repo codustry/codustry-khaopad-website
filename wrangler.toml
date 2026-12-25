@@ -45,6 +45,13 @@ migrations_dir = "drizzle"
 binding = "MEDIA_BUCKET"
 bucket_name = "khaopad-media"
 
+# Optional private bucket for transfer-slip images (personal data). Required
+# for slip uploads when MEDIA_PUBLIC_BASE_URL is set. No public access, no
+# custom domain. See docs/DEPLOYMENT.md "Transfer-slip verification".
+# [[r2_buckets]]
+# binding = "SLIP_BUCKET"
+# bucket_name = "khaopad-slips"
+
 # ──────────────────────────────────────
 # KV Content Cache
 # ──────────────────────────────────────
