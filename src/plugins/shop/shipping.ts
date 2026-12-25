@@ -19,7 +19,7 @@
  * array — checkout surfaces "we don't ship to your country".
  */
 import { drizzle } from "drizzle-orm/d1";
-import { asc, eq, inArray } from "drizzle-orm";
+import { asc } from "drizzle-orm";
 import {
   shopShippingMethods,
   shopShippingRates,
@@ -39,6 +39,8 @@ export type ShippingQuote = {
   methodId: string;
   name: string;
   amountSatang: number;
+  /** The zone the address matched (PR 7: COD can be limited to zones). */
+  zoneId: string;
 };
 
 /**
@@ -50,22 +52,53 @@ export async function quoteShipping(
   d1: D1Database,
   ctx: ShippingContext,
 ): Promise<ShippingQuote[]> {
-  const db = drizzle(d1);
-  const zones = await db
-    .select()
-    .from(shopShippingZones)
-    .orderBy(asc(shopShippingZones.priority))
-    .all();
+  return quoteFromConfig(await loadShippingConfig(d1), ctx);
+}
 
+/** Every zone, method and rate row — enough to quote any destination. */
+export type ShippingConfig = {
+  zones: ShopShippingZone[];
+  methods: ShopShippingMethod[];
+  rates: ShopShippingRate[];
+};
+
+/**
+ * Load the whole shipping table set once. Callers that quote many
+ * items (the product feeds quote every variant) use this with
+ * {@link quoteFromConfig} instead of three queries per quote.
+ */
+export async function loadShippingConfig(
+  d1: D1Database,
+): Promise<ShippingConfig> {
+  const db = drizzle(d1);
+  const [zones, methods, rates] = await Promise.all([
+    db
+      .select()
+      .from(shopShippingZones)
+      .orderBy(asc(shopShippingZones.priority))
+      .all(),
+    db
+      .select()
+      .from(shopShippingMethods)
+      .orderBy(asc(shopShippingMethods.position))
+      .all(),
+    db.select().from(shopShippingRates).all(),
+  ]);
+  return { zones, methods, rates };
+}
+
+/** Pure quote over a loaded {@link ShippingConfig}; same rules as quoteShipping. */
+export function quoteFromConfig(
+  config: ShippingConfig,
+  ctx: ShippingContext,
+): ShippingQuote[] {
+  const zones = [...config.zones].sort((a, b) => a.priority - b.priority);
   const zone = pickZone(zones, ctx.countryCode);
   if (!zone) return [];
 
-  const methods = await db
-    .select()
-    .from(shopShippingMethods)
-    .where(eq(shopShippingMethods.zoneId, zone.id))
-    .orderBy(asc(shopShippingMethods.position))
-    .all();
+  const methods = config.methods
+    .filter((m) => m.zoneId === zone.id)
+    .sort((a, b) => a.position - b.position);
 
   const eligibleMethods = methods.filter((m) => {
     if (!m.active) return false;
@@ -82,18 +115,8 @@ export async function quoteShipping(
 
   if (eligibleMethods.length === 0) return [];
 
-  const rates = await db
-    .select()
-    .from(shopShippingRates)
-    .where(
-      inArray(
-        shopShippingRates.methodId,
-        eligibleMethods.map((m) => m.id),
-      ),
-    )
-    .all();
   const ratesByMethod = new Map<string, ShopShippingRate[]>();
-  for (const r of rates) {
+  for (const r of config.rates) {
     const arr = ratesByMethod.get(r.methodId) ?? [];
     arr.push(r);
     ratesByMethod.set(r.methodId, arr);
@@ -109,6 +132,7 @@ export async function quoteShipping(
       methodId: m.id,
       name: m.name,
       amountSatang: amount,
+      zoneId: zone.id,
     });
   }
   return quotes.sort((a, b) => a.amountSatang - b.amountSatang);

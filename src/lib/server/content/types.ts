@@ -259,6 +259,22 @@ export interface SiteSettings {
   seoTitleTemplate?: string;
   homepageHeroTitle?: Partial<Record<Locale, string>>;
   homepageHeroSubtitle?: Partial<Record<Locale, string>>;
+  /**
+   * PDPA consent v2 (/admin/privacy): the published privacy-policy
+   * version. Changing it makes the cookie banner ask again. Default "1".
+   */
+  consentPolicyVersion?: string;
+  /** Days to keep superseded consent records (default 1095). */
+  consentRetentionDays?: number;
+  /**
+   * Marketing pixel ids (/admin/settings/pixels). Loaded in the browser
+   * only after consent; see $lib/marketing/pixels. Server-side API
+   * tokens are Worker secrets (docs/DEPLOYMENT.md).
+   */
+  pixelGa4Id?: string;
+  pixelMetaId?: string;
+  pixelTiktokId?: string;
+  pixelLineTagId?: string;
   [key: string]: unknown;
 }
 

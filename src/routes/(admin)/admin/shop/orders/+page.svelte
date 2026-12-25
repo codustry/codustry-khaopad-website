@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { normaliseViewQuery } from '$lib/view-query';
 	import { ShoppingCart, Download } from '@lucide/svelte';
 	import {
 		Page,
@@ -96,6 +98,21 @@
 		URL.revokeObjectURL(a.href);
 	}
 
+	/**
+	 * Row links carry the list's query as `from`, so the order page's
+	 * previous / next arrows walk this exact filtered list.
+	 */
+	const fromQuery = $derived(normaliseViewQuery(page.url.searchParams));
+	const rowHref = (o: Order) =>
+		`${resolve('/(admin)/admin/shop/orders/[id]', { id: o.id })}${fromQuery ? `?from=${encodeURIComponent(fromQuery)}` : ''}`;
+
+	const channelLabel = (c: string) =>
+		c === 'online_store'
+			? m.shop_admin_channel_online_store()
+			: c.endsWith('_pos') || c === 'pos'
+				? m.shop_admin_channel_pos()
+				: c;
+
 	const columns: Column<Order>[] = [
 		{ key: 'order', header: m.shop_admin_col_order(), sortable: true, cell: orderCell },
 		{ key: 'placed', header: m.shop_admin_col_placed(), sortable: true, cell: placedCell },
@@ -103,7 +120,8 @@
 		{ key: 'total', header: m.shop_admin_col_total(), align: 'right', numeric: true, sortable: true, cell: totalCell, mobile: 'end' },
 		{ key: 'payment', header: m.shop_admin_col_payment(), cell: paymentCell },
 		{ key: 'fulfillment', header: m.shop_admin_col_fulfillment(), cell: fulfillmentCell },
-		{ key: 'items', header: m.shop_admin_col_items(), cell: itemsCell, class: 'hidden xl:table-cell', mobile: 'hidden' }
+		{ key: 'items', header: m.shop_admin_col_items(), cell: itemsCell, class: 'hidden xl:table-cell', mobile: 'hidden' },
+		{ key: 'channel', header: m.shop_admin_col_channel(), cell: channelCell, class: 'hidden 2xl:table-cell', mobile: 'hidden' }
 	];
 </script>
 
@@ -147,6 +165,31 @@
 	<span class="whitespace-nowrap font-medium">{formatMoney(order.totalSatang, locale)}</span>
 {/snippet}
 
+{#snippet channelCell(order: Order)}
+	<span class="whitespace-nowrap text-muted-foreground">{channelLabel(order.channel)}</span>
+{/snippet}
+
+{#snippet mobileCard(order: Order)}
+	<!-- Phone card (benchmark §4.2): number · date and the total on line 1,
+	     customer and both status badges on line 2. -->
+	<div class="flex items-baseline justify-between gap-3 text-sm">
+		<span class="min-w-0 truncate">
+			<span class="font-semibold">{order.orderNumber}</span>
+			<span class="text-muted-foreground"> · {formatAdminDate(order.createdAt, locale)}</span>
+		</span>
+		<span class="shrink-0 font-semibold tabular-nums">{formatMoney(order.totalSatang, locale)}</span>
+	</div>
+	<div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+		<span class="min-w-0 max-w-full truncate text-[13px] text-muted-foreground">{order.customerName || order.email}</span>
+		<StatusBadge domain="payment" status={order.financialStatus} />
+		{#if order.status === 'cancelled'}
+			<StatusBadge domain="order" status="cancelled" />
+		{:else}
+			<StatusBadge domain="fulfillment" status={order.fulfillmentStatus} />
+		{/if}
+	</div>
+{/snippet}
+
 {#snippet itemsCell(order: Order)}
 	<span class="whitespace-nowrap text-muted-foreground tabular-nums">
 		{m.shop_admin_items_count({ count: String(order.itemCount) })}
@@ -163,7 +206,8 @@
 		{columns}
 		rows={data.orders}
 		getKey={(o) => o.id}
-		rowHref={(o) => resolve('/(admin)/admin/shop/orders/[id]', { id: o.id })}
+		{rowHref}
+		mobileRow={mobileCard}
 		rowLabel={(o) => o.orderNumber}
 		{views}
 		viewParam="view"

@@ -45,6 +45,13 @@ migrations_dir = "drizzle"
 binding = "MEDIA_BUCKET"
 bucket_name = "khaopad-media"
 
+# Optional private bucket for transfer-slip images (personal data). Required
+# for slip uploads when MEDIA_PUBLIC_BASE_URL is set. No public access, no
+# custom domain. See docs/DEPLOYMENT.md "Transfer-slip verification".
+# [[r2_buckets]]
+# binding = "SLIP_BUCKET"
+# bucket_name = "khaopad-slips"
+
 # ──────────────────────────────────────
 # KV Content Cache
 # ──────────────────────────────────────
@@ -120,6 +127,14 @@ BETTER_AUTH_URL = "https://example.com"
 # Not a secret — the feed is a public, unauthenticated, read-only
 # endpoint, so [vars] is the right home for it rather than a secret.
 # CAREERS_FEED_URL = "https://app.tonbab.com/api/careers/<tenant-slug>/jobs"
+
+# ─── IndexNow (optional) ──────────────────────────────────────
+# Key for https://www.indexnow.org (8–128 chars of a-z A-Z 0-9 -, e.g.
+# `openssl rand -hex 16`). Not a secret: it is served at
+# /indexnow-key.txt for engines to verify. With it set, call
+# /api/seo/cron/indexnow from your scheduler (see docs/DEPLOYMENT.md) and
+# changed URLs are submitted. Set it per environment (production only).
+# INDEXNOW_KEY = "0123456789abcdef0123456789abcdef"
 
 # ──────────────────────────────────────
 # Environments
