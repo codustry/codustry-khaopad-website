@@ -31,6 +31,9 @@ import { dbErrorMessage } from "$lib/db-error";
  *   - 409 CART_LOCKED — another checkout for this cart is in flight.
  *   - 409 DISCOUNT_UNAVAILABLE — the code's last use went to another
  *     checkout; resubmitting proceeds without it.
+ *   - 409 DISCOUNT_INVALID — the cart's code no longer validates for this
+ *     order (`reason`: NOT_YOUR_CODE, EXPIRED, MAX_REDEMPTIONS_HIT, ...).
+ *     Nothing was claimed; fix the email/phone or remove the code.
  *   - 400 SHIPPING_ADDRESS_REQUIRED — the cart holds goods that ship.
  *   - 400 COD_UNAVAILABLE — cash on delivery is off, or not for this
  *     order (`reason`: disabled | no_shipping | zone | over_max).
@@ -361,9 +364,24 @@ export const POST: RequestHandler = async ({
           code: cart.discountCode,
           ...discountContext,
         });
-        // Silent no-op on invalidation — customer proceeds without
-        // discount rather than being blocked at the door. The receipt
-        // won't show a discount they didn't get.
+        // Refuse rather than drop it: the checkout page showed this
+        // code's discount in the Pay total, so an order placed without it
+        // would charge more than the button said. Common for a personal
+        // code, which is accepted provisionally until the checkout email
+        // or phone is known (then NOT_YOUR_CODE), and for a code that
+        // expired or ran out since the cart. Nothing is claimed yet; the
+        // customer fixes the email or removes the code and submits again.
+        if (!codeOutcome.ok) {
+          return json(
+            {
+              ok: false,
+              code: "DISCOUNT_INVALID",
+              reason: codeOutcome.reason,
+              message: codeOutcome.message,
+            },
+            { status: 409 },
+          );
+        }
       }
       // D3: ALSO evaluate active automatic discounts (same validation
       // core — windows, caps, min-order). Combination rule = BEST-OF a
@@ -529,6 +547,22 @@ export const POST: RequestHandler = async ({
         });
       }
       if (err instanceof DiscountUnavailableError) {
+        // The cart's code lost the race for its last use. Take it off the
+        // cart so the resubmit the message asks for goes through without
+        // it (it would otherwise be refused as DISCOUNT_INVALID). Only
+        // when the code was the discount chosen: a code that lost to an
+        // automatic discount is still good.
+        if (discountRedeemCodeId) {
+          await env.DB.prepare(
+            `UPDATE shop_carts SET discount_code = NULL
+             WHERE id = ?1 AND discount_code = ?2`,
+          )
+            .bind(cart.id, discountCodeSnapshot)
+            .run()
+            .catch(() => {
+              /* best-effort: the resubmit then explains the code instead */
+            });
+        }
         return json(
           {
             ok: false,

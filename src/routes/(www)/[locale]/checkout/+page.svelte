@@ -18,6 +18,7 @@
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import { satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
+	import { discountErrorMessage } from '$lib/shop/discount';
 	import {
 		getCheckoutSlots,
 		type CheckoutContribution,
@@ -129,12 +130,18 @@
 	});
 
 	/** Server refusal codes with a localized message (checkout/start). */
-	function startErrorMessage(code: string | undefined, fallback: string | undefined): string {
+	function startErrorMessage(
+		code: string | undefined,
+		fallback: string | undefined,
+		reason?: string,
+	): string {
 		switch (code) {
 			case 'PRICE_CHANGED':
 				return m.shop_err_price_changed();
 			case 'DISCOUNT_UNAVAILABLE':
 				return m.shop_err_discount_used_up();
+			case 'DISCOUNT_INVALID':
+				return m.shop_err_discount_invalid({ reason: discountErrorMessage(reason) });
 			case 'SHIPPING_ADDRESS_REQUIRED':
 				return m.shop_err_shipping_address_required();
 			case 'CART_LOCKED':
@@ -151,7 +158,12 @@
 	const chosenQuote = $derived(quotes.find((q) => q.methodId === shippingMethod) ?? null);
 	// Display-only: the server recomputes the authoritative total in
 	// checkout/start from its own quote of the same method id.
-	const freeShipping = $derived(data.discount?.ok === true && data.discount.freeShipping);
+	// The order gets one discount: an automatic one when it beats the code.
+	const freeShipping = $derived(
+		data.automaticDiscount
+			? data.automaticDiscount.freeShipping
+			: data.discount?.ok === true && data.discount.freeShipping,
+	);
 	const goodsAndShippingSatang = $derived(
 		data.totalSatang +
 			(shipToAddress && chosenQuote && !freeShipping ? chosenQuote.amountSatang : 0),
@@ -349,6 +361,8 @@
 				orderNumber?: string;
 				code?: string;
 				message?: string;
+				/** DISCOUNT_INVALID: the discount code's validation reason. */
+				reason?: string;
 				/** Cash on delivery: the order is placed, nothing to pay now. */
 				cod?: boolean;
 			};
@@ -399,10 +413,20 @@
 				});
 				const startJson = (await startRes.json()) as StartResponse;
 				if (!startJson.ok) {
-					errorMessage = startErrorMessage(startJson.code, startJson.message);
-					if (startJson.code === 'PRICE_CHANGED') {
-						// The server refreshed the cart to current prices — reload
-						// the summary so the customer sees the total they will pay.
+					errorMessage = startErrorMessage(
+						startJson.code,
+						startJson.message,
+						startJson.reason,
+					);
+					if (
+						startJson.code === 'PRICE_CHANGED' ||
+						startJson.code === 'DISCOUNT_INVALID' ||
+						startJson.code === 'DISCOUNT_UNAVAILABLE'
+					) {
+						// The server refreshed the cart to current prices, refused
+						// the cart's discount code, or took a used-up code off the
+						// cart: reload the summary so the customer sees the total
+						// they will pay.
 						await invalidateAll();
 					}
 					if (startJson.code === 'SHIPPING_ADDRESS_REQUIRED' && !shipToAddress) {
@@ -854,7 +878,11 @@
 						{formatSatang(data.subtotalSatang as Satang, locale)}
 					</span>
 				</div>
-				<DiscountCodeField discount={data.discount} {locale} />
+				<DiscountCodeField
+					discount={data.discount}
+					automatic={data.automaticDiscount}
+					{locale}
+				/>
 				<div class="flex justify-between text-muted-foreground">
 					<span>{m.shop_shipping()}</span>
 					<span class="tabular-nums">

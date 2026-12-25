@@ -15,7 +15,10 @@ import { readCartSession } from "$plugins/shop/cart-cookie";
 import {
   appliedDiscount,
   applyPendingDiscount,
+  discountedSubtotal,
+  winningAutomaticDiscount,
 } from "$lib/server/shop/discount-link";
+import { discountThrottle } from "$lib/server/shop/rate-limit";
 import { listAddresses } from "$lib/server/account";
 import { promptpayDirectProblem } from "$plugins/shop/promptpay-direct";
 import { readPromptpayDirectSettings } from "$plugins/shop/promptpay-direct.server";
@@ -27,6 +30,7 @@ export const load: PageServerLoad = async ({
   cookies,
   locals,
   params,
+  request,
 }) => {
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
@@ -45,12 +49,28 @@ export const load: PageServerLoad = async ({
     (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
     0,
   );
-  await applyPendingDiscount(env.DB, cookies, cart, subtotal, locals.user);
+  await applyPendingDiscount(
+    env.DB,
+    cookies,
+    cart,
+    subtotal,
+    locals.user,
+    discountThrottle(env, request),
+  );
   const discount = await appliedDiscount(env.DB, cart, subtotal, locals.user);
+  // checkout/start applies the better of the code and the best automatic
+  // discount; show the same one so the Pay button matches the order.
+  const automaticDiscount = await winningAutomaticDiscount(
+    env.DB,
+    discount,
+    subtotal,
+    locals.user,
+  );
   const ppd = await readPromptpayDirectSettings(env.DB);
   const cod = await readCodSettings(env.DB);
   return {
     discount,
+    automaticDiscount,
     cart: {
       id: cart.id,
       status: cart.status,
@@ -64,7 +84,7 @@ export const load: PageServerLoad = async ({
     taxSatang: 0,
     // Display only; checkout/start re-validates the code against the real
     // shipping quote and is the authority on the charged total.
-    totalSatang: subtotal - (discount?.ok ? discount.amountSatang : 0),
+    totalSatang: discountedSubtotal(subtotal, discount, automaticDiscount),
     // Physical goods: the address form starts open and cannot be
     // switched off (checkout/start refuses a shipping cart without one,
     // unless the deployment opted out).
