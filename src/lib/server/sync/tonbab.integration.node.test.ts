@@ -21,6 +21,8 @@ import {
   MAX_ORDERS_PER_BATCH,
   parseTonbabSyncBody,
   processTonbabSync,
+  resetTonbabLegacyWarning,
+  verifyTonbabRequest,
   verifyTonbabSignature,
   type TonbabSyncBody,
 } from "./tonbab";
@@ -281,12 +283,14 @@ describe("POST /api/sync/tonbab", () => {
   const callRoute = async (opts: {
     body: string;
     signature?: string | null;
+    v2?: string | null;
     secretConfigured?: boolean;
   }) => {
     const env: Record<string, unknown> = { DB: d1 };
     if (opts.secretConfigured !== false) env.TONBAB_WEBHOOK_SECRET = SECRET;
     const headers = new Headers();
     if (opts.signature) headers.set("x-tonbab-signature", opts.signature);
+    if (opts.v2) headers.set("tonbab-signature", opts.v2);
     const request = new Request("https://shop.example.com/api/sync/tonbab", {
       method: "POST",
       headers,
@@ -355,6 +359,149 @@ describe("POST /api/sync/tonbab", () => {
     expect(json.results).toHaveLength(1);
     expect(json.results[0].ok).toBe(true);
     expect(json.results[0].orderNumber).toMatch(/^KHP-\d{4}-\d{5}$/);
+  });
+});
+
+// ─── Signature v2 (timestamped) ─────────────────────────────
+
+describe("signature v2 on /api/sync/tonbab", () => {
+  /** v2 per Tonbab's own signer: key = secret's UTF-8 bytes, hex digest. */
+  const signV2 = (
+    body: string,
+    t = Math.floor(Date.now() / 1000),
+    secret = SECRET,
+  ) =>
+    `t=${t},v1=${createHmac("sha256", Buffer.from(secret, "utf8")).update(`${t}.${body}`).digest("hex")}`;
+
+  const call = async (
+    headers: Record<string, string>,
+    body: string,
+    env: Record<string, string> = { TONBAB_WEBHOOK_SECRET: SECRET },
+  ) => {
+    const res = await POST({
+      request: new Request("https://shop.example.com/api/sync/tonbab", {
+        method: "POST",
+        headers: new Headers(headers),
+        body,
+      }),
+      platform: { env: { DB: d1, ...env } },
+      locals: { content: {} },
+    } as unknown as Parameters<typeof POST>[0]);
+    return {
+      status: res.status,
+      body: (await res.json()) as Record<string, unknown>,
+    };
+  };
+
+  beforeEach(() => resetTonbabLegacyWarning());
+
+  it("accepts a fresh v2 signature", async () => {
+    seedVariant("var-1", "SKU-A");
+    const body = JSON.stringify(upsertBody());
+    const res = await call({ "tonbab-signature": signV2(body) }, body);
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+  });
+
+  it("rejects a v2 signature older than 5 minutes (replay)", async () => {
+    const body = JSON.stringify(upsertBody());
+    const old = Math.floor(Date.now() / 1000) - 301;
+    const res = await call({ "tonbab-signature": signV2(body, old) }, body);
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe("STALE_SIGNATURE");
+  });
+
+  it("rejects a v2 signature over a different body or timestamp", async () => {
+    const body = JSON.stringify(upsertBody());
+    const t = Math.floor(Date.now() / 1000);
+    const forOther = signV2(JSON.stringify({ tampered: true }), t);
+    expect((await call({ "tonbab-signature": forOther }, body)).body.code).toBe(
+      "INVALID_SIGNATURE",
+    );
+    // Same digest, timestamp edited: the digest covers t, so it fails.
+    const moved = signV2(body, t).replace(`t=${t}`, `t=${t - 10}`);
+    expect((await call({ "tonbab-signature": moved }, body)).body.code).toBe(
+      "INVALID_SIGNATURE",
+    );
+  });
+
+  it("a bad v2 header is authoritative: no fallback to a valid legacy one", async () => {
+    const body = JSON.stringify(upsertBody());
+    const stale = signV2(body, Math.floor(Date.now() / 1000) - 3600);
+    const res = await call(
+      { "tonbab-signature": stale, "x-tonbab-signature": sign(body) },
+      body,
+    );
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe("STALE_SIGNATURE");
+  });
+
+  it("rejects a malformed v2 header", async () => {
+    const body = JSON.stringify(upsertBody());
+    const res = await call({ "tonbab-signature": "v1=abc" }, body);
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe("MALFORMED_SIGNATURE");
+  });
+
+  it("with an inbound secret, v2 is keyed by it and legacy v1 is refused", async () => {
+    seedVariant("var-1", "SKU-A");
+    const inbound = "insec_test_abc123";
+    const body = JSON.stringify(upsertBody());
+    const env = { TONBAB_INBOUND_SECRET: inbound };
+    const good = await call(
+      { "tonbab-signature": signV2(body, undefined, inbound) },
+      body,
+      env,
+    );
+    expect(good.status).toBe(200);
+    // Signed with the wrong (legacy) secret: rejected.
+    const wrong = await call({ "tonbab-signature": signV2(body) }, body, env);
+    expect(wrong.body.code).toBe("INVALID_SIGNATURE");
+    // Legacy header with no legacy secret stored: told to use v2.
+    const legacy = await call({ "x-tonbab-signature": sign(body) }, body, env);
+    expect(legacy.status).toBe(401);
+    expect(legacy.body.code).toBe("SIGNATURE_V2_REQUIRED");
+  });
+
+  it("verifies the shared contract test vector", async () => {
+    const dir = new URL(
+      "../../../../contracts/connectors/fixtures/",
+      import.meta.url,
+    ).pathname;
+    const raw = readFileSync(
+      `${dir}inbound.pos-push.body.json`,
+      "utf8",
+    ).replace(/\n$/, "");
+    const h = JSON.parse(
+      readFileSync(`${dir}inbound.pos-push.headers.json`, "utf8"),
+    ) as {
+      "Tonbab-Signature": string;
+      _test: { secret: string; t: number };
+    };
+    const r = await verifyTonbabRequest(
+      { inbound: h._test.secret },
+      raw,
+      new Headers({ "tonbab-signature": h["Tonbab-Signature"] }),
+      { now: h._test.t + 1 },
+    );
+    expect(r).toEqual({ ok: true, scheme: "v2" });
+  });
+
+  it("still accepts legacy X-Tonbab-Signature, warning once per isolate", async () => {
+    seedVariant("var-1", "SKU-A");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const body = JSON.stringify(upsertBody());
+    expect(
+      (await call({ "x-tonbab-signature": sign(body) }, body)).status,
+    ).toBe(200);
+    expect(
+      (await call({ "x-tonbab-signature": sign(body) }, body)).status,
+    ).toBe(200);
+    const legacyWarnings = warn.mock.calls.filter((c) =>
+      String(c[0]).includes("legacy X-Tonbab-Signature"),
+    );
+    expect(legacyWarnings).toHaveLength(1);
+    warn.mockRestore();
   });
 });
 

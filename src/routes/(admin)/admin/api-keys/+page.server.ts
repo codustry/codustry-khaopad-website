@@ -1,16 +1,10 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import { canManageUsers } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
-import type { ApiKeyScope } from "$lib/server/content/types";
+import { ALL_SCOPES, type ApiKeyScope } from "$lib/api-scopes";
 import type { Actions, PageServerLoad } from "./$types";
 
-const KNOWN_SCOPES: ApiKeyScope[] = [
-  "*:read",
-  "articles:read",
-  "categories:read",
-  "tags:read",
-  "pages:read",
-];
+const KNOWN_SCOPES: readonly ApiKeyScope[] = ALL_SCOPES;
 
 /**
  * `/admin/api-keys` — admin+ only. The raw key is shown ONCE on
