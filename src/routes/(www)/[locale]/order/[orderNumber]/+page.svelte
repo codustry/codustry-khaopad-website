@@ -17,6 +17,7 @@
 	import { localePath, toLocale } from '$lib/i18n';
 	import { orderStatusLabel } from '$lib/shop/order-status';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { purchaseEventId, satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -54,6 +55,35 @@
 	let pollTimedOut = $state(false);
 	let retrying = $state(false);
 	let retryError = $state<string | null>(null);
+
+	// Consent-gated purchase pixel, once per order per browser. The event
+	// id is shared with the server-side conversion, so ad platforms that
+	// receive both count the purchase once.
+	$effect(() => {
+		if (!order.paidAt || order.status === 'pending' || order.status === 'cancelled') return;
+		const key = `kp_px_purchase_${order.orderNumber}`;
+		try {
+			if (localStorage.getItem(key)) return;
+			localStorage.setItem(key, '1');
+		} catch {
+			/* storage blocked: platform-side dedup still applies */
+		}
+		trackPixel(
+			'purchase',
+			{
+				currency: 'THB',
+				value: satangToMajor(order.totalSatang),
+				transactionId: order.orderNumber,
+				items: order.items.map((i) => ({
+					id: i.variantId ?? i.id,
+					name: i.titleSnapshot,
+					price: satangToMajor(i.priceSnapshotSatang),
+					quantity: i.quantity,
+				})),
+			},
+			purchaseEventId(order.orderNumber),
+		);
+	});
 
 	onMount(() => {
 		// Poll ONLY on the ?payment=returned arrival — a plain pending

@@ -5,6 +5,7 @@ import { generateSlugFromTitle, slugify } from "$lib/utils";
 import { safeNavUrl } from "$lib/safe-url";
 import { QueryCache } from "../query/cache";
 import * as schema from "../schema";
+import { recordSlugChange } from "$lib/server/seo/redirects";
 
 /** D1 binds at most 100 parameters per statement. See `loadChunked`. */
 const D1_MAX_BIND_PARAMS = 100;
@@ -1477,10 +1478,13 @@ export class D1ContentProvider implements ContentProvider {
     const updateFields: Record<string, unknown> = {
       updatedAt: new Date().toISOString(),
     };
+    // Pre-rename slug, so a changed URL can leave a 301 behind.
+    let previousSlug: string | null = null;
     if (data.slug !== undefined) {
       const normalized = slugify(data.slug);
       if (!normalized) throw new Error("Empty slug");
       updateFields.slug = normalized;
+      previousSlug = (await this.getPage(id))?.slug ?? null;
     }
     if (data.parentId !== undefined) updateFields.parentId = data.parentId;
     if (data.template !== undefined) updateFields.template = data.template;
@@ -1491,6 +1495,16 @@ export class D1ContentProvider implements ContentProvider {
       .update(schema.pages)
       .set(updateFields)
       .where(eq(schema.pages.id, id));
+
+    // Written only after the UPDATE succeeded: a rename that fails (slug
+    // taken) must not leave a redirect pointing at another page.
+    if (
+      previousSlug &&
+      typeof updateFields.slug === "string" &&
+      previousSlug !== updateFields.slug
+    ) {
+      await recordSlugChange(this.db, "", previousSlug, updateFields.slug);
+    }
 
     if (data.localizations) {
       for (const [locale, content] of Object.entries(data.localizations)) {

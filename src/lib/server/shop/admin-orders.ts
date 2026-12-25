@@ -288,3 +288,52 @@ export async function countOrderViews(
     closed: Number(row?.closed ?? 0),
   };
 }
+
+/**
+ * Previous / next order for the order page, in the order of the list
+ * the operator came from (`from` = that list's query string; empty =
+ * all orders, newest first). Ids only, capped at ORDER_SORT_CAP rows.
+ * "Previous" is the row above (newer), "next" the row below.
+ */
+export async function orderNeighbours(
+  db: Db,
+  from: string,
+  orderId: string,
+  now: Date = new Date(),
+): Promise<{
+  prev: { id: string; orderNumber: string } | null;
+  next: { id: string; orderNumber: string } | null;
+  position: number | null;
+  total: number;
+}> {
+  const q = parseOrderListQuery(new URLSearchParams(from), now);
+  const rows = await db
+    .select({ id: shopOrders.id, orderNumber: shopOrders.orderNumber })
+    .from(shopOrders)
+    .where(orderListWhere(q))
+    .orderBy(sql`${shopOrders.createdAt} DESC, ${shopOrders.id} DESC`)
+    .limit(ORDER_SORT_CAP)
+    .all();
+  const i = rows.findIndex((r) => r.id === orderId);
+  if (i === -1)
+    return { prev: null, next: null, position: null, total: rows.length };
+  return {
+    prev: rows[i - 1] ?? null,
+    next: rows[i + 1] ?? null,
+    position: i + 1,
+    total: rows.length,
+  };
+}
+
+/** How many orders share this email (customer card: "3 orders"). */
+export async function countOrdersByEmail(
+  db: Db,
+  email: string,
+): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)` })
+    .from(shopOrders)
+    .where(sql`lower(${shopOrders.email}) = ${email.trim().toLowerCase()}`)
+    .all();
+  return Number(row?.n ?? 0);
+}
