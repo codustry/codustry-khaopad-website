@@ -9,6 +9,8 @@ import {
 import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
 import type { Locale } from "$lib/server/content/types";
 import { pageCount, parsePage } from "$lib/pagination";
+import { storefrontQueryExpansions } from "$lib/server/search/synonyms";
+import { drizzle } from "drizzle-orm/d1";
 import type { PageServerLoad } from "./$types";
 
 const PAGE_SIZE = 20;
@@ -53,12 +55,17 @@ export const load: PageServerLoad = async ({
   if (q) {
     // A search failure is an empty result, not a 500 (public input;
     // matches /search).
+    // Admin-managed synonyms widen the query (never throws).
+    const expansions = platform?.env?.DB
+      ? await storefrontQueryExpansions(drizzle(platform.env.DB), q)
+      : [];
     searchHits = await locals.content
       .searchArticles(q, {
         locale,
         onlyPublished: true,
         onlyPublishedStatus: true,
         limit: 30,
+        expansions,
       })
       .catch((err) => {
         console.error("blog: article search failed", err);

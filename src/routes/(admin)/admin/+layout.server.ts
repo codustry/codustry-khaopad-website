@@ -35,6 +35,13 @@ export const load: LayoutServerLoad = async ({ locals, url, platform }) => {
 
   // Redirect to login if not authenticated
   if (!locals.user) {
+    // An MCP client's consent screen must survive the sign-in detour.
+    if (url.pathname.startsWith("/admin/oauth/")) {
+      throw redirect(
+        302,
+        `/admin/login?next=${encodeURIComponent(url.pathname + url.search)}`,
+      );
+    }
     throw redirect(302, "/admin/login");
   }
 

@@ -23,8 +23,10 @@ import {
   Blocks,
   UserCircle,
   TrendingUp,
+  Search,
   Package,
   Bot,
+  Signpost,
 } from "@lucide/svelte";
 import * as m from "$lib/paraglide/messages";
 import { isPluginEnabled } from "$lib/plugins/optional";
@@ -537,6 +539,12 @@ registerNavGroup({
       roles: ["super_admin", "admin", "editor"],
     },
     {
+      href: "/admin/redirects",
+      label: m.cms_redirects,
+      icon: Signpost,
+      roles: ["super_admin", "admin", "editor"],
+    },
+    {
       href: "/admin/subscribers",
       label: m.cms_subscribers,
       icon: Mail,
@@ -587,6 +595,14 @@ registerNavGroup({
       href: "/admin/api-keys",
       label: m.cms_api_keys,
       icon: KeyRound,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // Search synonyms (0050): term groups that widen storefront
+      // product and article search. Same gate as site settings.
+      href: "/admin/settings/search",
+      label: m.admin_synonyms_title,
+      icon: Search,
       roles: ["super_admin", "admin"],
     },
     {

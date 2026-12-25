@@ -1,0 +1,20 @@
+{
+  "codes": [
+    {
+      "external_ref": "pcd_1",
+      "reason": "used_elsewhere"
+    },
+    {
+      "external_ref": "pcd_2",
+      "reason": "used_elsewhere"
+    },
+    {
+      "code": "NY-ZZZZ9999",
+      "reason": "manual"
+    },
+    {
+      "external_ref": "pcd_4",
+      "reason": "expired"
+    }
+  ]
+}
