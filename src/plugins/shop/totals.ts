@@ -196,6 +196,16 @@ export type TotalsInput = {
    * The taxable base is unaffected either way.
    */
   discountIsFreeShipping?: boolean;
+  /**
+   * Promotions v2: per-line goods allocations already computed by the
+   * promotions engine. When set, `allocateDiscount` is skipped and these
+   * are used as they are; `discountSatang` must then equal
+   * Σ lineDiscounts + `shippingDiscountSatang`. Callers that leave it
+   * out (every v1 caller) get exactly the behaviour above.
+   */
+  lineDiscounts?: DiscountAllocation[];
+  /** With `lineDiscounts`: the part of the discount paid against shipping. */
+  shippingDiscountSatang?: number;
   tax: TaxConfig;
 };
 
@@ -242,6 +252,9 @@ export function computeTotals(input: TotalsInput): OrderTotals {
 
   const subtotalSatang = lines.reduce((sum, l) => sum + l.amountSatang, 0);
   const shippingSatang = input.shippingSatang;
+  const precomputed = input.lineDiscounts
+    ? checkLineDiscounts(input, shippingSatang)
+    : null;
   // Clamp: a discount can cover goods + shipping but never turn the
   // order negative (free-shipping codes discount exactly shipping;
   // a misconfigured 200% code must not go below zero).
@@ -275,10 +288,14 @@ export function computeTotals(input: TotalsInput): OrderTotals {
   // Allocate only the goods portion of the discount across lines —
   // the slice that pays for shipping (free-shipping codes) has no
   // line to live on.
-  const allocations = allocateDiscount(
-    lines,
-    input.discountIsFreeShipping ? 0 : Math.min(discountSatang, subtotalSatang),
-  );
+  const allocations =
+    precomputed ??
+    allocateDiscount(
+      lines,
+      input.discountIsFreeShipping
+        ? 0
+        : Math.min(discountSatang, subtotalSatang),
+    );
 
   return {
     subtotalSatang,
@@ -289,4 +306,51 @@ export function computeTotals(input: TotalsInput): OrderTotals {
     totalSatang,
     allocations,
   };
+}
+
+/**
+ * Validate engine-supplied allocations against the lines: every id is a
+ * line, each allocation is an integer within 0…line amount, and the
+ * discount adds up. Returns them in input line order (missing lines 0).
+ */
+function checkLineDiscounts(
+  input: TotalsInput,
+  shippingSatang: number,
+): DiscountAllocation[] {
+  const byId = new Map(input.lines.map((l) => [l.id, l.amountSatang]));
+  const given = new Map<string, number>();
+  for (const a of input.lineDiscounts ?? []) {
+    const amount = byId.get(a.id);
+    if (amount === undefined) {
+      throw new Error(`lineDiscounts: unknown line ${a.id}`);
+    }
+    if (given.has(a.id)) {
+      throw new Error(`lineDiscounts: line ${a.id} listed twice`);
+    }
+    const v = a.discountAllocatedSatang;
+    if (!Number.isSafeInteger(v) || v < 0 || v > amount) {
+      throw new Error(
+        `lineDiscounts: line ${a.id} allocation ${v} is outside 0…${amount}`,
+      );
+    }
+    given.set(a.id, v);
+  }
+  const shippingDiscount = input.shippingDiscountSatang ?? 0;
+  if (
+    !Number.isSafeInteger(shippingDiscount) ||
+    shippingDiscount < 0 ||
+    shippingDiscount > shippingSatang
+  ) {
+    throw new Error(`Invalid shippingDiscountSatang: ${shippingDiscount}`);
+  }
+  const goods = [...given.values()].reduce((s, v) => s + v, 0);
+  if (goods + shippingDiscount !== input.discountSatang) {
+    throw new Error(
+      `discountSatang ${input.discountSatang} ≠ Σ lineDiscounts ${goods} + shipping ${shippingDiscount}`,
+    );
+  }
+  return input.lines.map((l) => ({
+    id: l.id,
+    discountAllocatedSatang: given.get(l.id) ?? 0,
+  }));
 }
