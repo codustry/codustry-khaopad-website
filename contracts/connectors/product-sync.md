@@ -275,6 +275,14 @@ updated_at }`. `product.created` and `product.deleted` are added to the
 - **Deleted in Khao Pad:** Tonbab gets `product.deleted` and only flags
   its product ("no longer on the website"). It never deletes it.
 
+### "Edit in Tonbab" links
+
+The activate body (base contract §1) may carry
+`tonbab.product_url_template`, an `https://` URL containing `{id}`, e.g.
+`https://app.tonbab.com/products/{id}/edit`. Khao Pad's product editor
+links locked fields to it with `{id}` = the `tonbab_product_id`.
+Anything else is stored as `null`. Call activate again to update it.
+
 ## 5. Behaviour rules both sides test
 
 1. A Tonbab write to a Khao Pad-owned field is ignored and reported in

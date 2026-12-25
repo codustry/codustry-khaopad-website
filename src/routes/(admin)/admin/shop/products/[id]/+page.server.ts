@@ -22,6 +22,13 @@ import { ShopService, ShopValidationError } from "$plugins/shop/service";
 import { notifyBackInStock } from "$plugins/shop/back-in-stock";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { stockOwner } from "$lib/server/connectors/tonbab";
+import { getActiveConnectorByKind } from "$lib/server/connectors/service";
+import {
+  productSyncEnabled,
+  productSyncInfo,
+  setTitleSyncOverride,
+  updateFromSource,
+} from "$lib/server/connectors/product-sync/engine";
 import {
   distinctValues,
   listCollectionOptions,
@@ -78,6 +85,8 @@ export const load: PageServerLoad = async ({
     inventorySettings,
     usage,
     settings,
+    sync,
+    tonbab,
   ] = await Promise.all([
     // #165: options for the bundle component picker. Excludes this
     // product's own variants and every bundle product, so the picker
@@ -101,6 +110,9 @@ export const load: PageServerLoad = async ({
     // Search-listing preview context (SeoPanel): public origin, site
     // name and title template, so the preview matches the real <head>.
     locals.content.getSettings().catch(() => null),
+    // Product sync: which fields Tonbab owns for this product.
+    productSyncInfo(env.DB, params.id),
+    getActiveConnectorByKind(env.DB, "tonbab").catch(() => null),
   ]);
   // Products saved before the gallery existed open with their featured
   // image as the only gallery image.
@@ -108,8 +120,27 @@ export const load: PageServerLoad = async ({
     gallery.length > 0 || !product.featuredMediaId
       ? gallery
       : [{ mediaId: product.featuredMediaId, alt: null }];
+  const productUrlTemplate =
+    typeof (tonbab?.config?.tonbab as Record<string, unknown> | undefined)
+      ?.product_url_template === "string"
+      ? ((tonbab!.config.tonbab as Record<string, unknown>)
+          .product_url_template as string)
+      : null;
   return {
     product,
+    sync: {
+      ...sync,
+      enabled: productSyncEnabled(tonbab),
+      // "Edit in Tonbab" link for the first source, when Tonbab sent a
+      // URL template at activation.
+      editUrl:
+        productUrlTemplate && sync.sources[0]
+          ? productUrlTemplate.replace(
+              "{id}",
+              encodeURIComponent(sync.sources[0].externalId),
+            )
+          : null,
+    },
     bundleCandidates,
     stockOwner: owner?.name ?? null,
     collections,
@@ -139,6 +170,14 @@ export const load: PageServerLoad = async ({
     },
   };
 };
+
+const STRUCTURE_LOCKED_CHANGES = new Set([
+  "option added",
+  "option value added",
+  "option value removed",
+  "variant added",
+  "variant deleted",
+]);
 
 /** Shared guard for the variant-structure actions. */
 async function structureContext(
@@ -172,6 +211,18 @@ async function structureChange(
 ) {
   const ctx = await structureContext(event.locals, event.platform);
   if ("failure" in ctx) return ctx.failure;
+  // Variants and options are Tonbab-owned on a synced product: they are
+  // changed there and flow here. Archive/restore (web visibility) stay.
+  if (STRUCTURE_LOCKED_CHANGES.has(change)) {
+    const sync = await productSyncInfo(ctx.env.DB, event.params.id);
+    if (sync.lockedFields.includes("variants")) {
+      return fail(409, {
+        error:
+          "Variants of this product are managed in Tonbab. Change them there.",
+        field: "variants",
+      });
+    }
+  }
   try {
     await run(ctx.svc);
   } catch (err) {
@@ -361,6 +412,26 @@ export const actions: Actions = {
       return fail(400, { error: "Unknown variant", field: "variant" });
     }
 
+    // Product sync: fields Tonbab owns keep their stored values whatever
+    // the form sent (a stale tab or a hand-edited request can never
+    // overwrite them). See contracts/connectors/product-sync.md §1.
+    const sync = await productSyncInfo(env.DB, params.id);
+    const locked = new Set(sync.lockedFields);
+    const linkedVariants = new Set(sync.linkedVariantIds);
+    for (const v of variantUpdates) {
+      if (!linkedVariants.has(v.id)) continue;
+      const cur = product.variants.find((x) => x.id === v.id)!;
+      if (locked.has("sku")) v.sku = cur.sku;
+      if (locked.has("barcode")) v.barcode = cur.barcode;
+      if (locked.has("price")) v.priceSatang = cur.priceSatang;
+      if (locked.has("weight")) delete v.extras.weightGrams;
+      if (locked.has("cost")) delete v.extras.costSatang;
+    }
+    const keepVendor = locked.has("vendor");
+    const keepText = locked.has("title");
+    const curEn = product.localizations.en;
+    const curTh = product.localizations.th;
+
     const statusChanged = status !== null && status !== product.status;
     if (
       statusChanged &&
@@ -392,7 +463,7 @@ export const actions: Actions = {
 
     try {
       await svc.updateProduct(params.id, {
-        vendor: vendor || null,
+        ...(keepVendor ? {} : { vendor: vendor || null }),
         productType: productType || null,
         isBundle,
         tags,
@@ -418,15 +489,20 @@ export const actions: Actions = {
       // upsertLocalization refreshes products_fts after each write —
       // the reason edited titles don't go stale in search (#160 A3).
       await svc.upsertLocalization(params.id, "en", {
-        title: titleEn,
-        descriptionMarkdown: descEn || null,
+        title: keepText && curEn ? curEn.title : titleEn,
+        descriptionMarkdown:
+          keepText && curEn
+            ? (curEn.descriptionMarkdown ?? null)
+            : descEn || null,
         ...(seoPresent
           ? { seoTitle: seoTitleEn || null, seoDescription: seoDescEn || null }
           : {}),
       });
       await svc.upsertLocalization(params.id, "th", {
-        title: titleTh,
-        descriptionMarkdown: descTh || null,
+        title: keepText ? (curTh?.title ?? "") : titleTh,
+        descriptionMarkdown: keepText
+          ? (curTh?.descriptionMarkdown ?? null)
+          : descTh || null,
         ...(seoPresent
           ? { seoTitle: seoTitleTh || null, seoDescription: seoDescTh || null }
           : {}),
@@ -709,6 +785,57 @@ export const actions: Actions = {
         svc.deleteVariant(event.params.id, String(fd.get("variant_id") ?? "")),
       "Variant deleted",
     );
+  },
+
+  /** "Update from Tonbab": re-apply the latest snapshot now. */
+  syncFromTonbab: async ({ request, locals, platform, params }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "editor"))
+      return fail(403, { error: "Forbidden" });
+    const env = platform?.env;
+    if (!env) return fail(503, { error: "Platform not ready" });
+    const connector = await getActiveConnectorByKind(env.DB, "tonbab").catch(
+      () => null,
+    );
+    if (!connector || !productSyncEnabled(connector)) {
+      return fail(409, { error: "Product sync with Tonbab is off." });
+    }
+    const fd = await request.formData();
+    const result = await updateFromSource(
+      {
+        env,
+        content: locals.content,
+        background: (p) => background(platform, p),
+      },
+      connector,
+      params.id,
+      {
+        content: fd.get("copy_content") === "on",
+        images: fd.get("copy_images") === "on",
+      },
+    );
+    await logAudit(env.DB, locals.user.id, "product.updated", params.id, {
+      change: "synced from Tonbab",
+      ...result,
+    });
+    return { success: true, message: "Updated from Tonbab", synced: result };
+  },
+
+  /** Per-product "keep title/description in sync" (inherit = store default). */
+  setTitleSync: async ({ request, locals, platform, params }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "editor"))
+      return fail(403, { error: "Forbidden" });
+    const env = platform?.env;
+    if (!env) return fail(503, { error: "Platform not ready" });
+    const raw = String((await request.formData()).get("title_sync") ?? "");
+    const value = raw === "on" ? true : raw === "off" ? false : null;
+    await setTitleSyncOverride(env.DB, params.id, value);
+    await logAudit(env.DB, locals.user.id, "product.updated", params.id, {
+      change: "title sync",
+      value,
+    });
+    return { success: true, message: "Saved" };
   },
 
   delete: async ({ locals, platform, params }) => {

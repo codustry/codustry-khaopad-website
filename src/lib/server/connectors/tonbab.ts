@@ -273,6 +273,16 @@ async function ownConnector(
   return connector;
 }
 
+function productUrlTemplate(v: unknown): string | null {
+  const raw = cleanString(v, 500);
+  if (!raw || !raw.includes("{id}")) return null;
+  try {
+    return new URL(raw.replace("{id}", "x")).protocol === "https:" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
 function cleanString(v: unknown, max: number): string | null {
   return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
 }
@@ -318,6 +328,9 @@ export async function activateConnector(
     tenant_id: cleanString(t.tenant_id, 200),
     company_name: cleanString(t.company_name, 200),
     channel_store_id: cleanString(t.channel_store_id, 200),
+    // Product sync: where "Edit in Tonbab" links go, e.g.
+    // https://app.tonbab.com/products/{id}/edit. https only.
+    product_url_template: productUrlTemplate(t.product_url_template),
   };
 
   await drizzle(d1)
