@@ -106,6 +106,10 @@
 	<span class="font-mono text-xs">{row.path}</span>
 {/snippet}
 
+<svelte:head>
+	<title>{m.cms_analytics_title()} — {m.cms_app_name()}</title>
+</svelte:head>
+
 <PageShell width="wide">
 	<PageHeader
 		title={m.cms_analytics_title()}

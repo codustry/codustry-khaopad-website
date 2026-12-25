@@ -33,6 +33,36 @@
     "kind": "gift_with_purchase",
     "value": null
   },
+  "attribution": {
+    "first_touch": {
+      "channel": "paid_social",
+      "source": "facebook",
+      "medium": "paid_social",
+      "campaign": "xmas-2026",
+      "content": "carousel-a",
+      "term": "none",
+      "referrer_host": "facebook.com",
+      "landing_path": "/th/collections/gift-sets",
+      "click_id_type": "fbclid",
+      "click_id": "IwAR3xYz",
+      "at": "2026-12-20"
+    },
+    "last_touch": {
+      "channel": "email",
+      "source": "newsletter",
+      "medium": "email",
+      "campaign": "xmas-reminder",
+      "content": "none",
+      "term": "none",
+      "referrer_host": null,
+      "landing_path": "/th/products/gift-box",
+      "click_id_type": null,
+      "click_id": null,
+      "at": "2026-12-24"
+    },
+    "discount_code": "XMAS10",
+    "referring_article_id": null
+  },
   "lines": [
     {
       "id": "oli_1",

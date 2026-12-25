@@ -41,10 +41,11 @@
 		TrendChart,
 		Sparkline
 	} from '$lib/components/admin';
-	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { formatMoney, formatNumber } from '$lib/i18n/format';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+	const money = (satang: number) => formatMoney(satang, getLocale());
 
 	const stats = $derived(data.stats);
 	const drafts = $derived(data.drafts);
@@ -75,7 +76,7 @@
 
 	/** Locale-aware thousands separators; `964` reads worse as `964` at 4+ digits. */
 	function num(n: number): string {
-		return n.toLocaleString(getLocale() === 'th' ? 'th-TH' : 'en-US');
+		return formatNumber(n, getLocale());
 	}
 
 	function relativeTime(iso: string): string {
@@ -429,7 +430,7 @@
 						/>
 						<MetricTile
 							label={m.shop_dashboard_revenue_today()}
-							value={formatSatang(data.shop.today.revenueSatang as Satang)}
+							value={money(data.shop.today.revenueSatang)}
 						/>
 						<MetricTile
 							label={m.shop_dashboard_orders_7d()}
@@ -437,7 +438,7 @@
 						/>
 						<MetricTile
 							label={m.shop_dashboard_revenue_7d()}
-							value={formatSatang(data.shop.week.revenueSatang as Satang)}
+							value={money(data.shop.week.revenueSatang)}
 						/>
 					</div>
 
@@ -473,7 +474,7 @@
 													</div>
 													<StatusBadge domain="payment" status={order.financialStatus} class="shrink-0" />
 													<span class="shrink-0 text-sm tabular-nums">
-														{formatSatang(order.totalSatang as Satang)}
+														{money(order.totalSatang)}
 													</span>
 												</a>
 											</li>

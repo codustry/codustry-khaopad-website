@@ -19,8 +19,9 @@
 	 *
 	 * PageShell and PageHeader stay exported for pages not yet migrated.
 	 */
-	import { ExternalLink } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, ExternalLink } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
+	import { cn } from '$lib/utils';
 	import * as m from '$lib/paraglide/messages';
 	import PageShell, { type ShellWidth } from './PageShell.svelte';
 	import PageHeader, { type Crumb } from './PageHeader.svelte';
@@ -47,6 +48,8 @@
 		secondaryActions = [],
 		moreActions = [],
 		banner,
+		pagination,
+		stickyPrimary = false,
 		class: className = '',
 		children
 	}: {
@@ -63,6 +66,21 @@
 		moreActions?: MenuAction[];
 		/** Page-level banner above the content (supplemental-start). */
 		banner?: Snippet;
+		/**
+		 * Record arrows (‹ ›) for detail pages: previous / next record of
+		 * the list the user came from. A missing href renders disabled.
+		 */
+		/**
+		 * Phones: the primary action becomes a full-width bar above the tab
+		 * bar (thumb reach) instead of a header button.
+		 */
+		stickyPrimary?: boolean;
+		pagination?: {
+			prevHref?: string | null;
+			nextHref?: string | null;
+			prevLabel: string;
+			nextLabel: string;
+		};
 		class?: string;
 		children: Snippet;
 	} = $props();
@@ -72,8 +90,13 @@
 	/** Below `sm`: every secondary action folds into the menu. */
 	const mobileMenu = $derived([...secondaryActions, ...moreActions]);
 	const hasActions = $derived(
-		Boolean(primaryAction) || secondaryActions.length > 0 || moreActions.length > 0
+		Boolean(primaryAction) ||
+			secondaryActions.length > 0 ||
+			moreActions.length > 0 ||
+			Boolean(pagination)
 	);
+	const arrow =
+		'inline-flex h-11 w-11 items-center justify-center rounded-[var(--admin-radius-control)] border border-input bg-background text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9 sm:w-9';
 </script>
 
 {#snippet actionButton(action: MenuAction, variant: 'default' | 'outline', loading = false, loadingLabel = '')}
@@ -106,10 +129,28 @@
 	{/if}
 {/snippet}
 
-<PageShell {width} class={className}>
+<PageShell {width} class={cn(className, stickyPrimary && primaryAction && 'pb-24 lg:pb-8')}>
 	<PageHeader {title} {description} {backHref} {backLabel} {breadcrumbs} {titleMeta}>
 		{#snippet actions()}
 			{#if hasActions}
+				{#if pagination}
+					<nav aria-label={m.admin_record_pagination()} class="flex items-center gap-1">
+						{#if pagination.prevHref}
+							<a href={pagination.prevHref} rel="prev" class="{arrow} hover:bg-muted" aria-label={pagination.prevLabel} title={pagination.prevLabel}>
+								<ChevronLeft class="h-4 w-4" aria-hidden="true" />
+							</a>
+						{:else}
+							<span class="{arrow} opacity-40" aria-hidden="true"><ChevronLeft class="h-4 w-4" /></span>
+						{/if}
+						{#if pagination.nextHref}
+							<a href={pagination.nextHref} rel="next" class="{arrow} hover:bg-muted" aria-label={pagination.nextLabel} title={pagination.nextLabel}>
+								<ChevronRight class="h-4 w-4" aria-hidden="true" />
+							</a>
+						{:else}
+							<span class="{arrow} opacity-40" aria-hidden="true"><ChevronRight class="h-4 w-4" /></span>
+						{/if}
+					</nav>
+				{/if}
 				{#if visibleSecondary.length}
 					<div class="hidden items-center gap-2 sm:flex">
 						{#each visibleSecondary as action (action.label)}
@@ -128,12 +169,14 @@
 					</div>
 				{/if}
 				{#if primaryAction}
-					{@render actionButton(
-						primaryAction,
-						'default',
-						primaryAction.loading,
-						primaryAction.loadingLabel
-					)}
+					<div class={stickyPrimary ? 'hidden lg:block' : 'contents'}>
+						{@render actionButton(
+							primaryAction,
+							'default',
+							primaryAction.loading,
+							primaryAction.loadingLabel
+						)}
+					</div>
 				{/if}
 			{/if}
 		{/snippet}
@@ -145,3 +188,29 @@
 
 	{@render children()}
 </PageShell>
+
+{#if stickyPrimary && primaryAction}
+	{@const Icon = primaryAction.icon}
+	<div
+		class="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-20 border-t border-border bg-card px-4 py-3 lg:hidden"
+	>
+		{#if primaryAction.href}
+			<Button href={primaryAction.href} class="h-11 w-full">
+				{#if Icon}<Icon aria-hidden="true" />{/if}{primaryAction.label}
+			</Button>
+		{:else}
+			<Button
+				type={primaryAction.form ? 'submit' : 'button'}
+				form={primaryAction.form}
+				formaction={primaryAction.formaction}
+				class="h-11 w-full"
+				disabled={primaryAction.disabled || primaryAction.loading}
+				onclick={primaryAction.onSelect}
+			>
+				{#if Icon}<Icon aria-hidden="true" />{/if}{primaryAction.loading && primaryAction.loadingLabel
+					? primaryAction.loadingLabel
+					: primaryAction.label}
+			</Button>
+		{/if}
+	</div>
+{/if}

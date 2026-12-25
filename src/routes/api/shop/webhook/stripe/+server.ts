@@ -22,6 +22,7 @@
  * email or addresses (no-PII policy, same as the Beam route).
  */
 import { background } from "$lib/server/background";
+import { flushConversions } from "$lib/server/marketing/conversions";
 import { json } from "@sveltejs/kit";
 import { resolveProviderForRequest } from "$plugins/shop/beam-config.server";
 import { OrderService } from "$plugins/shop/order-service";
@@ -312,6 +313,8 @@ export const POST: RequestHandler = async ({
         /* email module already logs failures */
       }),
     );
+    // Consent-gated server-side conversions, off the webhook's path.
+    background(platform, flushConversions(env, { orderId: paid.id }));
     background(
       platform,
       (async () => {

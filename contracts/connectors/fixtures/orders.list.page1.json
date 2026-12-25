@@ -34,6 +34,7 @@
         "kind": "percentage",
         "value": 10
       },
+      "attribution": null,
       "lines": [
         {
           "id": "oli_1",
@@ -154,6 +155,7 @@
         "kind": "percentage",
         "value": 10
       },
+      "attribution": null,
       "lines": [
         {
           "id": "oli_1",

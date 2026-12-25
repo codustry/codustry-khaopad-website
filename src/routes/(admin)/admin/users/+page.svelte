@@ -264,7 +264,7 @@
 								{/if}
 							</div>
 							<div class="truncate text-xs text-muted-foreground">{item.email}</div>
-							<div class="mt-1 text-xs uppercase tracking-wider text-muted-foreground/70">
+							<div class="mt-1 text-xs uppercase tracking-wider text-muted-foreground">
 								{m.cms_user_joined()} <span class="normal-case">{formatDate(item.createdAt, getLocale())}</span>
 							</div>
 						</div>

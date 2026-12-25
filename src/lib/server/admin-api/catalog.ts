@@ -29,6 +29,8 @@ import {
   shopProductVariants,
   shopProducts,
 } from "$plugins/shop/schema";
+import { listProductMediaFor } from "$plugins/shop/product-media";
+import { storefrontGallery } from "$lib/shop/gallery";
 import { AdminApiError } from "./errors";
 import {
   cursorWhere,
@@ -197,10 +199,13 @@ async function serializeProducts(
       .orderBy(asc(shopProductVariants.position), asc(shopProductVariants.id))
       .all(),
   ]);
-  const stock = await stockByVariant(
-    d1,
-    variants.map((v) => v.id),
-  );
+  const [stock, galleries] = await Promise.all([
+    stockByVariant(
+      d1,
+      variants.map((v) => v.id),
+    ),
+    listProductMediaFor(d1, ids),
+  ]);
   return rows.map((p) => {
     const title: Record<string, string> = {};
     for (const l of locs) if (l.productId === p.id) title[l.locale] = l.title;
@@ -215,6 +220,18 @@ async function serializeProducts(
       created_at: p.createdAt,
       updated_at: p.updatedAt,
       published_at: p.publishedAt ?? null,
+      // Gallery in display order (0057); the first image is the featured
+      // one. A product with no gallery rows lists its featured image.
+      // `url` is a path on the site's own origin.
+      images: storefrontGallery(
+        galleries.get(p.id) ?? [],
+        p.featuredMediaId,
+      ).map((img, position) => ({
+        media_id: img.mediaId,
+        position,
+        alt: img.alt,
+        url: `/api/media/${img.mediaId}`,
+      })),
       variants: variants
         .filter((v) => v.productId === p.id)
         .map((v) => ({

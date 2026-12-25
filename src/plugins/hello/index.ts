@@ -9,6 +9,9 @@
  * - Uses audit action "hello.pinged" (open string, works via 1a widening)
  *
  * Copy this folder to bootstrap a new plugin.
+ *
+ * Opt-in (`optional: true`): a fresh install does not show it. Enable
+ * it in Settings → Features to try the plugin runtime.
  */
 import { CircleHelp } from "@lucide/svelte";
 import { defineKhaopadPlugin } from "$lib/plugins/types";
@@ -40,6 +43,8 @@ export default defineKhaopadPlugin({
   name: "Hello",
   version: "0.1.0",
   description: "Reference plugin — sends pings, tests the runtime",
+  // Off by default: a demo page has no place in a real admin's nav.
+  optional: true,
   // No onInit needed — registration happens at module load above.
   // The optional onInit hook remains for plugins that need per-cold-start
   // work (e.g. warming a cache, seeding data conditionally).

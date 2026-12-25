@@ -12,6 +12,22 @@ The gate is pinned by tests in `src/lib/server/analytics/visitor-sources.integra
 
 Visitors who decline are simply not counted. There is no fallback path, no "essential analytics" carve-out, and no cookie-free estimation.
 
+## Consent v2: purposes, the consent log and re-prompting
+
+Consent has three optional purposes: `analytics`, `marketing` and `personalisation` (functional cookies are always on and not consentable). The banner offers **Reject all** and **Accept all** with equal weight and a per-purpose "manage" sheet. Nothing is pre-ticked.
+
+- **The visitor's copy** is the `khaopad_consent` cookie: `{ ts, analytics, marketing, personalisation, v: 2, pv, id }`. `pv` is the policy version at the time of the decision, `id` a random anonymous id. A v1 cookie reads as "no decision", so visitors are asked once about the new purpose after upgrading.
+- **The operator's copy** is the `consent_events` table (migration 0054), written by `/api/consent` before the cookie is set: subject (`user:<id>`, `email:<sha256>` or `anon:<id>`), per-purpose and per-channel values, `granted` / `withdrawn` / `partial`, policy version, source (`banner`, `footer`, `account`, `checkout`, `unsubscribe`, `admin`), a keyed IP hash and a timestamp. No email address is stored in it.
+- **Re-prompt:** changing the policy version in `/admin/privacy` makes the banner ask again. Earlier choices stay in effect until the visitor answers.
+- **Withdrawal:** the footer's "Privacy settings" link (any `[data-consent-manage]` element) reopens the sheet on every page; signed-in customers can also withdraw from their account page.
+- **Marketing channels:** `customer_marketing_consent` holds the current email / LINE / SMS marketing opt-in per customer (normalised email), all off by default. The checkout has one unticked email opt-in; the order keeps a snapshot of the cookie purposes and the opt-in in `shop_orders.marketing_consent_json`. A newsletter unsubscribe link also withdraws email marketing consent.
+- **Retention:** rows older than the retention window (default 1095 days, 30 to 3650, set in `/admin/privacy`) are pruned at most once a day, except each identified subject's latest row. Anonymous rows past the window go entirely.
+- **Data-subject requests:** `/admin/privacy` exports (JSON) or erases what the site holds about one email through a handler registry (`$lib/server/consent/data-subject.ts`). Orders are kept for accounting and say so. Plugins and deployments that store more personal data call `registerDataSubjectHandler()` from server-only code.
+
+- **Marketing pixels:** GA4, Meta Pixel, TikTok Pixel and LINE Tag load through a first-party loader (`$lib/marketing/pixels.ts`, no tag manager) only after consent: GA4 after `analytics`, the ad tags after `marketing`. Before that, no third-party request is made. Standard events (`page_view`, `view_item`, `add_to_cart`, `begin_checkout`, `purchase`) carry an event id; the purchase id is shared with the server-side conversion. See docs/DEPLOYMENT.md for the server-side tokens.
+
+The banner and policy templates are templates, not legal advice; check them against your own obligations.
+
 ## What is captured
 
 Two tables, both pure counters.
@@ -78,6 +94,25 @@ Search engines and social networks are matched against an allow-list. Multi-TLD 
 
 Internal navigation is excluded from the sources and landing-pages tables — a visitor moving between your own pages is not an acquisition, and leaving it in would swamp every real source on any site with a nav bar. It remains visible as its own channel row.
 
+## Order attribution
+
+The counters above can't say which campaign produced revenue, because they never link a landing to anything. Order attribution does that for shoppers who agreed to analytics, and only for them. It is a separate store, and it is per order.
+
+**How it works.** A first-party cookie, `kp_attr` (HttpOnly, 30 days), holds two touches: the first and the most recent non-direct one. A touch is written on a full page load from outside the site, or from a tagged link (`utm_*` or an ad click id). Internal navigation is never a touch. A direct visit counts only when nothing is stored yet. The visitor's very first landing is rendered before consent exists, so when they accept analytics in the banner, `/api/consent` records that landing too. The cart copies the cookie when items are added and again at checkout start, and the order freezes the cart's value together with the discount code used.
+
+**What a touch holds:** marketing channel (`direct`, `organic_search`, `paid_search`, `social`, `paid_social`, `email`, `affiliate`, `referral`), source, medium, campaign, `utm_content`, `utm_term`, the referring **host**, the landing path without its query string, the click-id type, and the UTC date. Every value goes through the same normalisation and cardinality caps as `visitor_sources` (see below). The cookie is client-controlled, so every field is validated again whenever it is read.
+
+**Consent rules:**
+
+- No `consent.analytics`: nothing is read or written, the cookie is deleted, and the cart's attribution is cleared at the next cart change or checkout. The order gets `NULL`.
+- Ad click ids (`gclid`, `gbraid`, `wbraid`, `fbclid`, `ttclid`, `msclkid`) are advertising identifiers. Their values are kept only with `consent.marketing`. With analytics consent alone, only the type is kept (`click_id_type: "gclid"`), which is enough to tell paid traffic from organic. Consent is checked again on every read, so withdrawing marketing consent drops a stored click id before checkout.
+- No IP address, user agent or full referring URL is ever stored.
+
+**Where it shows:**
+
+- **Admin → Reports → Marketing** (`/admin/reports/marketing`, admin role and above): revenue, orders, AOV and net of refunds by channel, source/medium, campaign or discount code, with last-touch or first-touch credit, and a CSV export. Orders without attribution are shown as "not tracked". The discount-code view uses the order's own discount data, so it covers every order.
+- The Admin API order payload (`attribution`). Click-id values there need the `customers:read` scope.
+
 ## Files
 
 | Path                                                                | What                                                             |
@@ -87,3 +122,6 @@ Internal navigation is excluded from the sources and landing-pages tables — a 
 | `src/lib/server/analytics/visitor-sources.integration.node.test.ts` | Pins the consent gate, the aggregate shape, the cardinality cap. |
 | `drizzle/0034_visitor_sources.sql`                                  | The table.                                                       |
 | `src/routes/(admin)/admin/analytics/`                               | The admin page.                                                  |
+| `src/lib/server/analytics/attribution.ts`                           | Order attribution: touches, consent rules, the `kp_attr` cookie. |
+| `src/plugins/shop/marketing-report.ts`                              | The marketing report and its CSV.                                |
+| `drizzle/0053_order_attribution.sql`                                | `attribution_json` on carts and orders.                          |

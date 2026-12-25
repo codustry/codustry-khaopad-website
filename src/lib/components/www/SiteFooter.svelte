@@ -22,12 +22,15 @@
     class="container mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3"
   >
     <p>{m.footer_copyright({ year: new Date().getFullYear().toString() })}</p>
-    {#if footerNav.length > 0}
-      <nav class="flex flex-wrap gap-4">
-        {#each footerNav as item (item.id)}
-          <a href={item.href} class="hover:text-foreground">{item.label}</a>
-        {/each}
-      </nav>
-    {/if}
+    <nav class="flex flex-wrap gap-4">
+      {#each footerNav as item (item.id)}
+        <a href={item.href} class="hover:text-foreground">{item.label}</a>
+      {/each}
+      <!-- PDPA: withdrawing consent must be as easy as giving it. The
+           layout opens the consent sheet for any [data-consent-manage]. -->
+      <a href="#privacy-settings" data-consent-manage="footer" class="hover:text-foreground"
+        >{m.consent_footer_link()}</a
+      >
+    </nav>
   </div>
 </footer>

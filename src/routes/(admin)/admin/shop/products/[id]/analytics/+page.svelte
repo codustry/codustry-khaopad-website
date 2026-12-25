@@ -12,6 +12,10 @@
 	}
 </script>
 
+<svelte:head>
+	<title>{m.shop_admin_analytics()} — {data.productTitle} — {m.cms_app_name()}</title>
+</svelte:head>
+
 <PageShell>
 	<PageHeader
 		title={m.shop_admin_analytics()}

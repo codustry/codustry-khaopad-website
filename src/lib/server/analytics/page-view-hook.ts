@@ -36,6 +36,8 @@ export const analyticsPageViewHook: Handle = async ({ event, resolve }) => {
       path === "/favicon.png" ||
       path === "/favicon.ico" ||
       path === "/robots.txt" ||
+      path === "/agents.md" ||
+      path === "/llms.txt" ||
       path.startsWith("/sitemap") ||
       path.startsWith("/feed")
     ) {
