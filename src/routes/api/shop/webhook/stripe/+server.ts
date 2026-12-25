@@ -30,12 +30,20 @@ import { ShopValidationError } from "$plugins/shop/service";
 import { sendOrderReceipt } from "$plugins/shop/email";
 import { notifyNewOrder } from "$plugins/shop/notify";
 import { drizzle } from "drizzle-orm/d1";
-import { eq } from "drizzle-orm";
-import { shopOrderAdjustments, shopOrders } from "$plugins/shop/schema-cart";
+import { and, eq } from "drizzle-orm";
+import {
+  shopOrderAdjustments,
+  shopOrders,
+  shopPaymentTransactions,
+} from "$plugins/shop/schema-cart";
 import { track, buildEventContext } from "$lib/server/analytics/track";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { findOrderForWebhook } from "../beam/lookup";
-import { checkSettlement } from "$plugins/shop/beam-settle.server";
+import { applyCapture } from "$plugins/shop/payment-capture.server";
+import {
+  logPaymentEvent,
+  sanitizeStripePayload,
+} from "$plugins/shop/payment-events";
 import type { RequestHandler } from "./$types";
 
 export const POST: RequestHandler = async ({
@@ -267,37 +275,109 @@ export const POST: RequestHandler = async ({
   // or client_reference_id doesn't match this order must not mark it
   // paid — e.g. a session minted before the order's total changed, or a
   // crossed retry. 200 so Stripe doesn't retry a payload that will never
-  // match; logged loudly for the operator.
-  const check = checkSettlement(order, {
-    amount: verified.amount,
-    referenceId: verified.referenceId,
-    currency: verified.currency,
-  });
-  if (!check.ok) {
-    console.error(
-      `[shop.webhook] stripe '${verified.eventType || "?"}' for ${order.orderNumber} not settled: ${check.reason}`,
-    );
-    return json({ ok: true, orderStatus: order.status, settled: false });
-  }
-
-  const paid = await orderSvc.markPaid({
-    orderId: order.id,
-    // Persist the payment_intent over the session id checkout stored —
-    // refunds need pi_..., not cs_.... On the rare event without one,
-    // keep whatever is already stored.
-    providerChargeId:
-      verified.providerChargeId || (order.providerChargeId ?? ""),
-    // Sessions are card-only (stripe.ts pins payment_method_types).
+  // match. 0059: money that arrived but does not fit (wrong amount, paid
+  // after cancel, a second session on a paid order) is RECORDED as
+  // unapplied — never applied (payment-capture.server.ts).
+  const sessionId =
+    (verified.raw as { data?: { object?: { id?: unknown } } } | undefined)?.data
+      ?.object?.id ?? null;
+  let settled: Awaited<ReturnType<typeof orderSvc.markPaid>> | null = null;
+  const capture = await applyCapture({
+    d1: env.DB,
+    order,
     provider: "stripe",
+    captureId: verified.providerChargeId,
+    reported: {
+      amount: verified.amount,
+      referenceId: verified.referenceId,
+      currency: verified.currency,
+    },
     method: "card",
+    settle: async () => {
+      settled = await orderSvc.markPaid({
+        orderId: order.id,
+        // Persist the payment_intent over the session id checkout stored —
+        // refunds need pi_..., not cs_.... On the rare event without one,
+        // keep whatever is already stored.
+        providerChargeId:
+          verified.providerChargeId || (order.providerChargeId ?? ""),
+        // Sessions are card-only (stripe.ts pins payment_method_types).
+        provider: "stripe",
+        method: "card",
+      });
+      return settled;
+    },
+    sameAsSettled: async (storedRef) => {
+      // The same session redelivered with a payment_intent we stored
+      // differently, or two distinct payment_intents.
+      if (typeof sessionId === "string" && sessionId) {
+        const row = await db
+          .select({ id: shopPaymentTransactions.id })
+          .from(shopPaymentTransactions)
+          .where(
+            and(
+              eq(shopPaymentTransactions.orderId, order.id),
+              eq(shopPaymentTransactions.status, "succeeded"),
+              eq(shopPaymentTransactions.providerRef, sessionId),
+            ),
+          )
+          .limit(1)
+          .get();
+        if (row) return true;
+      }
+      if (
+        storedRef.startsWith("pi_") &&
+        verified.providerChargeId.startsWith("pi_")
+      ) {
+        return false;
+      }
+      return null;
+    },
   });
+  await logPaymentEvent(env.DB, {
+    provider: "stripe",
+    source: "webhook",
+    eventType: verified.eventType || null,
+    providerChargeId: verified.providerChargeId || null,
+    reference: verified.referenceId ?? null,
+    amountSatang: verified.amount ?? null,
+    currency: verified.currency ?? null,
+    orderId: order.id,
+    transactionId: capture.transactionId ?? null,
+    outcome: capture.outcome,
+    detail: capture.detail,
+    payload: sanitizeStripePayload(verified.raw),
+  });
+  if (capture.retry) {
+    return json({ ok: false, code: "CAPTURE_UNCLASSIFIED" }, { status: 503 });
+  }
+  const paid = settled as Awaited<ReturnType<typeof orderSvc.markPaid>> | null;
+  if (
+    !paid ||
+    (capture.outcome !== "settled" && capture.outcome !== "duplicate")
+  ) {
+    console.error(
+      `[shop.webhook] stripe '${verified.eventType || "?"}' for ${order.orderNumber} not applied: ${capture.detail}`,
+    );
+    return json({
+      ok: true,
+      orderStatus: capture.orderStatus,
+      settled: false,
+      ...(capture.outcome === "recorded" ? { unapplied: true } : {}),
+    });
+  }
   // The SETTLING provider is the source of truth for providerName. A
   // crossed retry (Stripe session minted → customer retries with
   // PromptPay, order re-stamped beam → then completes the still-open
   // Stripe session) would otherwise leave a Stripe payment_intent on
   // an order labelled beam — and the admin refund action dispatches on
   // providerName, guaranteeing a wrong-provider 4xx.
-  if ((order.providerName ?? "stripe") !== "stripe") {
+  // 0059: only for the capture that actually paid the order — a second
+  // payment recorded as unapplied must not relabel it.
+  if (
+    (order.providerName ?? "stripe") !== "stripe" &&
+    (paid.justPaid || paid.providerChargeId === verified.providerChargeId)
+  ) {
     await db
       .update(shopOrders)
       .set({ providerName: "stripe", updatedAt: new Date().toISOString() })

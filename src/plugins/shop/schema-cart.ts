@@ -444,6 +444,12 @@ export const shopPaymentTransactions = sqliteTable(
     // When the row reached a final state (succeeded / failed / …).
     processedAt: text("processed_at"),
     updatedAt: text("updated_at").notNull(),
+    // ── Unapplied money resolution (0059) ──
+    // An `unapplied` row is "refund due" until staff (or a matching
+    // gateway refund) resolve it.
+    resolvedAt: text("resolved_at"),
+    resolvedBy: text("resolved_by"),
+    resolutionNote: text("resolution_note"),
   },
   (t) => ({
     orderIdx: index("shop_payment_tx_order_idx").on(t.orderId, t.createdAt),
@@ -459,6 +465,58 @@ export const shopPaymentTransactions = sqliteTable(
   }),
 );
 
+// ─── Gateway event log (0059) ───────────────────────────────
+
+export const PAYMENT_EVENT_SOURCES = [
+  "webhook",
+  "poll",
+  "cron",
+  "admin",
+] as const;
+export const PAYMENT_EVENT_OUTCOMES = [
+  "settled",
+  "duplicate",
+  "refused",
+  "ignored",
+  "unmatched",
+  "failed",
+  "recorded",
+  "error",
+] as const;
+export type PaymentEventSource = (typeof PAYMENT_EVENT_SOURCES)[number];
+export type PaymentEventOutcome = (typeof PAYMENT_EVENT_OUTCOMES)[number];
+
+/**
+ * One row per gateway decision, with a PII-free copy of the payload.
+ * Kept 180 days (shop cron sweep). See payment-events.ts.
+ */
+export const shopPaymentEvents = sqliteTable(
+  "shop_payment_events",
+  {
+    id: text("id").primaryKey(),
+    provider: text("provider").notNull(),
+    source: text("source", { enum: PAYMENT_EVENT_SOURCES }).notNull(),
+    eventType: text("event_type"),
+    providerChargeId: text("provider_charge_id"),
+    reference: text("reference"),
+    amountSatang: integer("amount_satang"),
+    currency: text("currency"),
+    orderId: text("order_id").references(() => shopOrders.id, {
+      onDelete: "set null",
+    }),
+    transactionId: text("transaction_id"),
+    outcome: text("outcome", { enum: PAYMENT_EVENT_OUTCOMES }).notNull(),
+    detail: text("detail"),
+    payload: text("payload"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => ({
+    createdIdx: index("shop_payment_events_created_idx").on(t.createdAt),
+    chargeIdx: index("shop_payment_events_charge_idx").on(t.providerChargeId),
+    orderIdx: index("shop_payment_events_order_idx").on(t.orderId, t.createdAt),
+  }),
+);
+
 // ─── Type exports ───────────────────────────────────────────
 
 export type ShopCart = typeof shopCarts.$inferSelect;
@@ -470,6 +528,7 @@ export type ShopOrderItem = typeof shopOrderItems.$inferSelect;
 export type ShopOrderAdjustment = typeof shopOrderAdjustments.$inferSelect;
 export type ShopPaymentTransaction =
   typeof shopPaymentTransactions.$inferSelect;
+export type ShopPaymentEvent = typeof shopPaymentEvents.$inferSelect;
 
 /** Cart items with variant + product context for rendering. */
 export type ShopCartItemWithContext = ShopCartItem & {

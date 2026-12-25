@@ -683,6 +683,7 @@ export class BeamPaymentProvider implements PaymentProvider {
           amount: typeof body.amount === "number" ? body.amount : undefined,
           referenceId:
             typeof body.referenceId === "string" ? body.referenceId : undefined,
+          kind: "charge",
         };
       }
       // A payment-link id is not a charge id: Beam 404s it here.
@@ -718,9 +719,11 @@ export class BeamPaymentProvider implements PaymentProvider {
       typeof body.status === "string" ? body.status.toUpperCase() : "";
     const referenceId = body.order?.referenceId;
     if (isDeadBeamStatus(raw)) {
-      return { ok: true, status: "failed", referenceId };
+      return { ok: true, status: "failed", referenceId, kind: "link" };
     }
-    if (raw !== "PAID") return { ok: true, status: "pending", referenceId };
+    if (raw !== "PAID") {
+      return { ok: true, status: "pending", referenceId, kind: "link" };
+    }
 
     // PAID: find the settled charge behind the link.
     const list = await this.beamGet(
@@ -737,6 +740,7 @@ export class BeamPaymentProvider implements PaymentProvider {
       amount: paid?.amount ?? body.order?.netAmount,
       referenceId: paid?.referenceId ?? referenceId,
       chargeId: paid?.chargeId,
+      kind: "link",
     };
   }
 

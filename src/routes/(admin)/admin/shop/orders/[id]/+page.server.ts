@@ -36,6 +36,17 @@ import { track, buildEventContext } from "$lib/server/analytics/track";
 import { dispatchEvent } from "$lib/server/webhooks";
 import type { ContentProvider } from "$lib/server/content/types";
 import {
+  isRefundDue,
+  listOrderPayments,
+  resolveUnapplied,
+  unappliedSatang,
+} from "$plugins/shop/payment-ledger";
+import {
+  listOrderPaymentEvents,
+  logPaymentEvent,
+} from "$plugins/shop/payment-events";
+import * as m from "$lib/paraglide/messages";
+import {
   countOrdersByEmail,
   orderNeighbours,
 } from "$lib/server/shop/admin-orders";
@@ -77,6 +88,9 @@ export const load: PageServerLoad = async ({
     returns,
     fulfillment,
     refundableSatang,
+    payments,
+    paymentEvents,
+    unappliedOpen,
     neighbours,
     customerOrderCount,
   ] = await Promise.all([
@@ -87,6 +101,10 @@ export const load: PageServerLoad = async ({
     // means staff see the same number the server enforces, instead of
     // discovering the cap only when a refund is rejected.
     svc.refundableSatang(params.id),
+    // 0058/0059: payment attempts, unapplied money and gateway events.
+    listOrderPayments(env.DB, params.id),
+    listOrderPaymentEvents(env.DB, params.id, 30),
+    unappliedSatang(env.DB, params.id),
     orderNeighbours(orm, from, params.id),
     countOrdersByEmail(orm, order.email),
   ]);
@@ -114,6 +132,25 @@ export const load: PageServerLoad = async ({
     refundedSatang: order.totalSatang - refundableSatang,
     productByItemId,
     refundIdempotencyKey: nanoid(),
+    payments: payments.map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      provider: p.provider,
+      method: p.method,
+      providerRef: p.providerRef,
+      providerChargeId: p.providerChargeId,
+      reference: p.reference,
+      status: p.status,
+      amountSatang: p.amountSatang,
+      note: p.note,
+      createdAt: p.createdAt,
+      processedAt: p.processedAt,
+      resolvedAt: p.resolvedAt,
+      resolutionNote: p.resolutionNote,
+    })),
+    paymentEvents,
+    unappliedSatang: unappliedOpen,
+    refundDue: isRefundDue(unappliedOpen),
     from,
     neighbours,
     customerOrderCount,
@@ -204,6 +241,54 @@ async function resolveProductsForItems(
 }
 
 export const actions: Actions = {
+  /**
+   * 0059: mark an UNAPPLIED payment resolved (staff refunded it in the
+   * gateway dashboard, or settled it with the customer). Admin+ (the
+   * page's role), note required, audit-logged. Never touches the order's
+   * axes or refund ledger; idempotent (a second submit finds nothing).
+   */
+  resolveUnapplied: async ({ request, locals, platform, params }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "admin"))
+      return fail(403, { paymentError: "Forbidden" });
+    const env = platform?.env;
+    if (!env) throw error(503, "Platform not ready");
+    const form = await request.formData();
+    const txId = String(form.get("txId") ?? "").trim();
+    const note = String(form.get("note") ?? "").trim();
+    if (!note) {
+      return fail(400, { paymentError: m.shop_pay_resolve_note_required() });
+    }
+    const resolved = txId
+      ? await resolveUnapplied(env.DB, {
+          orderId: params.id,
+          txId,
+          by: locals.user.id,
+          note,
+        })
+      : false;
+    if (!resolved) {
+      return fail(404, { paymentError: m.shop_pay_resolve_not_found() });
+    }
+    await logAudit(
+      env.DB,
+      locals.user.id,
+      "order.payment_unapplied_resolved",
+      params.id,
+      { transactionId: txId, note: note.slice(0, 500) },
+    );
+    await logPaymentEvent(env.DB, {
+      provider: "admin",
+      source: "admin",
+      eventType: "unapplied.resolved",
+      orderId: params.id,
+      transactionId: txId,
+      outcome: "recorded",
+      detail: `resolved by staff: ${note}`,
+    });
+    return { paymentResolved: true };
+  },
+
   fulfil: async ({ request, locals, platform, params }) => {
     if (!locals.user) throw redirect(302, "/admin/login");
     if (!hasRole(locals.user, "admin"))

@@ -96,14 +96,17 @@ async function runSweep(ctx: SettleContext) {
     );
   }
 
-  // Housekeeping: stale rate-limit counters and back-in-stock signups
-  // that were never confirmed.
+  // Housekeeping: stale rate-limit counters, back-in-stock signups that
+  // were never confirmed, and payment events past their retention.
   try {
     const { pruneRateLimits } = await import("$lib/server/shop/rate-limit");
     const { pruneUnconfirmedBackInStock } =
       await import("$plugins/shop/back-in-stock");
     await pruneRateLimits(env.DB, now.getTime());
     await pruneUnconfirmedBackInStock(env.DB, now);
+    // 0059: gateway event log retention (180 days).
+    const { prunePaymentEvents } = await import("$plugins/shop/payment-events");
+    await prunePaymentEvents(env.DB, now);
   } catch (err) {
     // eslint-disable-next-line no-console
     console.warn(

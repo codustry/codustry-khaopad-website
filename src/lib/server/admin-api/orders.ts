@@ -32,7 +32,7 @@ import {
   shopOrders,
 } from "$plugins/shop/schema-cart";
 import { shopFulfillments } from "$plugins/shop/schema-operations";
-import { listSucceededPayments } from "$plugins/shop/payment-ledger";
+import { listMoneyRows } from "$plugins/shop/payment-ledger";
 import { shopOrderTaxLines } from "$plugins/shop/schema-shipping-tax";
 import { shopDiscountCodes } from "$plugins/shop/schema-discount";
 import { shopProductVariants } from "$plugins/shop/schema";
@@ -265,9 +265,9 @@ export async function serializeOrders(
         .from(shopOrderTaxLines)
         .where(inArray(shopOrderTaxLines.orderId, ids))
         .all(),
-      // 0058: payment ledger — only money that arrived (succeeded rows);
+      // Payment ledger: money that arrived (succeeded + unapplied rows);
       // pending and failed attempts are noise for an ERP.
-      listSucceededPayments(d1, ids),
+      listMoneyRows(d1, ids),
     ]);
 
   const variantIds = [
@@ -318,7 +318,14 @@ export async function serializeOrders(
     const oRefunds = refundsBy.get(o.id) ?? [];
     const oTax = taxBy.get(o.id) ?? [];
     const oPayments = paymentsBy.get(o.id) ?? [];
-    const paidLedger = oPayments.reduce((sum, p) => sum + p.amountSatang, 0);
+    const paidLedger = oPayments
+      .filter((p) => p.status === "succeeded")
+      .reduce((sum, p) => sum + p.amountSatang, 0);
+    // 0059: money that arrived but was not applied, not yet resolved —
+    // a refund-due liability for the ERP.
+    const unappliedOpen = oPayments
+      .filter((p) => p.status === "unapplied" && !p.resolvedAt)
+      .reduce((sum, p) => sum + p.amountSatang, 0);
     const inclusive = o.taxMode === "inclusive";
     // Refunds are stored negative in the ledger; the API reports them positive.
     const refunded = oRefunds.reduce((s, r) => s + Math.abs(r.amountSatang), 0);
@@ -406,6 +413,7 @@ export async function serializeOrders(
         // total_satang for an order paid once; net_paid_satang keeps
         // its meaning (total − refunded) for existing consumers.
         paid_satang: paidLedger,
+        unapplied_satang: unappliedOpen,
       },
       discount:
         o.discountCodeSnapshot || disc
@@ -467,6 +475,7 @@ export async function serializeOrders(
         settlement_ref: p.settlementRef ?? null,
         captured_at: p.processedAt ?? null,
         created_at: p.createdAt,
+        resolved_at: p.resolvedAt ?? null,
       })),
       fulfillments: (fulfilBy.get(o.id) ?? []).map((f) => ({
         id: f.id,

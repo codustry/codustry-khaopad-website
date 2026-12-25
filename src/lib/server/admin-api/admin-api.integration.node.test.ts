@@ -550,6 +550,7 @@ describe("orders", () => {
         settlement_ref: null,
         captured_at: "2026-12-25T04:12:09.000Z",
         created_at: "2026-12-25T04:10:00.000Z",
+        resolved_at: null,
       },
     ]);
     expect(res.body?.amounts).toMatchObject({
@@ -569,6 +570,64 @@ describe("orders", () => {
     });
     expect(list.body?.data[0].payments).toHaveLength(1);
     expect(list.body?.data[0].amounts.paid_satang).toBe(95000);
+  });
+
+  it("an unapplied capture is listed and counted in unapplied_satang until resolved (0059)", async () => {
+    seedVariant("var_a1", "SKU-A", 5);
+    seedOrder("o1", {
+      updatedAt: "2026-12-25T05:07:31.000Z",
+      financial: "cancelled",
+      status: "cancelled",
+    });
+    sqlite
+      .prepare(`UPDATE shop_orders SET paid_at = NULL WHERE id = 'o1'`)
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO shop_payment_transactions
+           (id, order_id, kind, provider, method, provider_ref, provider_charge_id,
+            reference, status, amount_satang, note, created_at, processed_at, updated_at)
+         VALUES ('ptx_u', 'o1', 'charge', 'beam', 'promptpay', 'chg_late', 'chg_late',
+            'KHP-o1', 'unapplied', 95000, 'paid after cancel',
+            '2026-12-25T04:12:00.000Z', '2026-12-25T05:07:31.000Z', '2026-12-25T05:07:31.000Z')`,
+      )
+      .run();
+    const key = seedKey(["orders:read"]);
+    const get = () =>
+      call(getOrderRoute, {
+        key,
+        path: "/api/v1/admin/orders/o1",
+        params: { id: "o1" },
+      });
+    const res = await get();
+    const fx = fixture("orders.get.refund-due.json");
+    expectSameKeys(res.body, fx);
+    expect(res.body?.financial_status).toBe("cancelled");
+    expect(res.body?.amounts).toMatchObject({
+      paid_satang: 0,
+      net_paid_satang: 0,
+      unapplied_satang: 95000,
+    });
+    expect(res.body?.payments).toEqual([
+      expect.objectContaining({
+        id: "ptx_u",
+        status: "unapplied",
+        amount_satang: 95000,
+        provider_charge_id: "chg_late",
+        resolved_at: null,
+      }),
+    ]);
+
+    sqlite
+      .prepare(
+        `UPDATE shop_payment_transactions SET resolved_at = '2026-12-26T00:00:00.000Z' WHERE id = 'ptx_u'`,
+      )
+      .run();
+    const after = await get();
+    expect(after.body?.amounts.unapplied_satang).toBe(0);
+    expect(after.body?.payments[0].resolved_at).toBe(
+      "2026-12-26T00:00:00.000Z",
+    );
   });
 
   it("404 for an unknown order", async () => {

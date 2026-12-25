@@ -49,9 +49,10 @@
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { formatAdminDate, formatDateTime, formatMoney } from '$lib/i18n/format';
 	import { CARRIERS, carrierLabel, trackingUrl } from '$plugins/shop/carriers';
-	import type { PageData } from './$types';
+	import type { PageData, ActionData } from './$types';
+	import PaymentsCard from './PaymentsCard.svelte';
 
-	let { data }: { data: PageData } = $props();
+	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const locale = getLocale();
 	const money = (satang: number) => formatMoney(satang, locale);
 
@@ -530,6 +531,13 @@
 					</div>
 				{/if}
 			</Card>
+
+			<PaymentsCard
+				payments={data.payments}
+				events={data.paymentEvents}
+				unappliedSatang={data.unappliedSatang}
+				error={form && 'paymentError' in form ? (form.paymentError as string) : null}
+			/>
 
 			{#if data.returns.length > 0}
 				<Card title={m.shop_order_returns()}>

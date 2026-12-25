@@ -97,6 +97,11 @@ export type ChargeStatusResult =
        * else (a payment link). Refunds need a real charge id.
        */
       chargeId?: string;
+      /**
+       * What the id turned out to be, when the provider can tell: a
+       * charge, or a payment link (whose settled charge is `chargeId`).
+       */
+      kind?: "charge" | "link";
     }
   | { ok: false; code: string; message: string };
 

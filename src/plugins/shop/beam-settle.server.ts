@@ -115,7 +115,13 @@ export async function settleBeamPayment(
   // (mirrors the Stripe route): a crossed retry can leave the
   // order stamped with the OTHER provider, and refunds dispatch on
   // providerName — mislabeling guarantees a wrong-provider 4xx.
-  if ((order.providerName ?? "beam") !== "beam") {
+  // Only for the capture that actually paid the order (0059): a second
+  // payment on an order another provider settled must not relabel it.
+  if (
+    (order.providerName ?? "beam") !== "beam" &&
+    (paid.justPaid ||
+      (providerChargeId !== "" && paid.providerChargeId === providerChargeId))
+  ) {
     await db
       .update(shopOrders)
       .set({ providerName: "beam", updatedAt: new Date().toISOString() })

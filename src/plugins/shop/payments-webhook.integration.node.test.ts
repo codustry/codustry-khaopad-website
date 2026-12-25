@@ -1765,7 +1765,7 @@ describe("payment ledger via webhooks, reconcile and /pay (0058)", () => {
     expect(orderRow("lg3").status).toBe("pending");
   });
 
-  it("an amount mismatch is refused: no ledger success, order pending", async () => {
+  it("an amount mismatch is not applied: no ledger success, order pending (0059: recorded as unapplied)", async () => {
     await pendingWithLink("lg4", "plink_lg4");
     const body = JSON.stringify({
       chargeId: "ch_lg4",
@@ -1775,7 +1775,10 @@ describe("payment ledger via webhooks, reconcile and /pay (0058)", () => {
       currency: "THB",
     });
     expect((await postBeamWebhook(body, "charge.succeeded")).status).toBe(200);
-    expect(ledger("lg4").map((r) => r.status)).toEqual(["pending"]);
+    expect(ledger("lg4").map((r) => [r.status, r.amount_satang])).toEqual([
+      ["pending", 25000],
+      ["unapplied", 100],
+    ]);
     expect(orderRow("lg4").financial_status).toBe("pending");
   });
 
@@ -1894,5 +1897,427 @@ describe("payment ledger via webhooks, reconcile and /pay (0058)", () => {
         amount_satang: 25000,
       }),
     ]);
+  });
+});
+
+// ─── Unapplied money + gateway event log (0059) ─────────────
+describe("unapplied money and the gateway event log (0059)", () => {
+  const tx = (orderId: string) =>
+    sqlite
+      .prepare(
+        `SELECT id, provider, provider_charge_id, status, amount_satang, resolved_at, note
+           FROM shop_payment_transactions WHERE order_id = ? ORDER BY created_at, rowid`,
+      )
+      .all(orderId) as Array<{
+      id: string;
+      provider: string;
+      provider_charge_id: string | null;
+      status: string;
+      amount_satang: number;
+      resolved_at: string | null;
+      note: string | null;
+    }>;
+  const events = (orderId: string) =>
+    sqlite
+      .prepare(
+        `SELECT source, outcome, detail, payload FROM shop_payment_events
+          WHERE order_id = ? ORDER BY created_at, rowid`,
+      )
+      .all(orderId) as Array<{
+      source: string;
+      outcome: string;
+      detail: string | null;
+      payload: string | null;
+    }>;
+  const succeeded = (id: string, chargeId: string, amount = 25000) =>
+    JSON.stringify({
+      chargeId,
+      referenceId: `KP-2026-${id}`,
+      status: "SUCCEEDED",
+      amount,
+      currency: "THB",
+      customer: { name: "Somchai", email: "buyer@example.com" },
+    });
+  const pendingOrder = (id: string, charge: string | null = null) =>
+    seedOrder(id, {
+      orderNumber: `KP-2026-${id}`,
+      status: "pending",
+      financialStatus: "pending",
+      providerChargeId: charge,
+    });
+  /** Beam API stub for the "same payment as the settled one?" lookup. */
+  const stubBeamApi = (
+    routes: Record<string, { status: number; body?: unknown }>,
+  ) => {
+    const spy = vi.fn(async (url: string) => {
+      const path = String(url).replace(/^https:\/\/[^/]+/, "");
+      const key = Object.keys(routes)
+        .sort((a, b) => b.length - a.length)
+        .find((k) => path.startsWith(k));
+      const r = key ? routes[key] : { status: 404 };
+      return {
+        ok: r.status >= 200 && r.status < 300,
+        status: r.status,
+        json: async () => r.body,
+        text: async () => JSON.stringify(r.body ?? ""),
+      };
+    });
+    vi.stubGlobal("fetch", spy);
+    return spy;
+  };
+
+  it("paid after cancel: recorded as unapplied, order stays cancelled, replay records nothing", async () => {
+    seedOrder("u1", {
+      orderNumber: "KP-2026-u1",
+      status: "cancelled",
+      financialStatus: "cancelled",
+      providerChargeId: "ch_u1",
+    });
+    const res = await postBeamWebhook(
+      succeeded("u1", "ch_u1"),
+      "charge.succeeded",
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ settled: false, unapplied: true });
+    expect(orderRow("u1")).toMatchObject({
+      status: "cancelled",
+      financial_status: "cancelled",
+    });
+    expect(tx("u1")).toEqual([
+      expect.objectContaining({
+        provider_charge_id: "ch_u1",
+        status: "unapplied",
+        amount_satang: 25000,
+        resolved_at: null,
+      }),
+    ]);
+    // Duplicate delivery: still one row, logged as a duplicate.
+    expect(
+      (await postBeamWebhook(succeeded("u1", "ch_u1"), "charge.succeeded"))
+        .status,
+    ).toBe(200);
+    expect(tx("u1")).toHaveLength(1);
+    expect(events("u1").map((e) => e.outcome)).toEqual([
+      "recorded",
+      "duplicate",
+    ]);
+    // The logged payload is PII-free.
+    const payload = events("u1")[0].payload ?? "";
+    expect(payload).toContain("ch_u1");
+    expect(payload).not.toContain("Somchai");
+    expect(payload).not.toContain("buyer@example.com");
+  });
+
+  it("wrong amount: unapplied, order stays payable; the correct payment then settles it", async () => {
+    pendingOrder("u2", "ch_u2_short");
+    expect(
+      (
+        await postBeamWebhook(
+          succeeded("u2", "ch_u2_short", 20000),
+          "charge.succeeded",
+        )
+      ).status,
+    ).toBe(200);
+    expect(orderRow("u2").financial_status).toBe("pending");
+    expect(tx("u2")).toEqual([
+      expect.objectContaining({
+        provider_charge_id: "ch_u2_short",
+        status: "unapplied",
+        amount_satang: 20000,
+      }),
+    ]);
+    expect(
+      (await postBeamWebhook(succeeded("u2", "ch_u2_ok"), "charge.succeeded"))
+        .status,
+    ).toBe(200);
+    expect(orderRow("u2").financial_status).toBe("paid");
+    expect(tx("u2").map((r) => [r.status, r.amount_satang])).toEqual([
+      ["unapplied", 20000],
+      ["succeeded", 25000],
+    ]);
+  });
+
+  it("second payment on a paid order (distinct charges): unapplied; order untouched", async () => {
+    pendingOrder("u3", null);
+    await new OrderService(d1).attachProviderCharge({
+      orderId: "u3",
+      providerChargeId: "ch_u3_qr",
+      providerName: "beam",
+      method: "promptpay",
+    });
+    expect(
+      (await postBeamWebhook(succeeded("u3", "ch_u3_qr"), "charge.succeeded"))
+        .status,
+    ).toBe(200);
+    // Beam says the stored id is a real charge → the new one is distinct.
+    stubBeamApi({
+      "/api/v1/charges/ch_u3_qr": {
+        status: 200,
+        body: { status: "SUCCEEDED", amount: 25000 },
+      },
+    });
+    const res = await postBeamWebhook(
+      succeeded("u3", "ch_u3_link"),
+      "charge.succeeded",
+    );
+    expect(res.status).toBe(200);
+    expect(orderRow("u3")).toMatchObject({
+      financial_status: "paid",
+      provider_charge_id: "ch_u3_qr",
+      provider_name: "beam",
+    });
+    expect(tx("u3").map((r) => [r.provider_charge_id, r.status])).toEqual([
+      ["ch_u3_qr", "succeeded"],
+      ["ch_u3_link", "unapplied"],
+    ]);
+  });
+
+  it("payment_link.paid then charge.succeeded for the SAME payment is a duplicate (charge id adopted)", async () => {
+    pendingOrder("u4", null);
+    await new OrderService(d1).attachProviderCharge({
+      orderId: "u4",
+      providerChargeId: "plink_u4",
+      providerName: "beam",
+    });
+    const linkPaid = JSON.stringify({
+      paymentLinkId: "plink_u4",
+      status: "PAID",
+      order: { netAmount: 25000, currency: "THB", referenceId: "KP-2026-u4" },
+    });
+    expect((await postBeamWebhook(linkPaid, "payment_link.paid")).status).toBe(
+      200,
+    );
+    expect(orderRow("u4").provider_charge_id).toBe("plink_u4");
+    stubBeamApi({
+      "/api/v1/payment-links/plink_u4": {
+        status: 200,
+        body: { status: "PAID", order: { netAmount: 25000 } },
+      },
+      "/api/v1/charges?sourceId=plink_u4": {
+        status: 200,
+        body: {
+          data: [{ chargeId: "ch_u4", status: "SUCCEEDED", amount: 25000 }],
+        },
+      },
+    });
+    expect(
+      (await postBeamWebhook(succeeded("u4", "ch_u4"), "charge.succeeded"))
+        .status,
+    ).toBe(200);
+    expect(tx("u4").map((r) => [r.provider_charge_id, r.status])).toEqual([
+      ["ch_u4", "succeeded"],
+    ]);
+    // Refunds now have the real charge id.
+    expect(orderRow("u4").provider_charge_id).toBe("ch_u4");
+    // And a redelivery is a plain duplicate (no Beam call needed).
+    const spy = stubBeamApi({});
+    expect(
+      (await postBeamWebhook(succeeded("u4", "ch_u4"), "charge.succeeded"))
+        .status,
+    ).toBe(200);
+    expect(spy).not.toHaveBeenCalled();
+    expect(tx("u4")).toHaveLength(1);
+  });
+
+  it("a capture on a paid order that cannot be classified (Beam down) is retried, never guessed", async () => {
+    pendingOrder("u5", null);
+    await new OrderService(d1).attachProviderCharge({
+      orderId: "u5",
+      providerChargeId: "plink_u5",
+      providerName: "beam",
+    });
+    await postBeamWebhook(
+      JSON.stringify({
+        paymentLinkId: "plink_u5",
+        status: "PAID",
+        order: { netAmount: 25000, referenceId: "KP-2026-u5" },
+      }),
+      "payment_link.paid",
+    );
+    stubBeamApi({ "/api/v1/": { status: 503 } });
+    const res = await postBeamWebhook(
+      succeeded("u5", "ch_u5"),
+      "charge.succeeded",
+    );
+    expect(res.status).toBe(503);
+    expect(tx("u5").map((r) => r.status)).toEqual(["succeeded"]);
+    expect(events("u5").at(-1)).toMatchObject({ outcome: "error" });
+  });
+
+  it("currency mismatch is refused and NOT booked (unit unknown)", async () => {
+    pendingOrder("u6", "ch_u6");
+    const body = JSON.stringify({
+      chargeId: "ch_u6",
+      referenceId: "KP-2026-u6",
+      status: "SUCCEEDED",
+      amount: 25000,
+      currency: "USD",
+    });
+    expect((await postBeamWebhook(body, "charge.succeeded")).status).toBe(200);
+    expect(tx("u6")).toHaveLength(0);
+    expect(orderRow("u6").financial_status).toBe("pending");
+    expect(events("u6")).toEqual([
+      expect.objectContaining({ outcome: "refused" }),
+    ]);
+  });
+
+  it("a Beam refund of the unapplied charge resolves it and leaves the order's refund ledger alone", async () => {
+    seedOrder("u7", {
+      orderNumber: "KP-2026-u7",
+      status: "cancelled",
+      financialStatus: "cancelled",
+      providerChargeId: "ch_u7",
+    });
+    await postBeamWebhook(succeeded("u7", "ch_u7"), "charge.succeeded");
+    const refund = JSON.stringify({
+      refundId: "rf_u7",
+      chargeId: "ch_u7",
+      referenceId: "KP-2026-u7",
+      amount: 25000,
+      status: "SUCCEEDED",
+    });
+    expect((await postBeamWebhook(refund, "refund.succeeded")).status).toBe(
+      200,
+    );
+    expect(tx("u7")[0].resolved_at).not.toBeNull();
+    expect(adjustmentRows("u7")).toHaveLength(0);
+    expect(orderRow("u7").financial_status).toBe("cancelled");
+  });
+
+  it("Stripe: a second completed session on a paid order is unapplied", async () => {
+    seedOrder("u8", {
+      orderNumber: "KP-2026-u8",
+      status: "paid",
+      financialStatus: "paid",
+      providerName: "stripe",
+      providerChargeId: "pi_first",
+    });
+    const body = JSON.stringify({
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_second",
+          payment_intent: "pi_second",
+          client_reference_id: "KP-2026-u8",
+          amount_total: 25000,
+          payment_status: "paid",
+        },
+      },
+    });
+    expect((await postStripeWebhook(body)).status).toBe(200);
+    expect((await postStripeWebhook(body)).status).toBe(200);
+    expect(tx("u8")).toEqual([
+      expect.objectContaining({
+        provider: "stripe",
+        provider_charge_id: "pi_second",
+        status: "unapplied",
+      }),
+    ]);
+    expect(orderRow("u8").provider_charge_id).toBe("pi_first");
+  });
+
+  it("reconcile: Beam reports the wrong amount → unapplied, order stays pending", async () => {
+    pendingOrder("u9", "ch_u9");
+    sqlite
+      .prepare(`UPDATE shop_orders SET created_at = ? WHERE id = 'u9'`)
+      .run(new Date().toISOString());
+    stubBeamApi({
+      "/api/v1/charges/ch_u9": {
+        status: 200,
+        body: { status: "SUCCEEDED", amount: 100, referenceId: "KP-2026-u9" },
+      },
+    });
+    const url = new URL("http://localhost/cron");
+    await reconcilePendingBeamOrders({
+      env: paymentsEnv() as unknown as App.Platform["env"],
+      content: contentStub,
+      url,
+      request: new Request(url),
+    });
+    expect(orderRow("u9").financial_status).toBe("pending");
+    expect(tx("u9")).toEqual([
+      expect.objectContaining({ status: "unapplied", amount_satang: 100 }),
+    ]);
+    expect(events("u9")).toEqual([
+      expect.objectContaining({ source: "cron", outcome: "recorded" }),
+    ]);
+  });
+
+  describe("admin resolve action", () => {
+    async function resolve(
+      role: string,
+      fields: Record<string, string>,
+      orderId = "r1",
+    ) {
+      const fd = new FormData();
+      for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+      const url = new URL(`http://localhost/admin/shop/orders/${orderId}`);
+      return adminOrderActions.resolveUnapplied({
+        request: new Request(url, { method: "POST", body: fd }),
+        url,
+        params: { id: orderId },
+        platform: { env: paymentsEnv() },
+        locals: {
+          user: { id: `${role}-1`, email: `${role}@example.com`, role },
+          content: contentStub,
+        },
+      } as unknown as Parameters<typeof adminOrderActions.resolveUnapplied>[0]);
+    }
+    const seedUnapplied = async () => {
+      seedOrder("r1", {
+        orderNumber: "KP-2026-r1",
+        status: "cancelled",
+        financialStatus: "cancelled",
+        providerChargeId: "ch_r1",
+      });
+      await postBeamWebhook(succeeded("r1", "ch_r1"), "charge.succeeded");
+      return tx("r1")[0].id;
+    };
+
+    it("needs admin, a note, and resolves once (audit-logged)", async () => {
+      const id = await seedUnapplied();
+      sqlite
+        .prepare(
+          `INSERT INTO users (id, name, email, email_verified, role, created_at, updated_at)
+           VALUES ('admin-1', 'Admin', 'admin@example.com', 1, 'admin', '2026-01-01', '2026-01-01')`,
+        )
+        .run();
+      const asEditor = (await resolve("editor", { txId: id, note: "x" })) as {
+        status?: number;
+      };
+      expect(asEditor.status).toBe(403);
+      const noNote = (await resolve("admin", { txId: id, note: " " })) as {
+        status?: number;
+      };
+      expect(noNote.status).toBe(400);
+      expect(tx("r1")[0].resolved_at).toBeNull();
+
+      expect(
+        await resolve("admin", { txId: id, note: "Refunded in Beam RF1" }),
+      ).toEqual({ paymentResolved: true });
+      expect(tx("r1")[0].resolved_at).not.toBeNull();
+      const audit = sqlite
+        .prepare(`SELECT action, entity_id FROM audit_log WHERE action = ?`)
+        .all("order.payment_unapplied_resolved");
+      expect(audit).toEqual([
+        { action: "order.payment_unapplied_resolved", entity_id: "r1" },
+      ]);
+      const again = (await resolve("admin", { txId: id, note: "again" })) as {
+        status?: number;
+      };
+      expect(again.status).toBe(404);
+    });
+
+    it("cannot resolve a row through another order's URL", async () => {
+      const id = await seedUnapplied();
+      seedOrder("other", { orderNumber: "KP-2026-other" });
+      const res = (await resolve(
+        "admin",
+        { txId: id, note: "wrong order" },
+        "other",
+      )) as { status?: number };
+      expect(res.status).toBe(404);
+      expect(tx("r1")[0].resolved_at).toBeNull();
+    });
   });
 });

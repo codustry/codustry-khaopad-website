@@ -607,6 +607,7 @@ export function buildPromotionFixtures(
       refunded_satang: 0,
       net_paid_satang: total,
       paid_satang: total,
+      unapplied_satang: 0,
     },
     discount: { code: "NY-7KQ2M9TA", kind: "gift_with_purchase", value: null },
     discounts: [
@@ -690,6 +691,7 @@ export function buildPromotionFixtures(
         settlement_ref: null,
         captured_at: "2026-12-25T10:12:00Z",
         created_at: "2026-12-25T10:05:00Z",
+        resolved_at: null,
       },
     ],
   };
