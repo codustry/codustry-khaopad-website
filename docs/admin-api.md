@@ -1,0 +1,176 @@
+# Admin API v1
+
+A JSON API for back-office integrations (POS, accounting, warehouse, AI
+assistants): read orders, products and stock; mark orders fulfilled; set
+stock counts. Base path: `/api/v1/admin`. Version: `2026-12-25`.
+
+The public content API (`/api/v1/articles`, …) is separate and unchanged.
+
+## Keys and scopes
+
+Create a key under **Admin → API keys** (super-admin). Pick only the
+scopes the integration needs. Send it as:
+
+```
+Authorization: Bearer kp_live_…
+```
+
+| Scope                | Grants                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `orders:read`        | `GET /orders`, `GET /orders/{id}`                                                                                       |
+| `customers:read`     | Adds customer data to order responses. Without it, `email`, `customer`, addresses and `tax_invoice_request` are `null`. |
+| `fulfillments:write` | `POST /orders/{id}/fulfillments`                                                                                        |
+| `products:read`      | `GET /products`, `GET /products/{id}`                                                                                   |
+| `inventory:read`     | `GET /inventory`                                                                                                        |
+| `inventory:write`    | `PUT /inventory/{sku}`, `PUT /inventory`                                                                                |
+| `orders:write`       | Reserved.                                                                                                               |
+| `products:write`     | Reserved for product editing (used by the MCP server).                                                                  |
+
+Each scope grants exactly itself: `inventory:write` does not imply
+`inventory:read`. The content wildcard `*:read` covers only the content
+read scopes. It never grants an admin scope or a write scope
+(`articles:write`, `pages:write`, `products:write`), so existing content
+keys gain no new access. Scope names are stable: new ones are added,
+existing ones are never renamed.
+
+## Requests and responses
+
+- JSON in and out. Every response has a `Request-Id` header.
+- Errors: `{ "error": { "code", "message", "request_id", "details" } }`.
+
+| Status | Codes                                                                                                      |
+| ------ | ---------------------------------------------------------------------------------------------------------- |
+| 400    | `invalid_request` (`details.param`, `details.field`, or `details.header` for a missing Idempotency-Key)    |
+| 401    | `missing_key`, `invalid_key`, `key_revoked`, `key_expired`                                                 |
+| 403    | `insufficient_scope` (`details.required`)                                                                  |
+| 404    | `not_found`, `sku_not_found`                                                                               |
+| 409    | `not_tracked`, `conflict` (e.g. fulfilling an unpaid order, or the same Idempotency-Key still in progress) |
+| 413    | `too_large` (body over 256 KB or more than 100 bulk items)                                                 |
+| 422    | `idempotency_key_reused`                                                                                   |
+| 429    | `rate_limited`                                                                                             |
+
+### Rate limit
+
+120 requests per minute per key. Every response carries
+`RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (seconds).
+A 429 adds `Retry-After`.
+
+### Idempotency
+
+`POST` and `PUT` require an `Idempotency-Key` header (any string up to
+255 characters; a UUID is ideal). Retrying with the same key and the same
+body within 24 hours returns the stored response with
+`Idempotent-Replayed: true` and does nothing else. The same key with a
+different body is refused with 422. Server errors (5xx) are not stored,
+so a retry runs again.
+
+### Pagination
+
+List endpoints return `{ "data": [...], "has_more": bool, "next_cursor": string | null }`.
+
+- `limit`: 1–100, default 50.
+- Without `updated_since`: newest first, for browsing.
+- With `updated_since=<ISO-8601>`: rows with `updated_at >= updated_since`,
+  oldest first, ties broken by id. Use this to sync: store the
+  `updated_at` of the last row you processed, re-query from it, and skip
+  ids you already have.
+- Pass `next_cursor` back as `cursor` with the same other parameters.
+
+## Endpoints
+
+### `GET /orders`
+
+Filters: `updated_since`, `financial_status` (comma list of `pending`,
+`paid`, `partially_refunded`, `refunded`, `cancelled`), `channel` (comma
+list; prefix with `-` to exclude, e.g. `channel=-tonbab_pos`).
+
+### `GET /orders/{id}`
+
+`{id}` is the order id or its order number (`KHP-…`). Money is integer
+satang, copied from the order as it was charged. Refund amounts are
+positive. `tax_invoice_request` is present when the buyer gave a tax ID at
+checkout.
+
+### `POST /orders/{id}/fulfillments`
+
+```json
+{
+  "carrier": "kerry",
+  "tracking_number": "KEX123",
+  "line_ids": null,
+  "notify_customer": true,
+  "external_ref": "wms:SHP-91"
+}
+```
+
+Marks a paid order fulfilled (all lines: `line_ids` must be `null`),
+records the carrier and tracking number, emits `order.fulfilled` and, if
+`notify_customer` is not `false`, sends the shipped email. Returns 201
+with the order. If the order is already fulfilled, returns 200 with the
+order and changes nothing. An unpaid order is 409.
+
+### `GET /products`, `GET /products/{id}`
+
+Filters: `updated_since`, `status` (`draft`, `active`, `archived`), `sku`.
+`{id}` is the product id or handle. Variants are embedded with their
+stock at the default location.
+
+### `GET /inventory`
+
+Stock per SKU at the default location. Filters: `updated_since`, `sku`
+(comma list, at most 100).
+
+### `PUT /inventory/{sku}`
+
+```json
+{
+  "on_hand": 40,
+  "observed_at": "2026-12-25T06:00:00Z",
+  "source_ref": "wms:mv_8812"
+}
+```
+
+Sets the **absolute** on-hand count (not a delta). `reserved` is left
+alone, so `available = on_hand − reserved`. When `observed_at` is sent,
+the newest observation wins: a request older than the last applied one
+returns 200 with `"applied": false, "reason": "stale_observed_at"`, so a
+delayed retry can't roll stock back. Unknown SKU: 404 `sku_not_found`.
+Stock not tracked for that variant: 409 `not_tracked`.
+
+A change writes an audit-log entry and emits `inventory.adjusted`, with
+`origin.api_key_id` set to the calling key so an integration can skip its
+own echo. An increase triggers back-in-stock emails.
+
+### `PUT /inventory`
+
+```json
+{
+  "items": [
+    { "sku": "A", "on_hand": 4 },
+    { "sku": "B", "on_hand": 0, "observed_at": "…" }
+  ]
+}
+```
+
+Up to 100 items, applied in order. Returns
+`{ "results": [{ "sku", "applied", "reason?", "error?": { "code", "message" } }] }`.
+One bad item never fails the rest.
+
+## Reusing the logic
+
+Route files are thin. The behaviour lives in `src/lib/server/admin-api/`,
+so another surface (an MCP server, a connector, a CLI) can call the same
+functions:
+
+| Module            | What it holds                                                                  |
+| ----------------- | ------------------------------------------------------------------------------ |
+| `core.ts`         | `adminApi()` wrapper: key auth, rate limit, scope check, body limits, errors   |
+| `idempotency.ts`  | `withIdempotency()` store and replay                                           |
+| `pagination.ts`   | `parseListParams()`, cursor encode/decode, keyset `cursorWhere()`              |
+| `orders.ts`       | `listOrders()`, `getOrderRow()`, `serializeOrders()`                           |
+| `fulfillments.ts` | `parseFulfilBody()`, `fulfilOrder()`                                           |
+| `catalog.ts`      | `listProducts()`, `getProduct()`, `listInventory()`, `setOnHand()`             |
+| `stock.ts`        | `applyStock()`, `applyStockBulk()` (setOnHand + audit, webhook, back-in-stock) |
+
+Scope names and `scopeAllows()` are in `src/lib/api-scopes.ts`. Response
+shapes are pinned by the fixtures in `contracts/connectors/fixtures/`.

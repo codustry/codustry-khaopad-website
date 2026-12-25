@@ -946,8 +946,8 @@ export interface WebhookDeliveryRecord {
  * the v2.0 default; finer-grained scopes can grow without a schema
  * change because we store them as JSON.
  */
-export type ApiKeyScope =
-  "articles:read" | "categories:read" | "tags:read" | "pages:read" | "*:read";
+export type { ApiKeyScope } from "$lib/api-scopes";
+import type { ApiKeyScope } from "$lib/api-scopes";
 
 export interface ApiKeyRecord {
   id: string;

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  index,
   sqliteTable,
   text,
   integer,
@@ -779,6 +780,32 @@ export const apiKeys = sqliteTable("api_keys", {
     .notNull()
     .$defaultFn(() => new Date().toISOString()),
 });
+
+// ─── Admin API idempotency (connectors phase 1) ─────────────
+//
+// One row per (API key, Idempotency-Key) for POST/PUT calls on
+// /api/v1/admin/*. A retry with the same key and the same request body
+// within 24 hours replays the stored response; the same key with a
+// different body is refused. Rows older than 24 hours are swept.
+
+export const apiIdempotencyKeys = sqliteTable(
+  "api_idempotency_keys",
+  {
+    apiKeyId: text("api_key_id").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    method: text("method").notNull(),
+    path: text("path").notNull(),
+    /** SHA-256 hex of method + path + raw body. */
+    requestHash: text("request_hash").notNull(),
+    status: integer("status").notNull(),
+    responseBody: text("response_body").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.apiKeyId, t.idempotencyKey] }),
+    createdIdx: index("api_idempotency_keys_created_at_idx").on(t.createdAt),
+  }),
+);
 
 // ─── Customer saved addresses (v3.17 D1) ─────────────────
 // Saved shipping addresses for passwordless customer accounts. The
