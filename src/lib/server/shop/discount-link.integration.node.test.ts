@@ -12,10 +12,7 @@ import {
   safeRedirectPath,
   winningAutomaticDiscount,
 } from "./discount-link";
-import {
-  addRedeemCodes,
-  createDiscount,
-} from "$plugins/shop/discount-service";
+import { addRedeemCodes, createDiscount } from "$plugins/shop/discount-service";
 import { SHOP_RATE_LIMITS, isRateLimited, rateLimitStore } from "./rate-limit";
 import { GET as discountRouteGET } from "../../../routes/(www)/discount/[code]/+server";
 
@@ -366,7 +363,12 @@ describe("applying a pending code to the cart", () => {
       );
       expect(await winningAutomaticDiscount(db, small, 20000, null)).toBeNull();
       expect(discountedSubtotal(20000, small, null)).toBe(19000);
-      const tie = { code: "X", ok: true as const, amountSatang: 1500, freeShipping: false };
+      const tie = {
+        code: "X",
+        ok: true as const,
+        amountSatang: 1500,
+        freeShipping: false,
+      };
       expect(await winningAutomaticDiscount(db, tie, 30000, null)).toBeNull();
     });
   });
