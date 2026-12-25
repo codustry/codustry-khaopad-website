@@ -35,6 +35,53 @@
     "kind": "gift_with_purchase",
     "value": null
   },
+  "discounts": [
+    {
+      "id": "odc_1",
+      "discount_id": "dsc_9f2",
+      "external_id": "prm_01JGWP",
+      "code": "NY-7KQ2M9TA",
+      "code_external_ref": "pcd_1",
+      "title": "Free mini with ฿1,500",
+      "type": "gift_with_purchase",
+      "class": "product",
+      "value": null,
+      "amount_satang": 35000,
+      "campaign_id": "cmp_newyear"
+    },
+    {
+      "id": "odc_2",
+      "discount_id": "dsc_auto10",
+      "external_id": null,
+      "code": null,
+      "code_external_ref": null,
+      "title": "10% off everything",
+      "type": "amount_off_order",
+      "class": "order",
+      "value": {
+        "kind": "percent",
+        "percent": 10,
+        "fixed_satang": null,
+        "applies_on_each_item": false,
+        "max_discount_satang": null
+      },
+      "amount_satang": 21900,
+      "campaign_id": null
+    },
+    {
+      "id": "odc_3",
+      "discount_id": "dsc_ship",
+      "external_id": null,
+      "code": null,
+      "code_external_ref": null,
+      "title": "Free shipping over ฿1,000",
+      "type": "free_shipping",
+      "class": "shipping",
+      "value": null,
+      "amount_satang": 5000,
+      "campaign_id": null
+    }
+  ],
   "attribution": {
     "first_touch": {
       "channel": "paid_social",
@@ -185,52 +232,5 @@
   "fulfilled_at": null,
   "delivered_at": null,
   "cancelled_at": null,
-  "refunded_at": null,
-  "discounts": [
-    {
-      "id": "odc_1",
-      "discount_id": "dsc_9f2",
-      "external_id": "prm_01JGWP",
-      "code": "NY-7KQ2M9TA",
-      "code_external_ref": "pcd_1",
-      "title": "Free mini with ฿1,500",
-      "type": "gift_with_purchase",
-      "class": "product",
-      "value": null,
-      "amount_satang": 35000,
-      "campaign_id": "cmp_newyear"
-    },
-    {
-      "id": "odc_2",
-      "discount_id": "dsc_auto10",
-      "external_id": null,
-      "code": null,
-      "code_external_ref": null,
-      "title": "10% off everything",
-      "type": "amount_off_order",
-      "class": "order",
-      "value": {
-        "kind": "percent",
-        "percent": 10,
-        "fixed_satang": null,
-        "applies_on_each_item": false,
-        "max_discount_satang": null
-      },
-      "amount_satang": 21900,
-      "campaign_id": null
-    },
-    {
-      "id": "odc_3",
-      "discount_id": "dsc_ship",
-      "external_id": null,
-      "code": null,
-      "code_external_ref": null,
-      "title": "Free shipping over ฿1,000",
-      "type": "free_shipping",
-      "class": "shipping",
-      "value": null,
-      "amount_satang": 5000,
-      "campaign_id": null
-    }
-  ]
+  "refunded_at": null
 }

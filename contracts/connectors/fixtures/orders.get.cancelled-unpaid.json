@@ -20,6 +20,7 @@
     "subtotal_satang": 219000,
     "discount_satang": 21900,
     "shipping_satang": 5000,
+    "shipping_discount_satang": 0,
     "tax_satang": 0,
     "tax_included_satang": 13221,
     "total_satang": 202100,
@@ -34,6 +35,24 @@
     "kind": "percentage",
     "value": 10
   },
+  "discounts": [
+    {
+      "id": "odl_ord_Pq1x5",
+      "discount_id": "dsc_xmas10",
+      "external_id": null,
+      "code": "XMAS10",
+      "code_external_ref": null,
+      "title": "10% off for Christmas",
+      "type": "amount_off_order",
+      "class": "order",
+      "value": {
+        "kind": "percent",
+        "percent": 10
+      },
+      "amount_satang": 21900,
+      "campaign_id": null
+    }
+  ],
   "attribution": null,
   "lines": [
     {
@@ -45,6 +64,13 @@
       "unit_price_satang": 45000,
       "line_subtotal_satang": 90000,
       "discount_allocated_satang": 9000,
+      "discount_allocations": [
+        {
+          "order_discount_id": "odl_ord_Pq1x5",
+          "amount_satang": 9000
+        }
+      ],
+      "is_gift": false,
       "line_tax_satang": 5299,
       "taxable": true,
       "requires_shipping": true
@@ -58,6 +84,13 @@
       "unit_price_satang": 129000,
       "line_subtotal_satang": 129000,
       "discount_allocated_satang": 12900,
+      "discount_allocations": [
+        {
+          "order_discount_id": "odl_ord_Pq1x5",
+          "amount_satang": 12900
+        }
+      ],
+      "is_gift": false,
       "line_tax_satang": 7595,
       "taxable": true,
       "requires_shipping": true
@@ -84,7 +117,8 @@
       "country": "TH",
       "phone": "+66812345678"
     },
-    "tax_satang": 327
+    "tax_satang": 327,
+    "discount_satang": 0
   },
   "billing_address": null,
   "tax_invoice_request": null,
