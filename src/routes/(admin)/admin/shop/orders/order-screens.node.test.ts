@@ -62,8 +62,12 @@ describe("orders list", () => {
 
   it("surfaces refund due: a tab and a badge on the row and phone card", () => {
     expect(list).toContain("value: 'refund_due'");
-    expect(list).toMatch(/snippet fulfillmentCell[\s\S]*?@render refundDueBadge\(order\)/);
-    expect(list).toMatch(/snippet mobileCard[\s\S]*?@render refundDueBadge\(order\)/);
+    expect(list).toMatch(
+      /snippet fulfillmentCell[\s\S]*?@render refundDueBadge\(order\)/,
+    );
+    expect(list).toMatch(
+      /snippet mobileCard[\s\S]*?@render refundDueBadge\(order\)/,
+    );
     expect(list).toMatch(/order\.refundDueSatang > 0/);
   });
 });

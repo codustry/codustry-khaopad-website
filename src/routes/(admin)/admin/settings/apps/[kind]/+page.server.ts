@@ -135,7 +135,8 @@ export const actions: Actions = {
   },
 
   productSync: async ({ request, locals, platform, params }) => {
-    if (params.kind !== "tonbab") return fail(404, { error: m.admin_apps_err_not_supported() });
+    if (params.kind !== "tonbab")
+      return fail(404, { error: m.admin_apps_err_not_supported() });
     const { env, install, user } = await loadInstall(
       locals,
       platform,

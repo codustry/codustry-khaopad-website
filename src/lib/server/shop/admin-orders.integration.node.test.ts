@@ -75,11 +75,20 @@ describe("orders index: refund due", () => {
   });
 
   it("carries the amount due on each row so the list can badge it", async () => {
-    const rows = await listOrderRows(db, parseOrderListQuery(new URLSearchParams()), {
-      limit: 50,
-      offset: 0,
-    });
+    const rows = await listOrderRows(
+      db,
+      parseOrderListQuery(new URLSearchParams()),
+      {
+        limit: 50,
+        offset: 0,
+      },
+    );
     const due = Object.fromEntries(rows.map((r) => [r.id, r.refundDueSatang]));
-    expect(due).toEqual({ o_due: 210230, o_resolved: 0, o_cancel: 0, o_paid: 0 });
+    expect(due).toEqual({
+      o_due: 210230,
+      o_resolved: 0,
+      o_cancel: 0,
+      o_paid: 0,
+    });
   });
 });

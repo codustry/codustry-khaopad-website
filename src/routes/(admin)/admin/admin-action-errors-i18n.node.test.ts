@@ -66,7 +66,8 @@ describe("admin action errors are translated", () => {
       expect(th[k], k).not.toBe(en[k]);
       expect(th[k], k).toMatch(/[฀-๿]/);
       // Same placeholders in both languages.
-      const vars = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+      const vars = (s: string) =>
+        [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
       expect(vars(th[k]), k).toEqual(vars(en[k]));
     }
   });
