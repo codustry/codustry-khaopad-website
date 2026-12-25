@@ -548,6 +548,26 @@ export const searchLog = sqliteTable("search_log", {
     .$defaultFn(() => new Date().toISOString()),
 });
 
+// ─── Search synonyms (0050) ──────────────────────────────
+// Admin-managed groups of interchangeable search terms ("น้ำหอม",
+// "perfume", "fragrance"). Storefront product and article search expand
+// a query with every other term of a matching group. Pure helpers in
+// $lib/search/synonyms; data access in $lib/server/search/synonyms.
+
+export const searchSynonyms = sqliteTable("search_synonyms", {
+  id: text("id").primaryKey(),
+  /** JSON array of terms, normalised by parseSynonymTerms(). */
+  terms: text("terms").notNull(),
+  createdAt: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+  updatedAt: text("updated_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
+export type SearchSynonymRow = typeof searchSynonyms.$inferSelect;
+
 // ─── Forms (v2.0a) ───────────────────────────────────────
 // Editor builds a small form (contact, lead capture, RSVP, etc.) by
 // declaring a list of fields as JSON. Public visitors submit; rows
@@ -692,6 +712,21 @@ export const webhooks = sqliteTable("webhooks", {
   /** JSON array of event names this webhook subscribes to. */
   events: text("events").notNull(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  /**
+   * Body format (connectors phase 1). `legacy`: `{ eventId, event,
+   * deliveredAt, data }` with the full payload. `event_v1`: the thin,
+   * versioned event of the connector contract, `{ id, type, created_at,
+   * api_version, data }`; receivers fetch the full record.
+   */
+  format: text("format", { enum: ["legacy", "event_v1"] })
+    .notNull()
+    .default("legacy"),
+  /**
+   * Set when a connector owns this subscription. Events that connector
+   * caused (`origin_connector`) are never sent back to it, and
+   * disconnecting it deletes the subscription.
+   */
+  connectorId: text("connector_id"),
   createdBy: text("created_by").references(() => users.id, {
     onDelete: "set null",
   }),

@@ -268,11 +268,17 @@
 {/snippet}
 
 {#snippet adjustCell(variant: Variant)}
-	<form method="POST" action="?/adjustInventory" use:enhance class="flex gap-1">
-		<input type="hidden" name="variantId" value={variant.id} />
-		<Input type="number" name="delta" placeholder="±N" class="h-8 w-20 text-xs" />
-		<Button type="submit" size="sm" variant="outline">{m.shop_admin_apply()}</Button>
-	</form>
+	{#if data.stockOwner && variant.sku}
+		<span class="text-xs text-muted-foreground">
+			{m.admin_apps_stock_managed_in({ name: data.stockOwner })}
+		</span>
+	{:else}
+		<form method="POST" action="?/adjustInventory" use:enhance class="flex gap-1">
+			<input type="hidden" name="variantId" value={variant.id} />
+			<Input type="number" name="delta" placeholder="±N" class="h-8 w-20 text-xs" />
+			<Button type="submit" size="sm" variant="outline">{m.shop_admin_apply()}</Button>
+		</form>
+	{/if}
 {/snippet}
 
 <PageShell>

@@ -41,9 +41,11 @@ import type {
   WebhookDeliveryRecord,
   WebhookDeliveryStatus,
   WebhookEvent,
+  WebhookFormat,
   WebhookRecord,
 } from "$lib/server/content/types";
 import { validateWebhookUrl } from "./url";
+import { eventV1Body, originConnectorOf } from "./event-v1";
 import { KHAOPAD_SIGNATURE_HEADER, signatureHeaderV2 } from "./signature";
 import { classifyResponse, nextState, type AttemptOutcome } from "./policy";
 
@@ -127,18 +129,45 @@ export async function dispatchEvent(
   } catch {
     return 0;
   }
+  // No echo: an event a connector caused is never sent back to it.
+  const origin = originConnectorOf(opts.payload);
+  webhooks = webhooks.filter(
+    (wh) => !(wh.connectorId && wh.connectorId === origin),
+  );
   if (webhooks.length > 0) {
-    const eventId = opts.eventId ?? crypto.randomUUID();
-    const body = JSON.stringify({
-      eventId,
-      event: opts.event,
-      deliveredAt: new Date().toISOString(),
-      data: opts.payload,
-    });
+    const eventId =
+      opts.eventId ?? `evt_${crypto.randomUUID().replace(/-/g, "")}`;
+    const createdAt = new Date().toISOString();
+    const bodies = new Map<string, string>();
+    const bodyFor = (format: WebhookFormat) => {
+      let b = bodies.get(format);
+      if (!b) {
+        b = JSON.stringify(
+          format === "event_v1"
+            ? eventV1Body(opts.event, eventId, createdAt, opts.payload)
+            : {
+                eventId,
+                event: opts.event,
+                deliveredAt: createdAt,
+                data: opts.payload,
+              },
+        );
+        bodies.set(format, b);
+      }
+      return b;
+    };
     // Fan out in parallel — webhooks are independent; one slow receiver
     // shouldn't block others.
     await Promise.all(
-      webhooks.map((wh) => deliverNew(content, wh, opts.event, eventId, body)),
+      webhooks.map((wh) =>
+        deliverNew(
+          content,
+          wh,
+          opts.event,
+          eventId,
+          bodyFor(wh.format ?? "legacy"),
+        ),
+      ),
     );
   }
   // Piggyback a few due retries, so retries still happen on a site that
@@ -149,6 +178,26 @@ export async function dispatchEvent(
     // ignore: the sweep endpoint retries them later
   }
   return webhooks.length;
+}
+
+/**
+ * Send one event to one webhook (e.g. a connector's `ping` after
+ * pairing), with the same durable delivery and retries as a fan-out.
+ */
+export async function deliverToWebhook(
+  content: ContentProvider,
+  webhook: WebhookRecord,
+  event: WebhookEvent,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const eventId = `evt_${crypto.randomUUID().replace(/-/g, "")}`;
+  const createdAt = new Date().toISOString();
+  const body = JSON.stringify(
+    (webhook.format ?? "legacy") === "event_v1"
+      ? eventV1Body(event, eventId, createdAt, payload)
+      : { eventId, event, deliveredAt: createdAt, data: payload },
+  );
+  await deliverNew(content, webhook, event, eventId, body);
 }
 
 async function deliverNew(

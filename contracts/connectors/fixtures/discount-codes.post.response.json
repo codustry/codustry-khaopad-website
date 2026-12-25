@@ -1,0 +1,31 @@
+{
+  "results": [
+    {
+      "external_ref": "pcd_1",
+      "code": "NY-7KQ2M9TA",
+      "result": "created",
+      "id": "rc_a1"
+    },
+    {
+      "external_ref": "pcd_2",
+      "code": "NY-XH3PRW8C",
+      "result": "created",
+      "id": "rc_a2"
+    },
+    {
+      "external_ref": "pcd_3",
+      "code": "NY-7KQ2M9TA",
+      "result": "code_taken",
+      "error": {
+        "code": "code_taken",
+        "message": "Another code already uses this text."
+      }
+    },
+    {
+      "external_ref": "pcd_4",
+      "code": "NY-4M8RT2WQ",
+      "result": "exists",
+      "id": "rc_a0"
+    }
+  ]
+}

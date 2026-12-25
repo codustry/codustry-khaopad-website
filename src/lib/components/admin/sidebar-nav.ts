@@ -23,6 +23,8 @@ import {
   Blocks,
   UserCircle,
   TrendingUp,
+  Search,
+  Package,
 } from "@lucide/svelte";
 import * as m from "$lib/paraglide/messages";
 import { isPluginEnabled } from "$lib/plugins/optional";
@@ -42,6 +44,17 @@ export type NavItem = {
    * hiding the Shop group.
    */
   plugin?: string;
+  /**
+   * Other paths this entry stands for. The entry lights up on them too,
+   * e.g. "Categories & tags" on /admin/tags (one entry, two tab routes).
+   */
+  aliases?: ReadonlyArray<Pathname>;
+  /**
+   * `false` keeps the item in the registry (⌘K finds it) but out of the
+   * sidebar and the mobile tab bar, because another entry already
+   * covers it (Tags → "Categories & tags").
+   */
+  inSidebar?: false;
 };
 
 export type NavGroup = {
@@ -352,6 +365,105 @@ export function isPinnedNavHref(href: string): boolean {
   return href === "/admin/settings" || href === "/admin/profile";
 }
 
+/**
+ * The "admin" group (users, content model, integrations, audit…) is not
+ * rendered in the sidebar: its items are the cards of the Settings hub,
+ * reached from the pinned Settings entry. They stay in the registry, so
+ * ⌘K finds them and plugins can still add items to the group.
+ */
+export function isSettingsHubGroup(groupId: string): boolean {
+  return groupId === "admin";
+}
+
+/** Settings hub section for an item of the settings-hub group. */
+export type SettingsHubSection =
+  "people" | "content_model" | "integrations" | "security" | "more";
+
+/**
+ * Is `item` the current page? Exact match or an alias wins; otherwise
+ * the item counts as a section root (/admin/articles stays lit on
+ * /admin/articles/new) unless a more specific item owns the sub-path
+ * (Settings vs Credentials at /admin/settings/secrets).
+ */
+export function isNavItemActive(
+  currentPath: string,
+  item: Pick<NavItem, "href" | "aliases">,
+  allItems: ReadonlyArray<Pick<NavItem, "href">>,
+): boolean {
+  const roots = [item.href, ...(item.aliases ?? [])];
+  for (const root of roots) {
+    if (currentPath === root) return true;
+  }
+  return roots.some(
+    (root) =>
+      currentPath.startsWith(root + "/") &&
+      !allItems.some(
+        (it) =>
+          it.href !== root &&
+          it.href.startsWith(root + "/") &&
+          (currentPath === it.href || currentPath.startsWith(it.href + "/")),
+      ),
+  );
+}
+
+/**
+ * Mobile tab bar destinations, in priority order. The bar shows the
+ * first four the user can see (role and plugin gating already applied
+ * by the caller), then "More". With the shop on that is Home · Orders ·
+ * Products · Articles; without it Home · Articles · Pages · Media.
+ */
+function mobileTabCandidates(): ReadonlyArray<string> {
+  // A function, not a module-level const: see the TDZ notes on
+  // `_registry` — nothing at module scope may be read before this
+  // module's body has run.
+  return [
+    "/admin/dashboard",
+    "/admin/shop/orders",
+    "/admin/shop/products",
+    "/admin/articles",
+    "/admin/pages",
+    "/admin/media",
+  ];
+}
+
+export function mobileTabItems(
+  visibleItems: ReadonlyArray<NavItem>,
+  max = 4,
+): NavItem[] {
+  const byHref = new Map(visibleItems.map((it) => [it.href as string, it]));
+  return mobileTabCandidates()
+    .map((href) => byHref.get(href))
+    .filter((it): it is NavItem => it !== undefined)
+    .slice(0, max);
+}
+
+/**
+ * Create shortcuts shown at the top of the phone drawer ("More"). Same
+ * role rules as the screens they open; New product needs the shop.
+ */
+export function quickCreateItems(): ReadonlyArray<NavItem> {
+  return [
+    {
+      href: "/admin/articles/new",
+      label: m.cms_quick_new_article,
+      icon: FileText,
+    },
+    {
+      href: "/admin/pages/new",
+      label: m.admin_quick_new_page,
+      icon: FilePlus,
+      roles: ["super_admin", "admin", "editor"],
+    },
+    {
+      href: "/admin/shop/products/new",
+      label: m.shop_admin_new_product,
+      icon: Package,
+      roles: ["super_admin", "admin", "editor"],
+      plugin: "shop",
+    },
+  ];
+}
+
 /** Order for the Shop plugin group: between Content and Site. */
 export function shopGroupOrder(): number {
   return 30;
@@ -386,6 +498,13 @@ registerNavGroup({
     },
     { href: "/admin/media", label: m.cms_media, icon: ImageIcon },
     {
+      href: "/admin/categories",
+      label: m.admin_nav_categories_tags,
+      icon: Folder,
+      aliases: ["/admin/tags"],
+    },
+    { href: "/admin/tags", label: m.cms_tags, icon: Tag, inSidebar: false },
+    {
       href: "/admin/comments",
       label: m.cms_comments,
       icon: MessageSquare,
@@ -417,8 +536,6 @@ registerNavGroup({
       icon: Puzzle,
       roles: ["super_admin", "admin", "editor"],
     },
-    { href: "/admin/categories", label: m.cms_categories, icon: Folder },
-    { href: "/admin/tags", label: m.cms_tags, icon: Tag },
     {
       href: "/admin/subscribers",
       label: m.cms_subscribers,
@@ -470,6 +587,14 @@ registerNavGroup({
       href: "/admin/api-keys",
       label: m.cms_api_keys,
       icon: KeyRound,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // Search synonyms (0050): term groups that widen storefront
+      // product and article search. Same gate as site settings.
+      href: "/admin/settings/search",
+      label: m.admin_synonyms_title,
+      icon: Search,
       roles: ["super_admin", "admin"],
     },
     {
@@ -549,4 +674,25 @@ export const navGroups = new Proxy([] as NavGroup[], {
 // is imported by Sidebar.svelte (a browser component) — which was the
 // original bug fix: plugin registrations that only ran server-side
 // vanished after client hydration.
+/**
+ * Settings hub section for an item of the settings-hub group. Below the
+ * core registration so the registry entries stay the first mention of
+ * each href in this file. Hoisted, so callable from anywhere.
+ */
+export function settingsHubSection(href: string): SettingsHubSection {
+  if (href === "/admin/users") return "people";
+  if (href === "/admin/content" || href === "/admin/specs") {
+    return "content_model";
+  }
+  if (
+    href === "/admin/webhooks" ||
+    href === "/admin/api-keys" ||
+    href.startsWith("/admin/settings/")
+  ) {
+    return "integrations";
+  }
+  if (href === "/admin/audit") return "security";
+  return "more";
+}
+
 import "$lib/plugins/registrations";

@@ -1,0 +1,13 @@
+{
+  "Content-Type": "application/json",
+  "Khaopad-Signature": "t=1798193520,v1=958cf3a8b45df4a87db6bbadfc4dd8fae4e665acd33d61fd540bf62497784e75",
+  "X-Khaopad-Event": "discount.redeemed",
+  "X-Khaopad-Event-Id": "evt_D2p",
+  "X-Khaopad-Delivery": "<uuid per attempt>",
+  "X-Khaopad-Attempt": "1",
+  "_test": {
+    "secret": "whsec_test_9c1d7e2a4b6f8011aa22bb33cc44dd55",
+    "t": 1798193520,
+    "signed_string_prefix": "1798193520."
+  }
+}
