@@ -156,6 +156,39 @@ export async function authenticateAdminKey(
   };
 }
 
+/**
+ * A connector's own key stops working on shop data while an admin has
+ * paused that connector (`config.paused_by = "admin"`, see setPaused).
+ * Its `connectors:self` routes (health, activate, deactivate) still
+ * answer so the remote side can see why.
+ */
+export async function refuseAdminPausedConnectorKey(
+  db: D1Database,
+  keyId: string,
+): Promise<void> {
+  const row = await drizzle(db)
+    .select({ config: connectors.config })
+    .from(connectors)
+    .where(and(eq(connectors.apiKeyId, keyId), eq(connectors.status, "paused")))
+    .get()
+    .catch(() => null);
+  if (!row) return;
+  let pausedBy: unknown = null;
+  try {
+    pausedBy = (JSON.parse(row.config ?? "{}") as Record<string, unknown>)
+      .paused_by;
+  } catch {
+    // Unreadable config: treat as not admin-paused.
+  }
+  if (pausedBy === "admin") {
+    throw new AdminApiError(
+      409,
+      "conflict",
+      "This connection is paused in Khao Pad. An admin has to resume it.",
+    );
+  }
+}
+
 export function requireScope(key: ApiKeyRecord, scope: ExplicitScope): void {
   if (!scopeAllows(key.scopes, scope)) {
     throw new AdminApiError(
@@ -294,7 +327,10 @@ export function adminApi(
         );
       }
 
-      if (options.scope !== "connectors:self") requireScope(key, options.scope);
+      if (options.scope !== "connectors:self") {
+        requireScope(key, options.scope);
+        await refuseAdminPausedConnectorKey(db, key.id);
+      }
 
       const method = event.request.method.toUpperCase();
       const mutating = method === "POST" || method === "PUT";

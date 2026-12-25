@@ -33,6 +33,8 @@ import { shopProductVariants } from "$plugins/shop/schema";
 import { CARRIERS } from "$plugins/shop/carriers";
 import { sendShippedEmail } from "$plugins/shop/email";
 import { notifyBackInStock } from "$plugins/shop/back-in-stock";
+import { stockOwner } from "$lib/server/connectors/tonbab";
+import { productSyncInfo } from "$lib/server/connectors/product-sync/engine";
 import { int, oneOf, str, ToolInputError } from "./args";
 import { sha256Hex } from "./crypto";
 import type { McpTool, ToolContext, ToolResult } from "./tools";
@@ -486,6 +488,13 @@ const adjustInventory: McpTool = {
     const { v, full } = await findVariant(ctx, args);
     if (!full?.inventory)
       throw new ToolInputError("this variant does not track stock");
+    // Same rule as the admin editor and the Admin API: while a paired
+    // connector owns stock, SKU'd variants are changed there, not here.
+    const owner = v.sku ? await stockOwner(ctx.d1) : null;
+    if (owner)
+      throw new ToolInputError(
+        `stock for ${v.sku} is managed in ${owner.name}; change it there`,
+      );
     const delta = int(args, "delta", { min: -100000, max: 100000 });
     const setTo = int(args, "set_on_hand", { min: 0, max: 1000000 });
     if ((delta === undefined) === (setTo === undefined))
@@ -585,6 +594,18 @@ const updateVariantPrice: McpTool = {
       throw new ToolInputError(
         "compare_at_satang must be higher than price_satang (or null to clear it)",
       );
+    // Product sync: when Tonbab owns the price of this variant, only the
+    // compare-at price may change here (same rule as the admin editor).
+    if (price !== v.priceSatang) {
+      const sync = await productSyncInfo(ctx.d1, v.productId);
+      if (
+        sync.lockedFields.includes("price") &&
+        sync.linkedVariantIds.includes(v.id)
+      )
+        throw new ToolInputError(
+          "this variant's price is managed in Tonbab; change it there (compare_at_satang can still be changed here with the current price_satang)",
+        );
+    }
     const b = (s: number | null | undefined) =>
       s === null || s === undefined ? "none" : `฿${(s / 100).toFixed(2)}`;
     const pct = v.priceSatang

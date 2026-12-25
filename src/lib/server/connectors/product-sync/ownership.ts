@@ -9,8 +9,11 @@
  *   (vendor), stock (via `PUT /inventory`, unchanged) and, while the
  *   store's `priceOwner` is `tonbab` (the default), the regular price.
  * - Khao Pad owns web title/description, SEO, images/gallery,
- *   collections, publish status, compare-at (sale) price and
- *   promotions. Tonbab reads them through `GET /products`.
+ *   collections, publish status, compare-at ("was") price and
+ *   promotions. Tonbab reads them through `GET /products`. The variant
+ *   price is what the customer pays, so while Tonbab owns it a sale on a
+ *   synced product is a promotion/automatic discount, not a lower price
+ *   (contracts/connectors/product-sync.md §1).
  * - Tonbab's name/description seed a new product once. They keep
  *   flowing only while "keep title/description in sync" is on for that
  *   product (store default `syncTitleDescription`, per-product override).

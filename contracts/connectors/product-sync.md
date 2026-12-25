@@ -15,20 +15,20 @@ The base contract said: "Web prices, product content, SEO: Khao Pad.
 Tonbab reads them and never writes them." That rule is now
 **field by field**:
 
-| Field                               | Owner                                                                                                                                                        | Direction                                  |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
-| SKU, barcode                        | **Tonbab**                                                                                                                                                   | Tonbab → Khao Pad                          |
-| Variants and options (structure)    | **Tonbab**                                                                                                                                                   | Tonbab → Khao Pad                          |
-| Weight, cost                        | **Tonbab**                                                                                                                                                   | Tonbab → Khao Pad                          |
-| Brand (Khao Pad `vendor`)           | **Tonbab**                                                                                                                                                   | Tonbab → Khao Pad                          |
-| Stock (`on_hand`)                   | **Tonbab** (unchanged)                                                                                                                                       | `PUT /inventory`, unchanged                |
-| Regular selling price               | **Tonbab** when the store setting `priceOwner = tonbab` (the default); **Khao Pad** when `priceOwner = khaopad`                                              | owner → other                              |
-| Web title and description           | **Khao Pad**. Tonbab's name and description seed a new product once. They keep flowing only while the product's "keep title/description in sync" flag is on. | Tonbab → Khao Pad only when the flag is on |
-| SEO, slug                           | **Khao Pad**                                                                                                                                                 | Khao Pad → Tonbab (read-only)              |
-| Images and gallery                  | **Khao Pad**. Tonbab images are copied once when the product is created or imported, or when an admin clicks "Update from Tonbab".                           | Khao Pad → Tonbab (read-only)              |
-| Collections, tags                   | **Khao Pad**. A Tonbab category is only a suggestion on the Import screen.                                                                                   | Khao Pad → Tonbab (read-only)              |
-| Publish status                      | **Khao Pad**. Tonbab never publishes anything.                                                                                                               | Khao Pad → Tonbab (read-only)              |
-| Compare-at (sale) price, promotions | **Khao Pad**                                                                                                                                                 | Khao Pad → Tonbab (read-only)              |
+| Field                            | Owner                                                                                                                                                        | Direction                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
+| SKU, barcode                     | **Tonbab**                                                                                                                                                   | Tonbab → Khao Pad                          |
+| Variants and options (structure) | **Tonbab**                                                                                                                                                   | Tonbab → Khao Pad                          |
+| Weight, cost                     | **Tonbab**                                                                                                                                                   | Tonbab → Khao Pad                          |
+| Brand (Khao Pad `vendor`)        | **Tonbab**                                                                                                                                                   | Tonbab → Khao Pad                          |
+| Stock (`on_hand`)                | **Tonbab** (unchanged)                                                                                                                                       | `PUT /inventory`, unchanged                |
+| Regular selling price            | **Tonbab** when the store setting `priceOwner = tonbab` (the default); **Khao Pad** when `priceOwner = khaopad`                                              | owner → other                              |
+| Web title and description        | **Khao Pad**. Tonbab's name and description seed a new product once. They keep flowing only while the product's "keep title/description in sync" flag is on. | Tonbab → Khao Pad only when the flag is on |
+| SEO, slug                        | **Khao Pad**                                                                                                                                                 | Khao Pad → Tonbab (read-only)              |
+| Images and gallery               | **Khao Pad**. Tonbab images are copied once when the product is created or imported, or when an admin clicks "Update from Tonbab".                           | Khao Pad → Tonbab (read-only)              |
+| Collections, tags                | **Khao Pad**. A Tonbab category is only a suggestion on the Import screen.                                                                                   | Khao Pad → Tonbab (read-only)              |
+| Publish status                   | **Khao Pad**. Tonbab never publishes anything.                                                                                                               | Khao Pad → Tonbab (read-only)              |
+| Compare-at price, promotions     | **Khao Pad**                                                                                                                                                 | Khao Pad → Tonbab (read-only)              |
 
 Because each field has one owner and data only flows away from it, the
 two systems never both write the same field, so there are no
@@ -36,6 +36,14 @@ same-field conflicts to resolve. If Tonbab sends a field Khao Pad owns
 (`compare_at_satang`, `seo`, `slug`, `collections`, `tags`,
 `publish_status`, `published`, `promotions`, `web_status`, `handle`),
 Khao Pad ignores it and returns it in `ignored_fields`.
+
+**Sales on synced products.** In Khao Pad the variant price is what the
+customer pays; compare-at is only the struck-through "was" price. While
+`priceOwner = tonbab`, Tonbab's price is the charged price and every
+push resets it, so raising compare-at shows a sale badge but does not
+lower what the customer pays. To run a sale, lower the price in Tonbab,
+use a Khao Pad promotion or automatic discount, or set
+`priceOwner = khaopad`.
 
 **Amendment to the base contract §0:** Tonbab may write the regular
 selling price, but only through this push and only while
