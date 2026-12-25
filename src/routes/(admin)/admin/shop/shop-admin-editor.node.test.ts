@@ -19,7 +19,8 @@ const here = (rel: string) =>
 const read = (rel: string) => readFileSync(here(rel), "utf8");
 
 describe("product editor (C3)", () => {
-  const page = read("./products/[id]/+page.svelte");
+  // The edit and new pages both render the shared ProductForm.
+  const page = read("./products/ProductForm.svelte");
   const server = read("./products/[id]/+page.server.ts");
 
   it("wires SaveBar + DirtyState + guardUnsavedChanges", () => {
@@ -41,12 +42,22 @@ describe("product editor (C3)", () => {
     ]) {
       expect(page).toContain(name);
     }
-    expect(page).toMatch(/variant_\$\{variant\.id\}_price/);
-    expect(page).toMatch(/variant_\$\{variant\.id\}_compare_at/);
-    expect(page).toMatch(/variant_\$\{variant\.id\}_sku/);
-    // The variant inputs sit inside the DataTable next to per-row
-    // inventory forms — they must associate by form id, not containment.
-    expect(page).toMatch(/form="product-save-form"/);
+    // Rows post as `${prefix}_price` etc., prefix = variant_<id>.
+    expect(page).toMatch(/prefix: `variant_\$\{v\.id\}`/);
+    for (const suffix of [
+      "price",
+      "compare_at",
+      "sku",
+      "barcode",
+      "media",
+      "adjust",
+    ]) {
+      expect(page).toContain(`name={\`\${row.prefix}_${suffix}\`}`);
+    }
+    // One form: the per-row inventory forms are gone, so the status and
+    // stock controls live inside the save form.
+    expect(page).not.toMatch(/action="\?\/adjustInventory"/);
+    expect(page).not.toMatch(/action="\?\/setStatus"/);
   });
 
   it("the save action goes through the service write paths + audit log", () => {
@@ -155,4 +166,46 @@ describe("shop admin pages speak Paraglide, not hardcoded English (C6)", () => {
       }
     });
   }
+});
+
+describe("product screens (M2b source pins)", () => {
+  const form = read("./products/ProductForm.svelte");
+  const create = read("./products/new/+page.server.ts");
+  const list = read("./products/+page.svelte");
+  const editServer = read("./products/[id]/+page.server.ts");
+
+  it("creates a product with its options and variants in one submit", () => {
+    expect(create).toMatch(/parseOptions\(fd\)/);
+    expect(create).toMatch(/parseNewVariants\(fd, options\)/);
+    expect(create).toMatch(/options: optionInputs/);
+    expect(create).toMatch(/initialOnHand: row\.initialOnHand/);
+    // A taken SKU is caught before createProduct writes the product row.
+    expect(create.indexOf("already used by another variant")).toBeLessThan(
+      create.indexOf("svc.createProduct("),
+    );
+  });
+
+  it("keeps status and stock inside the one form", () => {
+    expect(form).toMatch(/<Select name="status"/);
+    expect(form).toMatch(/<SaveBar/);
+    expect(form).toMatch(/Popover\.Root/);
+    // Stock edits are ledger adjustments applied on save, with notify.
+    expect(editServer).toMatch(
+      /svc\.adjustInventory\(variantId, Math\.trunc\(delta\)\)/,
+    );
+    expect(editServer).toMatch(/for \(const a of adjustments\)/);
+  });
+
+  it("shows media: featured image and per-variant images", () => {
+    expect(form).toMatch(/<MediaField[\s\S]*name="featured_media_id"/);
+    expect(form).toMatch(/<MediaPicker/);
+  });
+
+  it("lists products with thumbnails, phone cards and one row menu", () => {
+    expect(list).toMatch(/thumbnail=\{thumb\}/);
+    expect(list).toMatch(/mobileRow=\{mobileCard\}/);
+    expect(list).toMatch(/<ActionMenu/);
+    expect(list).not.toMatch(/<code/);
+    expect(list).toMatch(/param: 'lang'/);
+  });
 });

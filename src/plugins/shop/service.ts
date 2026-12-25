@@ -1051,8 +1051,8 @@ export class ShopService {
   }
 
   /**
-   * Update a variant's price / compare-at / SKU. No FTS refresh —
-   * the index only holds localization text.
+   * Update a variant's price / compare-at / SKU / barcode / image. No
+   * FTS refresh — the index only holds localization text.
    */
   async updateVariant(
     variantId: string,
@@ -1060,6 +1060,9 @@ export class ShopService {
       priceSatang?: Satang | number;
       compareAtSatang?: Satang | number | null;
       sku?: string | null;
+      barcode?: string | null;
+      /** Variant image (media library id); null falls back to the product's. */
+      mediaId?: string | null;
     },
   ): Promise<void> {
     markVariantChanged(variantId);
@@ -1101,6 +1104,8 @@ export class ShopService {
       set.compareAtSatang = compareAt;
     }
     if ("sku" in fields) set.sku = fields.sku?.trim() || null;
+    if ("barcode" in fields) set.barcode = fields.barcode?.trim() || null;
+    if ("mediaId" in fields) set.mediaId = fields.mediaId?.trim() || null;
     if (Object.keys(set).length === 0) return;
     try {
       await this.db

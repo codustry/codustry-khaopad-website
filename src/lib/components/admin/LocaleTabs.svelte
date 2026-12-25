@@ -5,8 +5,10 @@
 	 * - `complete`: the locale has its content.
 	 * - `missing`: a required field for this locale is empty (red dot).
 	 * - `empty`: optional locale with nothing in it yet (no dot).
+	 * - `untranslated`: optional locale the shop should still fill in
+	 *   (amber dot), e.g. a product with no Thai title.
 	 */
-	export type LocaleTabState = 'complete' | 'missing' | 'empty';
+	export type LocaleTabState = 'complete' | 'missing' | 'empty' | 'untranslated';
 
 	export type LocaleTab = {
 		code: string;
@@ -85,6 +87,7 @@
 	function stateLabel(state: LocaleTabState | undefined): string | null {
 		if (state === 'missing') return m.admin_locale_missing();
 		if (state === 'complete') return m.admin_locale_complete();
+		if (state === 'untranslated') return m.admin_locale_untranslated();
 		return null;
 	}
 </script>
@@ -118,6 +121,11 @@
 				{loc.label}
 				{#if loc.state === 'missing'}
 					<span class="h-1.5 w-1.5 rounded-full bg-destructive" aria-hidden="true"></span>
+				{:else if loc.state === 'untranslated'}
+					<span
+						class="h-1.5 w-1.5 rounded-full bg-[color:var(--admin-attention-text)]"
+						aria-hidden="true"
+					></span>
 				{:else if loc.state === 'complete'}
 					<span
 						class="h-1.5 w-1.5 rounded-full bg-[color:var(--admin-success-text)]"
