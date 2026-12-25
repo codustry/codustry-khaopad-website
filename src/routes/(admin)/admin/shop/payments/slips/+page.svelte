@@ -87,6 +87,8 @@
 			return m.shop_slips_provider_down({ name, detail: row.providerNote ?? '' });
 		}
 		if (row.providerStatus === 'skipped') return m.shop_slips_provider_skipped({ name });
+		if (row.providerNote === 'possible_reuse') return m.shop_slips_possible_reuse();
+		if (row.providerNote === 'ref_mismatch') return m.shop_slips_provider_ref_mismatch({ name });
 		return m.shop_slips_provider_checked({ name });
 	}
 

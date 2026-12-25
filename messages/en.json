@@ -1627,6 +1627,8 @@
   "shop_slips_provider_down": "{name} could not be reached ({detail}): check the slip against your bank app.",
   "shop_slips_provider_skipped": "Not sent to {name} (no QR, or already used).",
   "shop_slips_provider_checked": "Checked with {name}.",
+  "shop_slips_provider_ref_mismatch": "{name} confirmed a transfer, but not the reference on this slip's QR: check the slip against your bank app.",
+  "shop_slips_possible_reuse": "Another order has a slip with the same transaction reference: check both before approving.",
   "shop_slips_note": "Staff note",
   "shop_slips_note_required": "Add a staff note to approve a slip that does not match, or one on an order that no longer takes payment.",
   "shop_slips_approve": "Approve and record {amount}",

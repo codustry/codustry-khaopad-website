@@ -1627,6 +1627,8 @@
   "shop_slips_provider_down": "ติดต่อ {name} ไม่ได้ ({detail}) โปรดตรวจกับแอปธนาคาร",
   "shop_slips_provider_skipped": "ไม่ได้ส่งให้ {name} ตรวจ (ไม่มี QR หรือสลิปถูกใช้แล้ว)",
   "shop_slips_provider_checked": "ตรวจกับ {name} แล้ว",
+  "shop_slips_provider_ref_mismatch": "{name} ยืนยันการโอน แต่เลขอ้างอิงไม่ตรงกับ QR บนสลิปนี้ โปรดตรวจกับแอปธนาคาร",
+  "shop_slips_possible_reuse": "มีสลิปเลขอ้างอิงเดียวกันในคำสั่งซื้ออื่น โปรดตรวจทั้งสองรายการก่อนอนุมัติ",
   "shop_slips_note": "บันทึกของพนักงาน",
   "shop_slips_note_required": "โปรดใส่บันทึกของพนักงานเมื่ออนุมัติสลิปที่ข้อมูลไม่ตรง หรือสลิปของคำสั่งซื้อที่ไม่รับชำระแล้ว",
   "shop_slips_approve": "อนุมัติและบันทึก {amount}",

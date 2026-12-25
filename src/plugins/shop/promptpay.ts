@@ -86,6 +86,11 @@ function parseTlv(s: string): Map<string, string> | null {
   return out;
 }
 
+/**
+ * `key` is `<bank>:<TRANSREF>` with the ref upper-cased: banks print refs
+ * in one case, so a re-cased ref is the same transfer and must not slip
+ * past the duplicate check (see slip-service.server.ts).
+ */
 export type SlipQr = { bank: string; transRef: string; key: string };
 
 /**
@@ -109,7 +114,7 @@ export function parseSlipQr(raw: string | null | undefined): SlipQr | null {
   const transRef = sub?.get("02") ?? "";
   if (!/^[0-9]{3}$/.test(bank) || !/^[0-9A-Za-z]{6,40}$/.test(transRef))
     return null;
-  return { bank, transRef, key: `${bank}:${transRef}` };
+  return { bank, transRef, key: `${bank}:${transRef.toUpperCase()}` };
 }
 
 // ── Read an uploaded Thai QR and regenerate it ─────────────────────────
