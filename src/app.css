@@ -151,6 +151,23 @@
   }
 }
 
+/* Thai pages (<html lang="th">). Unlayered on purpose, like the admin
+ * rules further down: they must beat the `uppercase` and `tracking-*`
+ * utilities, which live in a cascade layer. Section labels use
+ * `uppercase tracking-wider`; tracking spreads Thai vowel and tone marks
+ * apart, and stacked marks need taller headings. A deployment theme can
+ * re-add tracking with a more specific selector. Line breaking is left to
+ * the browser's built-in Thai word breaker. */
+:root:lang(th) :where(body, body *) {
+  letter-spacing: normal;
+}
+:root:lang(th) .uppercase {
+  text-transform: none;
+}
+:root:lang(th) :where(h1, h2, h3) {
+  line-height: 1.4;
+}
+
 /* ─── Admin surface tokens ─────────────────────────────
  * Everything below applies only inside `[data-surface="admin"]`, the
  * root element of the admin layout. Nothing in `@theme` above changes,

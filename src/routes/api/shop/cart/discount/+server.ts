@@ -123,12 +123,14 @@ export const POST: RequestHandler = async ({
   // row is the accepted trade against silently dropping their coupon.
   await drizzle(env.DB)
     .update(shopCarts)
-    .set({ discountCode: outcome.discount.code })
+    // 0052: the typed code (a personal code's own text, never its
+    // promotion's sentinel).
+    .set({ discountCode: outcome.code })
     .where(eq(shopCarts.id, cart.id));
 
   return json({
     ok: true,
-    code: outcome.discount.code,
+    code: outcome.code,
     amountSatang: outcome.amountSatang,
     freeShipping: outcome.freeShipping,
     kind: outcome.discount.kind,
