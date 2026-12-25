@@ -7,7 +7,8 @@
  * hand to verifyWebhook. We verify the HMAC-SHA256 signature
  * (constant-time) and dispatch:
  *   - succeeded → OrderService.markPaid
- *   - failed → logged only; the order stays payable (v4.6.0)
+ *   - failed (incl. expired / cancelled / voided attempts) → logged
+ *     only; the order stays payable (v4.6.0)
  *   - refunded → recorded via a separate admin-triggered path
  *   - pending (incl. any unknown/novel status) → log + 200 no-op, so
  *     a signed-but-unfamiliar event never triggers a Beam retry storm
@@ -125,6 +126,16 @@ export const POST: RequestHandler = async ({
     },
   );
   if (!order) {
+    if (verified.status === "failed") {
+      // A dead attempt (failed / expired / cancelled) moves no money and
+      // changes nothing on the order even when it matches — a 503 here
+      // would only make Beam retry an event we would ignore anyway.
+      // eslint-disable-next-line no-console
+      console.log(
+        `[shop.webhook] beam '${verified.eventType || "?"}' status failed for an unknown order — acknowledged without action`,
+      );
+      return json({ ok: true, orderStatus: "failed", matched: false });
+    }
     if (!verified.providerChargeId && !verified.referenceId) {
       // Signed and well-formed but carrying no join key at all —
       // retrying can never help, so 200 to stop Beam's retries.
@@ -287,7 +298,9 @@ export const POST: RequestHandler = async ({
   // proxy) rather than as silently wrong books. Deliberately NOT
   // applied to the pending path, which no-ops before the lookup and
   // moves no money either way.
-  if (!eventType) {
+  // A failed / expired / cancelled event is exempt: charge or refund,
+  // its handling is the same log-and-200, so there is nothing to guess.
+  if (!eventType && verified.status !== "failed") {
     // eslint-disable-next-line no-console
     console.warn(
       `[shop.webhook] beam webhook for ${order.orderNumber} arrived without X-Beam-Event and carries no refund fingerprint — refusing to guess payment vs refund; returning 503 for redelivery`,
