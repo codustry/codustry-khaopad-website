@@ -1,0 +1,9 @@
+{
+  "Content-Type": "application/json",
+  "Tonbab-Signature": "t=1798182600,v1=91e268edac1614e95dbcd98505a222ba178a1d7a8558206a729dfd55d5fc40bf",
+  "_test": {
+    "secret": "insec_test_1f2e3d4c5b6a79880011223344556677",
+    "t": 1798182600,
+    "note": "HMAC over the exact bytes of inbound.products-push.body.json"
+  }
+}
