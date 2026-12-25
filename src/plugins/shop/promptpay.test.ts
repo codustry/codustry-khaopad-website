@@ -77,6 +77,15 @@ describe("parseSlipQr", () => {
       key: "014:00111222233344ABCD12",
     });
   });
+  it("upper-cases the ref in the key, so a re-cased QR is the same slip", () => {
+    const tlv = (t: string, v: string) =>
+      t + String(v.length).padStart(2, "0") + v;
+    const qr = (ref: string) =>
+      tlv("00", tlv("00", "000001") + tlv("01", "014") + tlv("02", ref)) +
+      tlv("51", "TH");
+    expect(parseSlipQr(qr("ref000040"))?.key).toBe("014:REF000040");
+    expect(parseSlipQr(qr("REF000040"))?.key).toBe("014:REF000040");
+  });
   it("rejects a tampered slip (CRC mismatch)", () => {
     expect(parseSlipQr(SAMPLE.replace("ABCD12", "ABCD13"))).toBeNull();
   });

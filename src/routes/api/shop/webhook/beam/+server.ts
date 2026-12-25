@@ -56,6 +56,7 @@ import {
   markAttemptFailed,
   methodFromBeamPayload,
   resolveUnapplied,
+  settledProvider,
 } from "$plugins/shop/payment-ledger";
 import { applyCapture } from "$plugins/shop/payment-capture.server";
 import {
@@ -455,22 +456,51 @@ export const POST: RequestHandler = async ({
           currency: verified.currency,
         },
         method: methodFromBeamPayload(verified.raw),
+        // A link event without a charge id settles under the LINK id,
+        // never under whatever the order points at now: that may be a
+        // newer attempt (a QR that superseded the link) the customer
+        // never paid, and refunds would go to it. The charge id is
+        // adopted when its own event arrives (sameAsSettled below).
         settle: () =>
           settleBeamPayment(
             { env, content: locals.content, url, request, platform },
             order,
-            verified.providerChargeId,
+            verified.providerChargeId || linkId,
             { method: methodFromBeamPayload(verified.raw) },
           ),
+        // A capture reported only by its link: the charge behind it, so
+        // a payment already settled by that charge's own event (maybe on
+        // another attempt row) is a duplicate, not a second payment.
+        resolveChargeId:
+          verified.providerChargeId || !linkId
+            ? undefined
+            : async () => {
+                if (!provider.getChargeStatus) return null;
+                const status = await provider.getChargeStatus(linkId);
+                if (!status.ok || status.kind !== "link") return null;
+                return status.status === "succeeded" && status.chargeId
+                  ? status.chargeId
+                  : null;
+              },
         // A payment link settled before its charge id was known stores
         // the LINK id; ask Beam which charge is behind it.
-        sameAsSettled: async (storedRef) => {
-          if (!storedRef || !provider.getChargeStatus) return null;
+        sameAsSettled: async (storedRef, captureId) => {
+          if (!storedRef) return null;
+          // Settled by someone else (staff-recorded, slip, COD, Stripe):
+          // a Beam capture is a different payment by definition, and
+          // Beam would only 404 the stored ref — retrying forever and
+          // never booking the double payment as refund due.
+          const owner = await settledProvider(env.DB, {
+            orderId: order.id,
+            ref: storedRef,
+          });
+          if (owner !== null && owner !== "beam") return false;
+          if (!provider.getChargeStatus) return null;
           const status = await provider.getChargeStatus(storedRef);
           if (!status.ok) return null;
           if (status.kind === "charge") return false;
           if (status.kind === "link" && status.chargeId) {
-            if (status.chargeId !== verified.providerChargeId) return false;
+            if (status.chargeId !== captureId) return false;
             await adoptCaptureId(env.DB, {
               orderId: order.id,
               fromRef: storedRef,

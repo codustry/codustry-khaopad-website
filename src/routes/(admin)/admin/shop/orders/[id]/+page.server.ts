@@ -597,8 +597,9 @@ export const actions: Actions = {
   },
 
   /**
-   * PR 8: the order's pay link — its customer page carrying the same
-   * signed access proof as the "placed in this browser" cookie. Opening
+   * PR 8: the order's pay link — its customer page carrying a signed
+   * pay-link token (a different HMAC from the "placed in this browser"
+   * cookie's proof). Opening
    * it while the order awaits payment lets the customer pay (or upload a
    * slip) without their email; once paid it proves nothing.
    */
