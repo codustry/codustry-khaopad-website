@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { enhance } from '$app/forms';
 	import { Button, Input } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
@@ -11,9 +12,13 @@
 	let submitting = $state(false);
 </script>
 
+<svelte:head>
+	<title>{m.admin_hello_title()} — {m.cms_app_name()}</title>
+</svelte:head>
+
 <PageShell width="form">
 	<PageHeader
-		title="Hello plugin"
+		title={m.admin_hello_title()}
 		description="Reference plugin for the v3.0 plugin runtime. Sends a ping, logs an audit action, fires the hello.pinged webhook event."
 		icon={Plug}
 	/>

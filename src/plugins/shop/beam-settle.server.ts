@@ -11,6 +11,7 @@
  * Extracted verbatim from the webhook route's `case "succeeded"` block
  * (v4.6.0); the comments below are the originals.
  */
+import { flushConversions } from "$lib/server/marketing/conversions";
 import { background, type BackgroundPlatform } from "$lib/server/background";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, desc } from "drizzle-orm";
@@ -139,6 +140,8 @@ export async function settleBeamPayment(
         /* email module already logs failures */
       }),
     );
+    // Consent-gated server-side conversions, off the webhook's path.
+    background(platform, flushConversions(env, { orderId: order.id }));
   }
   // C4: operator notification (email) — winner-only
   // via markPaid's CAS flag, so Beam retries never re-notify. It is

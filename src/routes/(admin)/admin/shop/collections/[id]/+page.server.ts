@@ -18,7 +18,9 @@ import { drizzle } from "drizzle-orm/d1";
 import { eq, inArray } from "drizzle-orm";
 import { hasRole } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
+import { resolveOrigin } from "$lib/seo";
 import { slugify } from "$lib/utils";
+import { recordSlugChange } from "$lib/server/seo/redirects";
 import { ShopService } from "$plugins/shop/service";
 import {
   shopCollectionLocalizations,
@@ -31,7 +33,12 @@ import type { Actions, PageServerLoad } from "./$types";
 const STATUSES = ["draft", "active", "archived"] as const;
 type CollectionStatus = (typeof STATUSES)[number];
 
-export const load: PageServerLoad = async ({ locals, platform, params }) => {
+export const load: PageServerLoad = async ({
+  locals,
+  platform,
+  params,
+  url,
+}) => {
   if (!locals.user) throw redirect(302, "/admin/login");
   if (!hasRole(locals.user, "editor")) {
     throw error(
@@ -70,12 +77,19 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
 
   const byLocale: Record<
     string,
-    { title: string; descriptionMarkdown: string | null }
+    {
+      title: string;
+      descriptionMarkdown: string | null;
+      seoTitle: string | null;
+      seoDescription: string | null;
+    }
   > = {};
   for (const l of localizations) {
     byLocale[l.locale] = {
       title: l.title,
       descriptionMarkdown: l.descriptionMarkdown,
+      seoTitle: l.seoTitle,
+      seoDescription: l.seoDescription,
     };
   }
 
@@ -115,9 +129,17 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
       position: m.position,
     }));
 
+  // Search-listing preview context for SeoPanel.
+  const settings = await locals.content.getSettings().catch(() => null);
+
   return {
     collection,
     localizations: byLocale,
+    seoContext: {
+      origin: resolveOrigin(url, env.PUBLIC_SITE_URL),
+      siteName: settings?.siteName ?? "",
+      titleTemplate: settings?.seoTitleTemplate ?? "",
+    },
     products,
     memberIds,
     allProducts: allProducts.map((p) => ({
@@ -149,6 +171,16 @@ export const actions: Actions = {
     const slugInput = String(fd.get("slug") ?? "").trim();
     const statusInput = String(fd.get("status") ?? "draft");
     const productIds = fd.getAll("productIds").map(String).filter(Boolean);
+    // Search-engine listing overrides (0051), per locale.
+    const seoText = (key: string, max: number) =>
+      String(fd.get(key) ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, max) || null;
+    const seoTitleEn = seoText("seo_title_en", 200);
+    const seoDescEn = seoText("seo_description_en", 500);
+    const seoTitleTh = seoText("seo_title_th", 200);
+    const seoDescTh = seoText("seo_description_th", 500);
 
     // English is required for the same reason it is at create time: the
     // slug derives from it, and slugs are English-only ASCII.
@@ -202,6 +234,11 @@ export const actions: Actions = {
         slug,
         status,
         updatedAt: now,
+        // SEO is edited per locale now (seeded from these legacy
+        // columns), so clear them: otherwise an emptied override would
+        // fall back to the old shared value on the storefront.
+        seoTitle: null,
+        seoDescription: null,
         // Stamp publishedAt on the first activation; keep the original
         // timestamp afterwards so "published on" stays historical.
         publishedAt:
@@ -210,6 +247,9 @@ export const actions: Actions = {
             : existing.publishedAt,
       })
       .where(eq(shopCollections.id, params.id));
+
+    // A renamed collection keeps its old URL alive with a 301.
+    await recordSlugChange(db, "/collections", existing.slug, slug);
 
     // Localizations: delete-then-insert on the (collectionId, locale)
     // PK. A cleared Thai title removes the row rather than storing an
@@ -224,6 +264,8 @@ export const actions: Actions = {
         locale: "en",
         title: titleEn,
         descriptionMarkdown: descEn || null,
+        seoTitle: seoTitleEn,
+        seoDescription: seoDescEn,
       },
       ...(titleTh
         ? [
@@ -232,6 +274,8 @@ export const actions: Actions = {
               locale: "th",
               title: titleTh,
               descriptionMarkdown: descTh || null,
+              seoTitle: seoTitleTh,
+              seoDescription: seoDescTh,
             },
           ]
         : []),

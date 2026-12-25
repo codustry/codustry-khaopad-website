@@ -251,8 +251,30 @@ export interface SiteSettings {
    * back to en, then to the Paraglide site_name/site_description
    * defaults.
    */
+  /**
+   * 0051 / SEO: site title template for resource pages (products,
+   * collections, articles, pages), e.g. `"{title} | {site}"`. Blank =
+   * the bare page title. See `applyTitleTemplate` in $lib/seo/title-template.
+   */
+  seoTitleTemplate?: string;
   homepageHeroTitle?: Partial<Record<Locale, string>>;
   homepageHeroSubtitle?: Partial<Record<Locale, string>>;
+  /**
+   * PDPA consent v2 (/admin/privacy): the published privacy-policy
+   * version. Changing it makes the cookie banner ask again. Default "1".
+   */
+  consentPolicyVersion?: string;
+  /** Days to keep superseded consent records (default 1095). */
+  consentRetentionDays?: number;
+  /**
+   * Marketing pixel ids (/admin/settings/pixels). Loaded in the browser
+   * only after consent; see $lib/marketing/pixels. Server-side API
+   * tokens are Worker secrets (docs/DEPLOYMENT.md).
+   */
+  pixelGa4Id?: string;
+  pixelMetaId?: string;
+  pixelTiktokId?: string;
+  pixelLineTagId?: string;
   [key: string]: unknown;
 }
 

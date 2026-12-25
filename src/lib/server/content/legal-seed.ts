@@ -26,7 +26,8 @@ For questions about your personal data, contact [DPO or Privacy Contact Email].
 
 - **Account data** — when you create an account: email, name, hashed password.
 - **Session data** — a session cookie set by Better Auth so you stay signed in.
-- **Cookie consent** — your choices in the cookie banner are stored in a first-party cookie called \`khaopad_consent\`.
+- **Cookie consent** — your choices in the cookie banner are stored in a first-party cookie called \`khaopad_consent\`, and a record of each choice (purposes, policy version, time, a hashed IP address) is kept as proof of consent.
+- **Marketing preferences** — whether you agreed to receive news and offers by email, LINE or SMS (off unless you opt in, for example at checkout).
 - **Analytics data** — _only if you opt in_: counts of which pages are visited, by day. We do not store IP addresses or user agents.
 
 ## Why we collect it
@@ -51,7 +52,7 @@ Depending on your jurisdiction (GDPR, PDPA, CCPA, etc.) you have rights to:
 - ask us to correct it,
 - ask us to delete it,
 - object to specific processing,
-- withdraw consent for analytics at any time via the cookie banner.
+- withdraw consent at any time from "Privacy settings" at the bottom of every page, from your account page, or from the unsubscribe link in any marketing email.
 
 To exercise these rights email [DPO or Privacy Contact Email].
 
@@ -96,7 +97,7 @@ Set only if you check **Marketing** in the banner. (None by default.)
 
 ## Changing your choices
 
-Use the cookie banner that appears the first time you visit, or clear the \`khaopad_consent\` cookie to see the banner again.
+Use the cookie banner that appears the first time you visit, or the "Privacy settings" link at the bottom of every page, to change or withdraw your choices at any time.
 
 ## Questions
 

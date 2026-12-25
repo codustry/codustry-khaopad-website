@@ -1,24 +1,60 @@
 /**
  * /admin/shop/products/[id] — product editor.
  *
- * v3.16 (#160 C3): a real editor. Alongside the v3.1 actions (status
- * toggle, inventory adjust, delete) the page now saves per-locale
- * title/description, vendor/product-type, and per-variant
- * price/compare-at/SKU through one `?/save` action wired to the
- * shared SaveBar + DirtyState pattern (see ArticleForm.svelte).
+ * One form, one SaveBar (benchmark §4.5): `?/save` writes the per-locale
+ * title/description, status, vendor/type, tags, collections, featured
+ * image, per-variant price/compare-at/SKU/barcode/image, the bundle
+ * config, and any staged stock adjustments.
+ *
+ * Stock keeps the ledger semantics of the old per-row "Apply" button:
+ * each changed row is one `adjustInventory(delta)` call with its own
+ * audit row and back-in-stock notify, refused while a connector owns
+ * that SKU's stock. `?/adjustInventory`, `?/setStatus` and `?/delete`
+ * stay as single-purpose actions.
  */
 import { background } from "$lib/server/background";
 import { error, fail, redirect } from "@sveltejs/kit";
+import { drizzle } from "drizzle-orm/d1";
 import { hasRole } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
+import { resolveOrigin } from "$lib/seo";
 import { ShopService, ShopValidationError } from "$plugins/shop/service";
 import { notifyBackInStock } from "$plugins/shop/back-in-stock";
-import { parseBahtToSatang } from "$plugins/shop/money";
+import { renameProductSlug } from "$plugins/shop/product-slug";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { stockOwner } from "$lib/server/connectors/tonbab";
+import {
+  distinctValues,
+  listCollectionOptions,
+  productCollectionIds,
+  setProductCollections,
+} from "$lib/server/shop/admin-products";
+import {
+  existingVariantIds,
+  parseGallery,
+  parseIdList,
+  parseMediaId,
+  parseStockInt,
+  parseTags,
+  parseVariantExtras,
+  parseVariantFields,
+  type VariantExtras,
+  type VariantFields,
+} from "$lib/server/shop/product-form";
+import { parseBahtToSatang } from "$plugins/shop/money";
+import { isDeletable } from "$plugins/shop/variant-editing";
+import { shopProducts } from "$plugins/shop/schema";
 import type { Actions, PageServerLoad } from "./$types";
 
-export const load: PageServerLoad = async ({ locals, platform, params }) => {
+const STATUSES = ["draft", "active", "archived"] as const;
+type Status = (typeof STATUSES)[number];
+
+export const load: PageServerLoad = async ({
+  locals,
+  platform,
+  params,
+  url,
+}) => {
   if (!locals.user) throw redirect(302, "/admin/login");
   if (!hasRole(locals.user, "editor")) {
     throw error(
@@ -29,17 +65,186 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   const svc = new ShopService(env.DB);
+  const db = drizzle(env.DB);
   const product = await svc.getProduct(params.id);
   if (!product) throw error(404, "Product not found");
-  // #165: options for the bundle component picker. Excludes this
-  // product's own variants and every bundle product, so the picker
-  // cannot offer a choice setBundleComponents would reject.
-  const bundleCandidates = await svc.listBundleCandidateVariants(params.id);
-  // Connectors phase 1: while a connector owns stock (Tonbab paired),
-  // counts for variants with a SKU are changed there, not here.
-  const owner = await stockOwner(env.DB);
-  return { product, bundleCandidates, stockOwner: owner?.name ?? null };
+  const variantIds = product.variants.map((v) => v.id);
+  const [
+    bundleCandidates,
+    owner,
+    collections,
+    memberOf,
+    facets,
+    gallery,
+    inventorySettings,
+    usage,
+    settings,
+  ] = await Promise.all([
+    // #165: options for the bundle component picker. Excludes this
+    // product's own variants and every bundle product, so the picker
+    // cannot offer a choice setBundleComponents would reject.
+    svc.listBundleCandidateVariants(params.id),
+    // Connectors phase 1: while a connector owns stock (Tonbab paired),
+    // counts for variants with a SKU are changed there, not here.
+    stockOwner(env.DB),
+    listCollectionOptions(db),
+    productCollectionIds(db, params.id),
+    db
+      .select({
+        vendor: shopProducts.vendor,
+        productType: shopProducts.productType,
+      })
+      .from(shopProducts)
+      .all(),
+    svc.listProductMedia(params.id),
+    svc.getInventorySettings(variantIds),
+    svc.variantUsage(variantIds),
+    // Search-listing preview context (SeoPanel): public origin, site
+    // name and title template, so the preview matches the real <head>.
+    locals.content.getSettings().catch(() => null),
+  ]);
+  // Products saved before the gallery existed open with their featured
+  // image as the only gallery image.
+  const galleryOrFeatured =
+    gallery.length > 0 || !product.featuredMediaId
+      ? gallery
+      : [{ mediaId: product.featuredMediaId, alt: null }];
+  return {
+    product,
+    bundleCandidates,
+    stockOwner: owner?.name ?? null,
+    collections,
+    collectionIds: memberOf,
+    vendors: distinctValues(facets, "vendor"),
+    productTypes: distinctValues(facets, "productType"),
+    gallery: galleryOrFeatured,
+    // Admin-only per-variant data, kept out of the product graph.
+    variantExtras: Object.fromEntries(
+      variantIds.map((id) => {
+        const inv = inventorySettings.get(id);
+        return [
+          id,
+          {
+            costSatang: inv?.costSatang ?? null,
+            continueSelling: inv?.continueSellingWhenOutOfStock ?? false,
+            deletable: isDeletable(usage.get(id)),
+            orders: usage.get(id)?.orders ?? 0,
+          },
+        ];
+      }),
+    ),
+    seoContext: {
+      origin: resolveOrigin(url, env.PUBLIC_SITE_URL),
+      siteName: settings?.siteName ?? "",
+      titleTemplate: settings?.seoTitleTemplate ?? "",
+    },
+  };
 };
+
+/** Shared guard for the variant-structure actions. */
+async function structureContext(
+  locals: App.Locals,
+  platform: App.Platform | undefined,
+) {
+  if (!locals.user) throw redirect(302, "/admin/login");
+  if (!hasRole(locals.user, "editor")) {
+    return { failure: fail(403, { error: "Forbidden" }) } as const;
+  }
+  const env = platform?.env;
+  if (!env) {
+    return { failure: fail(503, { error: "Platform not ready" }) } as const;
+  }
+  return { env, user: locals.user, svc: new ShopService(env.DB) } as const;
+}
+
+/**
+ * Runs one variant-structure change, logs it, and turns a validation
+ * error into a 400 the editor shows in a toast.
+ */
+async function structureChange(
+  event: {
+    locals: App.Locals;
+    platform: App.Platform | undefined;
+    params: { id: string };
+  },
+  change: string,
+  run: (svc: ShopService) => Promise<unknown>,
+  message: string,
+) {
+  const ctx = await structureContext(event.locals, event.platform);
+  if ("failure" in ctx) return ctx.failure;
+  try {
+    await run(ctx.svc);
+  } catch (err) {
+    if (err instanceof ShopValidationError) {
+      return fail(400, { error: err.message, field: err.field });
+    }
+    throw err;
+  }
+  await logAudit(ctx.env.DB, ctx.user.id, "product.updated", event.params.id, {
+    change,
+  });
+  background(
+    event.platform,
+    dispatchEvent(event.locals.content, {
+      event: "product.updated",
+      payload: { id: event.params.id, change: "variants" },
+    }),
+  );
+  return { success: true, message };
+}
+
+type Env = NonNullable<App.Platform["env"]>;
+
+/**
+ * One stock adjustment, exactly as the per-row action always did it:
+ * refused while a connector owns the SKU, `adjustInventory(delta)`, an
+ * audit row, and a back-in-stock notify on any increase.
+ */
+async function applyAdjustment(
+  env: Env,
+  platform: App.Platform | undefined,
+  userId: string,
+  productId: string,
+  variantId: string,
+  delta: number,
+): Promise<{ onHand: number } | { status: number; error: string }> {
+  const svc = new ShopService(env.DB);
+  const owner = await stockOwner(env.DB);
+  if (owner) {
+    const variant = await env.DB.prepare(
+      `SELECT sku FROM shop_product_variants WHERE id = ?1`,
+    )
+      .bind(variantId)
+      .first<{ sku: string | null }>();
+    if (variant?.sku) {
+      return {
+        status: 409,
+        error: `Stock for ${variant.sku} is managed in ${owner.name}. Change it there.`,
+      };
+    }
+  }
+  try {
+    const result = await svc.adjustInventory(variantId, Math.trunc(delta));
+    await logAudit(env.DB, userId, "inventory.adjusted", variantId, {
+      delta,
+      productId,
+      newOnHand: result.onHand,
+    });
+    // Back-in-stock notify (v3.17 D4): fire on any on_hand INCREASE.
+    // Fire-and-forget — restock mail is best-effort and must never
+    // delay or fail the admin's stock adjustment.
+    if (delta > 0) {
+      background(platform, notifyBackInStock(env, env.DB, variantId));
+    }
+    return { onHand: result.onHand };
+  } catch (err) {
+    if (err instanceof ShopValidationError) {
+      return { status: 400, error: err.message };
+    }
+    throw err;
+  }
+}
 
 export const actions: Actions = {
   save: async ({ request, locals, platform, params }) => {
@@ -54,8 +259,35 @@ export const actions: Actions = {
     const descEn = String(fd.get("description_en") ?? "").trim();
     const titleTh = String(fd.get("title_th") ?? "").trim();
     const descTh = String(fd.get("description_th") ?? "").trim();
-    const vendor = String(fd.get("vendor") ?? "").trim();
-    const productType = String(fd.get("product_type") ?? "").trim();
+    const vendor = String(fd.get("vendor") ?? "")
+      .trim()
+      .slice(0, 200);
+    const productType = String(fd.get("product_type") ?? "")
+      .trim()
+      .slice(0, 200);
+    const statusRaw = String(fd.get("status") ?? "");
+    const status = (STATUSES as readonly string[]).includes(statusRaw)
+      ? (statusRaw as Status)
+      : null;
+    const tags = parseTags(fd);
+    const collectionIds = parseIdList(fd, "collection_ids");
+    const featuredMediaId = parseMediaId(fd, "featured_media_id");
+    const gallery = parseGallery(fd);
+    // Optional: absent (older clients) or blank means "keep the slug".
+    const slugInput = String(fd.get("slug") ?? "").trim();
+    // Search-engine listing (0051): per-locale overrides + noindex.
+    // Written only when the SEO card was on the form.
+    const seoPresent = fd.has("seo_present");
+    const seoText = (key: string, max: number) =>
+      String(fd.get(key) ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, max);
+    const seoTitleEn = seoText("seo_title_en", 200);
+    const seoDescEn = seoText("seo_description_en", 500);
+    const seoTitleTh = seoText("seo_title_th", 200);
+    const seoDescTh = seoText("seo_description_th", 500);
+    const noindex = fd.get("noindex") === "on";
 
     if (!titleEn) {
       return fail(400, {
@@ -65,47 +297,28 @@ export const actions: Actions = {
     }
 
     // Per-variant fields arrive as variant_<id>_price / _compare_at /
-    // _sku. Collect ids from the price keys (always submitted per row).
-    const variantIds: string[] = [];
-    for (const key of fd.keys()) {
-      const match = /^variant_(.+)_price$/.exec(key);
-      if (match) variantIds.push(match[1]);
-    }
-    const variantUpdates: Array<{
-      id: string;
-      priceSatang: number;
-      compareAtSatang: number | null;
-      sku: string | null;
-    }> = [];
-    for (const id of variantIds) {
-      const priceInput = String(fd.get(`variant_${id}_price`) ?? "").trim();
-      const compareInput = String(
-        fd.get(`variant_${id}_compare_at`) ?? "",
-      ).trim();
-      const sku = String(fd.get(`variant_${id}_sku`) ?? "").trim();
-      const priceSatang = parseBahtToSatang(priceInput);
-      if (priceSatang === null) {
+    // _sku / _barcode / _media, plus a staged stock delta in _adjust.
+    const variantUpdates: Array<
+      VariantFields & { id: string; extras: VariantExtras }
+    > = [];
+    const adjustments: Array<{ id: string; delta: number }> = [];
+    for (const id of existingVariantIds(fd)) {
+      const fields = parseVariantFields(fd, `variant_${id}`);
+      if ("error" in fields) return fail(400, fields);
+      const extras = parseVariantExtras(fd, `variant_${id}`);
+      if ("error" in extras) return fail(400, extras);
+      variantUpdates.push({ id, ...fields, extras });
+      const delta = parseStockInt(
+        String(fd.get(`variant_${id}_adjust`) ?? ""),
+        -1_000_000,
+      );
+      if (delta === null) {
         return fail(400, {
-          error: `Variant price must be a positive number (e.g. 199.50)`,
-          field: `variant_${id}_price`,
+          error: "Stock adjustment must be a whole number",
+          field: `variant_${id}_adjust`,
         });
       }
-      let compareAtSatang: number | null = null;
-      if (compareInput) {
-        compareAtSatang = parseBahtToSatang(compareInput);
-        if (compareAtSatang === null) {
-          return fail(400, {
-            error: `Compare-at price must be a positive number`,
-            field: `variant_${id}_compare_at`,
-          });
-        }
-      }
-      variantUpdates.push({
-        id,
-        priceSatang,
-        compareAtSatang,
-        sku: sku || null,
-      });
+      if (delta !== 0) adjustments.push({ id, delta });
     }
 
     // ── Bundle components (#165) ──
@@ -140,28 +353,117 @@ export const actions: Actions = {
     const svc = new ShopService(env.DB);
     const product = await svc.getProduct(params.id);
     if (!product) return fail(404, { error: "Product not found" });
+
+    // Only this product's variants: a hand-edited field name must not
+    // reach another product's row.
+    const ownIds = new Set(product.variants.map((v) => v.id));
+    if (
+      variantUpdates.some((v) => !ownIds.has(v.id)) ||
+      adjustments.some((a) => !ownIds.has(a.id))
+    ) {
+      return fail(400, { error: "Unknown variant", field: "variant" });
+    }
+
+    const statusChanged = status !== null && status !== product.status;
+    if (
+      statusChanged &&
+      status === "archived" &&
+      !hasRole(locals.user, "admin")
+    ) {
+      return fail(403, {
+        error: "Only admins can archive products",
+        field: "status",
+      });
+    }
+
+    // Refuse before writing anything if a staged adjustment targets
+    // stock a connector owns, so the save never lands half-applied.
+    if (adjustments.length) {
+      const owner = await stockOwner(env.DB);
+      if (owner) {
+        const managed = adjustments
+          .map((a) => product.variants.find((v) => v.id === a.id))
+          .find((v) => v?.sku);
+        if (managed) {
+          return fail(409, {
+            error: `Stock for ${managed.sku} is managed in ${owner.name}. Change it there.`,
+            field: `variant_${managed.id}_adjust`,
+          });
+        }
+      }
+    }
+
+    let renamed: { from: string; to: string } | null = null;
     try {
+      // First, so a slug clash fails the save before anything is written.
+      if (slugInput) {
+        renamed = await renameProductSlug(env.DB, params.id, slugInput);
+      }
       await svc.updateProduct(params.id, {
         vendor: vendor || null,
         productType: productType || null,
         isBundle,
+        tags,
+        // With a gallery on the form, the featured image is its first
+        // image (setProductMedia below writes both).
+        ...(gallery === null ? { featuredMediaId } : {}),
+        ...(seoPresent
+          ? {
+              noindex,
+              // The editor shows and saves SEO per locale (seeded from
+              // the legacy product-level values), so the legacy columns
+              // are cleared: otherwise emptying a locale's override
+              // would bring the old shared value back through the
+              // storefront fallback.
+              seoTitle: null,
+              seoDescription: null,
+            }
+          : {}),
       });
+      if (gallery !== null) {
+        await svc.setProductMedia(params.id, gallery);
+      }
       // upsertLocalization refreshes products_fts after each write —
       // the reason edited titles don't go stale in search (#160 A3).
       await svc.upsertLocalization(params.id, "en", {
         title: titleEn,
         descriptionMarkdown: descEn || null,
+        ...(seoPresent
+          ? { seoTitle: seoTitleEn || null, seoDescription: seoDescEn || null }
+          : {}),
       });
       await svc.upsertLocalization(params.id, "th", {
         title: titleTh,
         descriptionMarkdown: descTh || null,
+        ...(seoPresent
+          ? { seoTitle: seoTitleTh || null, seoDescription: seoDescTh || null }
+          : {}),
       });
       for (const v of variantUpdates) {
         await svc.updateVariant(v.id, {
           priceSatang: v.priceSatang,
           compareAtSatang: v.compareAtSatang,
           sku: v.sku,
+          barcode: v.barcode,
+          mediaId: v.mediaId,
+          ...("weightGrams" in v.extras
+            ? { weightGrams: v.extras.weightGrams }
+            : {}),
         });
+        const inventory: {
+          costSatang?: number | null;
+          continueSellingWhenOutOfStock?: boolean;
+        } = {};
+        if ("costSatang" in v.extras)
+          inventory.costSatang = v.extras.costSatang;
+        if ("continueSelling" in v.extras) {
+          inventory.continueSellingWhenOutOfStock = v.extras.continueSelling;
+        }
+        await svc.updateInventorySettings(v.id, inventory);
+      }
+      await setProductCollections(drizzle(env.DB), params.id, collectionIds);
+      if (statusChanged && status) {
+        await svc.updateProductStatus(params.id, status);
       }
       // Components hang off the bundle VARIANT, and the editor's picker
       // is per-product, so it targets the product's first variant —
@@ -188,17 +490,43 @@ export const actions: Actions = {
     }
 
     await logAudit(env.DB, locals.user.id, "product.updated", params.id, {
-      change: "content",
+      change: statusChanged ? `content, status → ${status}` : "content",
       title: titleEn,
       variantCount: variantUpdates.length,
+      ...(renamed ? { slugFrom: renamed.from, slugTo: renamed.to } : {}),
     });
     background(
       platform,
       dispatchEvent(locals.content, {
         event: "product.updated",
-        payload: { id: params.id, change: "content" },
+        payload: statusChanged
+          ? { id: params.id, change: "status", status }
+          : { id: params.id, change: "content" },
       }),
     );
+
+    // Stock last: each staged row is one ledger adjustment, as before.
+    // On a failure the rows already applied are reported back, so the
+    // form clears them and a retry cannot apply them twice.
+    const applied: string[] = [];
+    for (const a of adjustments) {
+      const result = await applyAdjustment(
+        env,
+        platform,
+        locals.user.id,
+        params.id,
+        a.id,
+        a.delta,
+      );
+      if ("error" in result) {
+        return fail(result.status, {
+          error: result.error,
+          field: `variant_${a.id}_adjust`,
+          applied,
+        });
+      }
+      applied.push(a.id);
+    }
     return { success: true, message: "Product saved" };
   },
 
@@ -247,43 +575,149 @@ export const actions: Actions = {
     if (!Number.isFinite(delta) || Math.abs(delta) > 1_000_000) {
       return fail(400, { error: "Delta must be a reasonable integer" });
     }
-    const svc = new ShopService(env.DB);
-    const owner = await stockOwner(env.DB);
-    if (owner) {
-      const variant = await env.DB.prepare(
-        `SELECT sku FROM shop_product_variants WHERE id = ?1`,
-      )
-        .bind(variantId)
-        .first<{ sku: string | null }>();
-      if (variant?.sku) {
-        return fail(409, {
-          error: `Stock for ${variant.sku} is managed in ${owner.name}. Change it there.`,
-        });
-      }
-    }
-    try {
-      const result = await svc.adjustInventory(variantId, Math.trunc(delta));
-      await logAudit(env.DB, locals.user.id, "inventory.adjusted", variantId, {
-        delta,
-        productId: params.id,
-        newOnHand: result.onHand,
+    const result = await applyAdjustment(
+      env,
+      platform,
+      locals.user.id,
+      params.id,
+      variantId,
+      delta,
+    );
+    if ("error" in result) return fail(result.status, { error: result.error });
+    return {
+      success: true,
+      message: `Inventory adjusted (+${delta}, on_hand=${result.onHand})`,
+    };
+  },
+
+  // ── Variant structure (applied at once, not on save) ──────────────
+  // The editor only offers these while the form has no unsaved edits,
+  // then reloads, so a structure change never mixes with staged fields.
+
+  addOption: async (event) => {
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "option added",
+      (svc) =>
+        svc.addOption(
+          event.params.id,
+          String(fd.get("option_name") ?? ""),
+          String(fd.get("option_value") ?? ""),
+        ),
+      "Option added",
+    );
+  },
+
+  addOptionValue: async (event) => {
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "option value added",
+      (svc) =>
+        svc.addOptionValue(
+          event.params.id,
+          String(fd.get("option_id") ?? ""),
+          String(fd.get("option_value") ?? ""),
+        ),
+      "Value added",
+    );
+  },
+
+  removeOptionValue: async (event) => {
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "option value removed",
+      (svc) =>
+        svc.removeOptionValue(
+          event.params.id,
+          String(fd.get("value_id") ?? ""),
+        ),
+      "Value removed",
+    );
+  },
+
+  addVariant: async (event) => {
+    const fd = await event.request.formData();
+    const priceSatang = parseBahtToSatang(String(fd.get("price") ?? ""));
+    if (priceSatang === null || priceSatang <= 0) {
+      return fail(400, {
+        error: "Variant price must be a positive number (e.g. 199.50)",
+        field: "price",
       });
-      // Back-in-stock notify (v3.17 D4): fire on any on_hand INCREASE.
-      // Fire-and-forget — restock mail is best-effort and must never
-      // delay or fail the admin's stock adjustment.
-      if (delta > 0) {
-        background(platform, notifyBackInStock(env, env.DB, variantId));
-      }
-      return {
-        success: true,
-        message: `Inventory adjusted (+${delta}, on_hand=${result.onHand})`,
-      };
-    } catch (err) {
-      if (err instanceof ShopValidationError) {
-        return fail(400, { error: err.message });
-      }
-      throw err;
     }
+    const stock = parseStockInt(String(fd.get("stock") ?? ""), 0);
+    if (stock === null) {
+      return fail(400, {
+        error: "Stock must be a whole number of 0 or more",
+        field: "stock",
+      });
+    }
+    const optionValueIds = fd
+      .getAll("option_value_id")
+      .map((v) => String(v).trim())
+      .filter(Boolean);
+    // Opening stock while a connector owns stock would bypass it.
+    const ctx = await structureContext(event.locals, event.platform);
+    if ("failure" in ctx) return ctx.failure;
+    const sku = String(fd.get("sku") ?? "").trim();
+    if (stock > 0 && sku && (await stockOwner(ctx.env.DB))) {
+      return fail(409, {
+        error:
+          "Stock for this SKU is managed by a connected app. Add the variant with 0 and set stock there.",
+        field: "stock",
+      });
+    }
+    return structureChange(
+      event,
+      "variant added",
+      (svc) =>
+        svc.addVariant(event.params.id, {
+          optionValueIds,
+          priceSatang,
+          sku: sku || null,
+          initialOnHand: stock,
+        }),
+      "Variant added",
+    );
+  },
+
+  archiveVariant: async (event) => {
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "variant archived",
+      (svc) =>
+        svc.archiveVariant(event.params.id, String(fd.get("variant_id") ?? "")),
+      "Variant archived",
+    );
+  },
+
+  restoreVariant: async (event) => {
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "variant restored",
+      (svc) =>
+        svc.restoreVariant(event.params.id, String(fd.get("variant_id") ?? "")),
+      "Variant restored",
+    );
+  },
+
+  deleteVariant: async (event) => {
+    if (!event.locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(event.locals.user, "admin")) {
+      return fail(403, { error: "Only admins can delete variants" });
+    }
+    const fd = await event.request.formData();
+    return structureChange(
+      event,
+      "variant deleted",
+      (svc) =>
+        svc.deleteVariant(event.params.id, String(fd.get("variant_id") ?? "")),
+      "Variant deleted",
+    );
   },
 
   delete: async ({ locals, platform, params }) => {

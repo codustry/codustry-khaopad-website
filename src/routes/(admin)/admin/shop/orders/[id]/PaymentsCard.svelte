@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Card } from '$lib/components/admin';
 	/**
 	 * Payment ledger for one order (0058/0059): every attempt, the money
 	 * that arrived, and money that arrived but was NOT applied (refund
@@ -100,13 +101,8 @@
 	const rows = $derived([...payments].reverse());
 </script>
 
-<section class="space-y-3 rounded-lg border border-border p-4 text-sm" aria-labelledby="payments-heading">
-	<h2
-		id="payments-heading"
-		class="text-sm font-semibold uppercase tracking-wider text-muted-foreground"
-	>
-		{m.shop_pay_title()}
-	</h2>
+<Card title={m.shop_pay_title()} id="payments">
+	<div class="space-y-3 text-sm">
 
 	{#if unappliedSatang > 0}
 		<div
@@ -228,4 +224,5 @@
 			</ul>
 		{/if}
 	</details>
-</section>
+	</div>
+</Card>
