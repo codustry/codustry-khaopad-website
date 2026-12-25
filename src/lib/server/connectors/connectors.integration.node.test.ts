@@ -211,11 +211,14 @@ describe("sync jobs", () => {
         calls === 1 ? 3 * 60 * 60_000 : null,
       );
     };
-    const { id } = await enqueueJob(d1, {
-      connectorId: c.id,
-      kind: "orders.pull",
-    });
+    // Enqueue on the same pinned clock the ticks use, so the test does not
+    // depend on today's date.
     let t = Date.parse("2026-12-25T00:00:00Z");
+    const { id } = await enqueueJob(
+      d1,
+      { connectorId: c.id, kind: "orders.pull" },
+      new Date(t),
+    );
     const tick = () => drainSyncJobs(deps(), { now: () => new Date(t) });
 
     await tick();
@@ -327,8 +330,8 @@ describe("sync jobs", () => {
 
   it("a claimed job is not claimed twice; an expired lease is reclaimed", async () => {
     const c = await activeConnector();
-    await enqueueJob(d1, { connectorId: c.id, kind: "orders.pull" });
     const t0 = new Date("2026-12-25T00:00:00Z");
+    await enqueueJob(d1, { connectorId: c.id, kind: "orders.pull" }, t0);
     expect(await claimDueJobs(d1, 10, t0)).toHaveLength(1);
     expect(await claimDueJobs(d1, 10, t0)).toHaveLength(0);
     const later = new Date(t0.getTime() + LEASE_MS + 1);
