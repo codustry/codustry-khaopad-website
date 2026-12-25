@@ -268,7 +268,6 @@ const CONFIRM_ALLOWED = new Set([
   "/admin/forms/[id]/+page.svelte",
   "/admin/navigation/+page.svelte",
   "/admin/shop/collections/[id]/+page.svelte",
-  "/admin/shop/orders/[id]/+page.svelte",
   "/admin/shop/products/[id]/+page.svelte",
   "/admin/shop/products/+page.svelte",
   "/admin/subscribers/+page.svelte",

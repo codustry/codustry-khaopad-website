@@ -73,3 +73,17 @@ describe("parseOrderListQuery", () => {
     expect(q.q).toHaveLength(100);
   });
 });
+
+describe("orderNeighbours (source pin)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(
+    new URL("./admin-orders.ts", import.meta.url),
+    "utf8",
+  );
+  it("walks the same filtered list the operator came from", () => {
+    expect(src).toMatch(
+      /orderNeighbours[\s\S]*parseOrderListQuery\(new URLSearchParams\(from\)/,
+    );
+    expect(src).toMatch(/orderNeighbours[\s\S]*where\(orderListWhere\(q\)\)/);
+  });
+});
