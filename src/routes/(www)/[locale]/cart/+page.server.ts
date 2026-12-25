@@ -12,7 +12,9 @@ import { verifyRestoreToken } from "$plugins/shop/abandoned-cart-email";
 import {
   appliedDiscount,
   applyPendingDiscount,
+  winningAutomaticDiscount,
 } from "$lib/server/shop/discount-link";
+import { discountThrottle } from "$lib/server/shop/rate-limit";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -21,6 +23,7 @@ export const load: PageServerLoad = async ({
   locals,
   depends,
   url,
+  request,
 }) => {
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
@@ -67,13 +70,26 @@ export const load: PageServerLoad = async ({
   );
   // A code from a shared link waits in a cookie until there is a cart.
   if (cart && items.length > 0) {
-    await applyPendingDiscount(env.DB, cookies, cart, subtotal, locals.user);
+    await applyPendingDiscount(
+      env.DB,
+      cookies,
+      cart,
+      subtotal,
+      locals.user,
+      discountThrottle(env, request),
+    );
   }
   const discount = cart
     ? await appliedDiscount(env.DB, cart, subtotal, locals.user)
     : null;
+  // The automatic discount checkout/start will apply when it beats the code.
+  const automaticDiscount =
+    items.length > 0
+      ? await winningAutomaticDiscount(env.DB, discount, subtotal, locals.user)
+      : null;
   return {
     discount,
+    automaticDiscount,
     cart: cart ? { id: cart.id, status: cart.status } : null,
     items,
     subtotalSatang: subtotal,

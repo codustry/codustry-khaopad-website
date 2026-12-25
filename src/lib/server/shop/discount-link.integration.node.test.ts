@@ -7,9 +7,13 @@ import {
   appliedDiscount,
   applyPendingDiscount,
   discountLinkHook,
+  discountedSubtotal,
   normalizeDiscountCode,
   safeRedirectPath,
+  winningAutomaticDiscount,
 } from "./discount-link";
+import { addRedeemCodes, createDiscount } from "$plugins/shop/discount-service";
+import { SHOP_RATE_LIMITS, isRateLimited, rateLimitStore } from "./rate-limit";
 import { GET as discountRouteGET } from "../../../routes/(www)/discount/[code]/+server";
 
 /** In-memory Cookies with SvelteKit's serialize shape. */
@@ -240,5 +244,132 @@ describe("applying a pending code to the cart", () => {
         null,
       ),
     ).toBeNull();
+  });
+
+  it("a personal code from a link stays the code the shopper was sent", async () => {
+    // A unique-code promotion's own code is a SET- sentinel that can never
+    // be redeemed; storing it lost the discount on the next load.
+    const promo = await createDiscount(db, {
+      codeSet: "unique",
+      kind: "fixed_satang",
+      valueSatang: 2000,
+    });
+    await addRedeemCodes(db, promo, [{ code: "VIP-ALICE", maxUses: 1 }]);
+    const { cookies, jar } = fakeCookies({ [DISCOUNT_COOKIE]: "VIP-ALICE" });
+    const cart = { id: "c1", discountCode: null as string | null };
+    await applyPendingDiscount(db, cookies, cart, 20000, null);
+    expect(cartCode()).toBe("VIP-ALICE");
+    expect(cart.discountCode).toBe("VIP-ALICE");
+    expect(jar.has(DISCOUNT_COOKIE)).toBe(false);
+    // The summary shows the typed code, not the sentinel, and it still
+    // validates on the next load.
+    expect(await appliedDiscount(db, cart, 20000, null)).toEqual({
+      code: "VIP-ALICE",
+      ok: true,
+      amountSatang: 2000,
+      freeShipping: false,
+    });
+  });
+
+  describe("the cookie shares the discount-failure rate limit", () => {
+    const store = () =>
+      rateLimitStore({ DB: db, BETTER_AUTH_SECRET: "test-secret-0123456789" });
+    const throttle = () => ({ store: store(), ip: "203.0.113.7" });
+    const tryCookie = async (code: string) => {
+      const { cookies, jar } = fakeCookies({ [DISCOUNT_COOKIE]: code });
+      const cart = { id: "c1", discountCode: null as string | null };
+      await applyPendingDiscount(db, cookies, cart, 20000, null, throttle());
+      return { cart, jar };
+    };
+
+    it("rejected cookie codes count, and past the limit no code is checked", async () => {
+      for (let i = 0; i < SHOP_RATE_LIMITS.discountFailures.limit; i++) {
+        await tryCookie(`GUESS${i}`);
+      }
+      expect(
+        await isRateLimited(
+          store(),
+          SHOP_RATE_LIMITS.discountFailures,
+          "203.0.113.7",
+        ),
+      ).toBe(true);
+      // A correct guess now gets no answer: not applied, cookie kept.
+      const { cart, jar } = await tryCookie("SALE10");
+      expect(cart.discountCode).toBeNull();
+      expect(cartCode()).toBeNull();
+      expect(jar.get(DISCOUNT_COOKIE)).toBe("SALE10");
+      // Another client is unaffected.
+      const other = fakeCookies({ [DISCOUNT_COOKIE]: "SALE10" });
+      await applyPendingDiscount(
+        db,
+        other.cookies,
+        { id: "c1", discountCode: null },
+        20000,
+        null,
+        { store: store(), ip: "198.51.100.1" },
+      );
+      expect(cartCode()).toBe("SALE10");
+    });
+
+    it("a code waiting for a bigger basket is not counted as a failure", async () => {
+      for (let i = 0; i < SHOP_RATE_LIMITS.discountFailures.limit + 2; i++) {
+        const { jar } = await tryCookie("BIG500");
+        expect(jar.get(DISCOUNT_COOKIE)).toBe("BIG500");
+      }
+      expect(
+        await isRateLimited(
+          store(),
+          SHOP_RATE_LIMITS.discountFailures,
+          "203.0.113.7",
+        ),
+      ).toBe(false);
+    });
+  });
+
+  describe("automatic discounts in the page total", () => {
+    beforeEach(async () => {
+      // 5% over THB 250, like a bulk-order promotion.
+      await createDiscount(db, {
+        method: "automatic",
+        kind: "percent",
+        valuePercent: 5,
+        minOrderSatang: 25000,
+      });
+    });
+
+    it("shows the automatic discount checkout/start will apply when there is no code", async () => {
+      const auto = await winningAutomaticDiscount(db, null, 345000, null);
+      expect(auto).toEqual({ amountSatang: 17250, freeShipping: false });
+      expect(discountedSubtotal(345000, null, auto)).toBe(327750);
+    });
+
+    it("the better of code and automatic wins, ties to the code", async () => {
+      // SALE10 is THB 10 off; 5% of THB 3,450 is THB 172.50.
+      const code = await appliedDiscount(
+        db,
+        { id: "c1", discountCode: "SALE10" },
+        345000,
+        null,
+      );
+      const auto = await winningAutomaticDiscount(db, code, 345000, null);
+      expect(auto).toEqual({ amountSatang: 17250, freeShipping: false });
+      expect(discountedSubtotal(345000, code, auto)).toBe(327750);
+      // At THB 200 the automatic's minimum is not met: the code applies.
+      const small = await appliedDiscount(
+        db,
+        { id: "c1", discountCode: "SALE10" },
+        20000,
+        null,
+      );
+      expect(await winningAutomaticDiscount(db, small, 20000, null)).toBeNull();
+      expect(discountedSubtotal(20000, small, null)).toBe(19000);
+      const tie = {
+        code: "X",
+        ok: true as const,
+        amountSatang: 1500,
+        freeShipping: false,
+      };
+      expect(await winningAutomaticDiscount(db, tie, 30000, null)).toBeNull();
+    });
   });
 });
