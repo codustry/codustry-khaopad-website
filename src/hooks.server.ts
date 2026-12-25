@@ -22,6 +22,7 @@ import { R2MediaService } from "$lib/server/media";
 import { initPlugins } from "$lib/plugins";
 import { injectAppHead } from "$lib/server/app-head";
 import { discountLinkHook } from "$lib/server/shop/discount-link";
+import { attributionHook } from "$lib/server/analytics/attribution-hook";
 import { cacheControlFor } from "$lib/server/http/cache-policy";
 import {
   TURNSTILE_CSP,
@@ -519,6 +520,7 @@ export const handle = sequence(
   pluginInitHook,
   paraglideLocaleHook,
   discountLinkHook,
+  attributionHook,
   authHook,
   cacheHook,
   securityHeadersHook,

@@ -78,6 +78,25 @@ Search engines and social networks are matched against an allow-list. Multi-TLD 
 
 Internal navigation is excluded from the sources and landing-pages tables — a visitor moving between your own pages is not an acquisition, and leaving it in would swamp every real source on any site with a nav bar. It remains visible as its own channel row.
 
+## Order attribution
+
+The counters above can't say which campaign produced revenue, because they never link a landing to anything. Order attribution does that for shoppers who agreed to analytics, and only for them. It is a separate store, and it is per order.
+
+**How it works.** A first-party cookie, `kp_attr` (HttpOnly, 30 days), holds two touches: the first and the most recent non-direct one. A touch is written on a full page load from outside the site, or from a tagged link (`utm_*` or an ad click id). Internal navigation is never a touch. A direct visit counts only when nothing is stored yet. The visitor's very first landing is rendered before consent exists, so when they accept analytics in the banner, `/api/consent` records that landing too. The cart copies the cookie when items are added and again at checkout start, and the order freezes the cart's value together with the discount code used.
+
+**What a touch holds:** marketing channel (`direct`, `organic_search`, `paid_search`, `social`, `paid_social`, `email`, `affiliate`, `referral`), source, medium, campaign, `utm_content`, `utm_term`, the referring **host**, the landing path without its query string, the click-id type, and the UTC date. Every value goes through the same normalisation and cardinality caps as `visitor_sources` (see below). The cookie is client-controlled, so every field is validated again whenever it is read.
+
+**Consent rules:**
+
+- No `consent.analytics`: nothing is read or written, the cookie is deleted, and the cart's attribution is cleared at the next cart change or checkout. The order gets `NULL`.
+- Ad click ids (`gclid`, `gbraid`, `wbraid`, `fbclid`, `ttclid`, `msclkid`) are advertising identifiers. Their values are kept only with `consent.marketing`. With analytics consent alone, only the type is kept (`click_id_type: "gclid"`), which is enough to tell paid traffic from organic. Consent is checked again on every read, so withdrawing marketing consent drops a stored click id before checkout.
+- No IP address, user agent or full referring URL is ever stored.
+
+**Where it shows:**
+
+- **Admin → Reports → Marketing** (`/admin/reports/marketing`, admin role and above): revenue, orders, AOV and net of refunds by channel, source/medium, campaign or discount code, with last-touch or first-touch credit, and a CSV export. Orders without attribution are shown as "not tracked". The discount-code view uses the order's own discount data, so it covers every order.
+- The Admin API order payload (`attribution`). Click-id values there need the `customers:read` scope.
+
 ## Files
 
 | Path                                                                | What                                                             |
@@ -87,3 +106,6 @@ Internal navigation is excluded from the sources and landing-pages tables — a 
 | `src/lib/server/analytics/visitor-sources.integration.node.test.ts` | Pins the consent gate, the aggregate shape, the cardinality cap. |
 | `drizzle/0034_visitor_sources.sql`                                  | The table.                                                       |
 | `src/routes/(admin)/admin/analytics/`                               | The admin page.                                                  |
+| `src/lib/server/analytics/attribution.ts`                           | Order attribution: touches, consent rules, the `kp_attr` cookie. |
+| `src/plugins/shop/marketing-report.ts`                              | The marketing report and its CSV.                                |
+| `drizzle/0053_order_attribution.sql`                                | `attribution_json` on carts and orders.                          |

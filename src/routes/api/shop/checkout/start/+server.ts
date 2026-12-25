@@ -52,6 +52,7 @@ import { track, buildEventContext } from "$lib/server/analytics/track";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { requireSameOrigin } from "$lib/server/http/same-origin";
 import { grantOrderAccess } from "$lib/server/shop/order-access";
+import { syncCartAttribution } from "$lib/server/shop/cart-attribution";
 import {
   RATE_LIMITED_BODY,
   SHOP_RATE_LIMITS,
@@ -367,6 +368,32 @@ export const POST: RequestHandler = async ({
       tax: taxRate,
     });
 
+    // v3.4: resolve attributedArticleSlug → article id (used by the
+    // analytics purchase event and, with consent, the order attribution).
+    let attributedArticleId: string | undefined;
+    if (
+      body?.attributedArticleSlug &&
+      // Cap length at 128 chars — slugify's practical max is ~80,
+      // this leaves headroom without inviting a DOS via a 100KB
+      // payload dropped into getArticleBySlug.
+      body.attributedArticleSlug.length <= 128 &&
+      /^[a-z0-9-]+$/.test(body.attributedArticleSlug)
+    ) {
+      try {
+        const article = await locals.content.getArticleBySlug(
+          body.attributedArticleSlug,
+        );
+        if (article) attributedArticleId = article.id;
+      } catch {
+        /* content provider unavailable — attribution stays undefined */
+      }
+    }
+    // 0053: refresh the cart's attribution from the consent-gated
+    // cookie; createFromCart snapshots it onto the order.
+    await syncCartAttribution(env.DB, cart, cookies, {
+      referringArticleId: attributedArticleId ?? null,
+    });
+
     // Claims the cart atomically (a concurrent start on the same cart
     // gets CART_LOCKED) and reserves every line.
     const { reservations } = await cartSvc.startCheckout({
@@ -449,24 +476,6 @@ export const POST: RequestHandler = async ({
     // forward — dashboard's article analytics reads attributedArticleId
     // from `purchase` events to power the "products this article drove"
     // panel.
-    let attributedArticleId: string | undefined;
-    if (
-      body?.attributedArticleSlug &&
-      // Cap length at 128 chars — slugify's practical max is ~80,
-      // this leaves headroom without inviting a DOS via a 100KB
-      // payload dropped into getArticleBySlug.
-      body.attributedArticleSlug.length <= 128 &&
-      /^[a-z0-9-]+$/.test(body.attributedArticleSlug)
-    ) {
-      try {
-        const article = await locals.content.getArticleBySlug(
-          body.attributedArticleSlug,
-        );
-        if (article) attributedArticleId = article.id;
-      } catch {
-        /* content provider unavailable — attribution stays undefined */
-      }
-    }
     background(
       platform,
       track(
