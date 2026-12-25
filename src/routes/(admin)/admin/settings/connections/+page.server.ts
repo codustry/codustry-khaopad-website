@@ -29,6 +29,7 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
       platformReady: false,
       apiKeyConfigured: false,
       webhookSecretConfigured: false,
+      inboundSecretConfigured: false,
       lastSync: null,
       totalCount: 0,
       errorCount: 0,
@@ -38,6 +39,7 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
   // Booleans only — never a value or preview (see docblock).
   const secrets = await getSecrets(env, [
     "TONBAB_API_KEY",
+    "TONBAB_INBOUND_SECRET",
     "TONBAB_WEBHOOK_SECRET",
   ]);
 
@@ -66,6 +68,7 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
     platformReady: true,
     apiKeyConfigured: Boolean(secrets.TONBAB_API_KEY),
     webhookSecretConfigured: Boolean(secrets.TONBAB_WEBHOOK_SECRET),
+    inboundSecretConfigured: Boolean(secrets.TONBAB_INBOUND_SECRET),
     lastSync: last
       ? {
           at: last.createdAt,

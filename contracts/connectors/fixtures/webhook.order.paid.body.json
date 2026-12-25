@@ -1,0 +1,1 @@
+{"id":"evt_7Hq2","type":"order.paid","created_at":"2026-12-25T04:12:09Z","api_version":"2026-12-25","data":{"order_id":"ord_Vb3k9QzP1","order_number":"KHP-2026-00042","financial_status":"paid","previous_financial_status":"pending","fulfillment_status":"unfulfilled","channel":"online_store","origin_connector":null,"updated_at":"2026-12-25T04:12:09Z"}}
