@@ -134,6 +134,19 @@ Example: `MEDIA_PUBLIC_BASE_URL=https://cdn.example.com` + `MEDIA_KEY_PREFIX=web
 
 Both are unset by default and behaviour is then unchanged. Existing media rows keep working: serve and delete always use the `r2_key` stored on the row, never a recomputed key, so changing the prefix later does not orphan old files. `/api/media/<id>` keeps working regardless, so old links never break.
 
+## Resized shop images (optional)
+
+Product cards, the product page and cart thumbnails can serve resized images through Cloudflare's URL transformations (`/cdn-cgi/image/width=…,format=auto/…`), so a phone downloads a 320 px tile instead of the original upload.
+
+This needs Image Transformations enabled for the zone (Cloudflare dashboard → Images → Transformations). Those URLs fail on a zone without it, so resizing is off by default. Turn it on per environment with a variable:
+
+```toml
+[env.production.vars]
+IMAGE_TRANSFORMS = "true"
+```
+
+Without it, the original image is served, still with width/height, `sizes`, lazy loading, and a high fetch priority on the product-page hero.
+
 ## Monitoring
 
 - **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails.
