@@ -29,6 +29,8 @@ import {
   mergeCspAdditions,
 } from "$lib/server/http/csp";
 import { analyticsPageViewHook } from "$lib/server/analytics/page-view-hook";
+import { trackingParamCacheHook } from "$lib/server/http/tracking-params";
+import { productCachePurgeHook } from "$lib/server/shop/cache-purge";
 import { installParaglideAsyncStorage } from "$lib/server/i18n/paraglide-storage";
 
 /**
@@ -516,6 +518,9 @@ export const handle = sequence(
   surfaceHook,
   bindingsHook,
   configurationGuardHook,
+  // Opens change tracking for write requests; purges cached product and
+  // collection pages after a successful write ($lib/server/shop/cache-purge).
+  productCachePurgeHook,
   pluginInitHook,
   paraglideLocaleHook,
   discountLinkHook,
@@ -524,4 +529,7 @@ export const handle = sequence(
   securityHeadersHook,
   adminWriteGuardHook,
   analyticsPageViewHook,
+  // Innermost so the page-view hook above still records ad clicks
+  // answered from the cache ($lib/server/http/tracking-params).
+  trackingParamCacheHook,
 );
