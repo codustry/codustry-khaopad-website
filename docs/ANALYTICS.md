@@ -12,6 +12,20 @@ The gate is pinned by tests in `src/lib/server/analytics/visitor-sources.integra
 
 Visitors who decline are simply not counted. There is no fallback path, no "essential analytics" carve-out, and no cookie-free estimation.
 
+## Consent v2: purposes, the consent log and re-prompting
+
+Consent has three optional purposes: `analytics`, `marketing` and `personalisation` (functional cookies are always on and not consentable). The banner offers **Reject all** and **Accept all** with equal weight and a per-purpose "manage" sheet. Nothing is pre-ticked.
+
+- **The visitor's copy** is the `khaopad_consent` cookie: `{ ts, analytics, marketing, personalisation, v: 2, pv, id }`. `pv` is the policy version at the time of the decision, `id` a random anonymous id. A v1 cookie reads as "no decision", so visitors are asked once about the new purpose after upgrading.
+- **The operator's copy** is the `consent_events` table (migration 0054), written by `/api/consent` before the cookie is set: subject (`user:<id>`, `email:<sha256>` or `anon:<id>`), per-purpose and per-channel values, `granted` / `withdrawn` / `partial`, policy version, source (`banner`, `footer`, `account`, `checkout`, `unsubscribe`, `admin`), a keyed IP hash and a timestamp. No email address is stored in it.
+- **Re-prompt:** changing the policy version in `/admin/privacy` makes the banner ask again. Earlier choices stay in effect until the visitor answers.
+- **Withdrawal:** the footer's "Privacy settings" link (any `[data-consent-manage]` element) reopens the sheet on every page; signed-in customers can also withdraw from their account page.
+- **Marketing channels:** `customer_marketing_consent` holds the current email / LINE / SMS marketing opt-in per customer (normalised email), all off by default. The checkout has one unticked email opt-in; the order keeps a snapshot of the cookie purposes and the opt-in in `shop_orders.marketing_consent_json`. A newsletter unsubscribe link also withdraws email marketing consent.
+- **Retention:** rows older than the retention window (default 1095 days, 30 to 3650, set in `/admin/privacy`) are pruned at most once a day, except each identified subject's latest row. Anonymous rows past the window go entirely.
+- **Data-subject requests:** `/admin/privacy` exports (JSON) or erases what the site holds about one email through a handler registry (`$lib/server/consent/data-subject.ts`). Orders are kept for accounting and say so. Plugins and deployments that store more personal data call `registerDataSubjectHandler()` from server-only code.
+
+The banner and policy templates are templates, not legal advice; check them against your own obligations.
+
 ## What is captured
 
 Two tables, both pure counters.

@@ -28,6 +28,8 @@
 	const locale = $derived(toLocale(page.params.locale ?? 'en'));
 
 	let email = $state(data.cart.email ?? data.userEmail ?? '');
+	// PDPA: marketing opt-in, unticked by default and never required.
+	let marketingOptIn = $state(false);
 	let submitting = $state(false);
 	let errorMessage = $state<string | null>(null);
 
@@ -321,6 +323,7 @@
 					body: JSON.stringify({
 						email: email.trim(),
 						attributedArticleSlug,
+						marketingOptIn,
 						...(shipToAddress
 							? {
 									shippingAddress: {
@@ -446,6 +449,19 @@
 						disabled={submitting}
 					/>
 				</div>
+				<label class="flex items-start gap-2 text-sm">
+					<input
+						type="checkbox"
+						name="marketingOptIn"
+						bind:checked={marketingOptIn}
+						disabled={submitting}
+						class="mt-0.5 h-4 w-4 shrink-0 rounded border-input accent-primary"
+					/>
+					<span>
+						{m.shop_marketing_opt_in()}
+						<span class="block text-xs text-muted-foreground">{m.shop_marketing_opt_in_help()}</span>
+					</span>
+				</label>
 			</section>
 
 			<section class="space-y-4 rounded-lg border border-border p-4">

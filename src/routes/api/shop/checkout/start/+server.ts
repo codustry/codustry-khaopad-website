@@ -60,6 +60,13 @@ import {
   shopRateLimitsEnabled,
   rateLimitStore,
 } from "$lib/server/shop/rate-limit";
+import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
+import { consentSettings } from "$lib/server/consent";
+import { hashIp } from "$lib/server/forms";
+import {
+  buildOrderConsent,
+  recordCheckoutConsent,
+} from "$lib/server/consent/order";
 import type { RequestHandler } from "./$types";
 
 /** KV key recording when the reservation sweep last ran. */
@@ -145,6 +152,11 @@ export const POST: RequestHandler = async ({
      * "products this article drove" with accurate revenue.
      */
     attributedArticleSlug?: string;
+    /**
+     * PDPA: the checkout's marketing opt-in checkbox (unticked by
+     * default). Only `true` counts as consent.
+     */
+    marketingOptIn?: unknown;
   } | null;
   // Stored lowercased: every access path compares case-insensitively,
   // and the order lookup form must match whatever casing was typed.
@@ -516,6 +528,22 @@ export const POST: RequestHandler = async ({
         /* best-effort — attribution loss is acceptable */
       }
     }
+
+    // PDPA consent v2: freeze the buyer's cookie-banner purposes and the
+    // marketing opt-in onto the order; a ticked box also records email
+    // marketing consent on the customer. Never fails the checkout.
+    await recordCheckoutConsent(env.DB, {
+      orderId,
+      email,
+      userId: locals.user?.id ?? null,
+      snapshot: buildOrderConsent(
+        parseConsent(cookies.get(CONSENT_COOKIE)),
+        body?.marketingOptIn === true,
+        consentSettings(await locals.content.getSettings().catch(() => null))
+          .policyVersion,
+      ),
+      ipHash: await hashIp(clientIp(request), env.BETTER_AUTH_SECRET),
+    });
 
     // Lets this browser open its own order page after paying — the
     // payment provider returns the customer to /order/<number> with no
