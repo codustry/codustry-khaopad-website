@@ -100,6 +100,13 @@ export const MANAGED_SECRETS: readonly SecretDef[] = [
     group: "Tonbab sync",
   },
   {
+    key: "TONBAB_INBOUND_SECRET",
+    label: "Tonbab inbound secret (v2)",
+    help: "Verifies the timestamped Tonbab-Signature header on inbound POS pushes to /api/sync/tonbab. Once this is stored and the older Tonbab webhook secret is removed, unsigned-timestamp (legacy) pushes are refused.",
+    sensitive: true,
+    group: "Tonbab sync",
+  },
+  {
     key: "RESEND_API_KEY",
     label: "Resend API key",
     help: "Sends order receipts, abandoned-cart email, sign-in codes and admin password-reset links. Leave unset to disable transactional email — the shop degrades quietly rather than failing, and password reset silently sends nothing.",

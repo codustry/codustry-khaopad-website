@@ -10,10 +10,12 @@ import type { WebhookDeliveryRecord } from "$lib/server/content/types";
 import { d1Shim, migratedDatabase } from "$lib/server/testing/sqlite-d1";
 import { dispatchEvent, redeliver, retryDueDeliveries } from "./index";
 import { MAX_ATTEMPTS } from "./policy";
+import { verifySignatureV2 } from "./signature";
 
 let sqlite: Database.Database;
 let content: D1ContentProvider;
 let webhookId: string;
+let webhookSecret: string;
 
 type Call = { url: string; headers: Record<string, string>; body: string };
 let calls: Call[];
@@ -79,6 +81,7 @@ beforeEach(async () => {
     events: ["order.paid" as never],
   });
   webhookId = wh.id;
+  webhookSecret = wh.secret;
 });
 
 afterEach(() => {
@@ -125,6 +128,18 @@ describe("durable webhook delivery", () => {
     expect(b.headers["X-Khaopad-Signature"]).toBe(
       a.headers["X-Khaopad-Signature"],
     );
+    // v2 is signed fresh per attempt and verifies against the body.
+    for (const call of [a, b]) {
+      expect(call.headers["Khaopad-Signature"]).toMatch(
+        /^t=\d+,v1=[0-9a-f]{64}$/,
+      );
+      const v = await verifySignatureV2(
+        webhookSecret,
+        call.body,
+        call.headers["Khaopad-Signature"],
+      );
+      expect(v.ok).toBe(true);
+    }
     expect(JSON.parse(a.body)).toMatchObject({
       eventId: d.eventId,
       event: "order.paid",
