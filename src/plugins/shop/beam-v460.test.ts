@@ -19,6 +19,7 @@ const CONFIG = {
   merchantId: "codustry-ova1t0",
   apiKey: "sk_test_abc123",
   webhookSecret: btoa("webhook-key-bytes"),
+  retryDelayMs: 0,
 };
 
 const CHARGE = {

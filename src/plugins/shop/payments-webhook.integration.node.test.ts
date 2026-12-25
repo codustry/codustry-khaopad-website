@@ -1015,6 +1015,55 @@ describe("Beam payment webhooks (v4.6.0)", () => {
     });
   });
 
+  it("an EXPIRED / CANCELLED charge is a dead attempt: order stays payable, a later success settles it", async () => {
+    pending("x1", "ch_x1");
+    for (const status of ["EXPIRED", "CANCELLED", "CANCELED"]) {
+      const dead = JSON.stringify({
+        chargeId: "ch_x1",
+        referenceId: "KP-2026-x1",
+        status,
+      });
+      const res = await postBeamWebhook(dead, "charge.expired");
+      expect(res.status).toBe(200);
+      expect(orderRow("x1")).toMatchObject({
+        status: "pending",
+        financial_status: "pending",
+      });
+    }
+    const ok = JSON.stringify({
+      chargeId: "ch_x1_retry",
+      referenceId: "KP-2026-x1",
+      status: "SUCCEEDED",
+      amount: 25000,
+      currency: "THB",
+    });
+    expect((await postBeamWebhook(ok, "charge.succeeded")).status).toBe(200);
+    expect(orderRow("x1")).toMatchObject({
+      status: "paid",
+      provider_charge_id: "ch_x1_retry",
+    });
+  });
+
+  it("a dead attempt for an unknown order, or without X-Beam-Event, is acknowledged (no retry storm)", async () => {
+    const unknown = JSON.stringify({
+      chargeId: "ch_nobody",
+      referenceId: "KP-2026-nobody",
+      status: "EXPIRED",
+    });
+    const res = await postBeamWebhook(unknown, "charge.expired");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, matched: false });
+
+    pending("x2", "ch_x2");
+    const headerless = JSON.stringify({
+      chargeId: "ch_x2",
+      referenceId: "KP-2026-x2",
+      status: "FAILED",
+    });
+    expect((await postBeamWebhook(headerless)).status).toBe(200);
+    expect(orderRow("x2").status).toBe("pending");
+  });
+
   it("payment_link.paid (card / hosted page) settles the order", async () => {
     pending("l1", "plink_1");
     const body = JSON.stringify({
@@ -1152,6 +1201,58 @@ describe("status check and sweep reconcile with Beam (#218)", () => {
       charge: "failed",
     });
     expect(orderRow("r3").status).toBe("pending");
+  });
+
+  it("reports an EXPIRED / CANCELLED charge as failed and leaves the order payable", async () => {
+    for (const [id, status] of [
+      ["r3e", "EXPIRED"],
+      ["r3c", "CANCELLED"],
+    ] as const) {
+      pending(id);
+      beamCharge({ chargeId: `ch_${id}`, status });
+      expect(await poll(`KP-2026-${id}`, "buyer@example.com")).toEqual({
+        ok: true,
+        status: "pending",
+        charge: "failed",
+      });
+      expect(orderRow(id)).toMatchObject({
+        status: "pending",
+        financial_status: "pending",
+      });
+    }
+  });
+
+  it("a transient 502 on the status lookup is retried once and still settles", async () => {
+    pending("r6");
+    let calls = 0;
+    const paidBody = succeeded("r6");
+    const spy = vi.fn(
+      async (
+        _url: string,
+      ): Promise<{
+        ok: boolean;
+        status: number;
+        json: () => Promise<unknown>;
+        text: () => Promise<string>;
+      }> => {
+        calls++;
+        const first = calls === 1;
+        return {
+          ok: !first,
+          status: first ? 502 : 200,
+          json: async () => (first ? null : paidBody),
+          text: async () =>
+            first ? "<html>bad gateway</html>" : JSON.stringify(paidBody),
+        };
+      },
+    );
+    vi.stubGlobal("fetch", spy);
+    expect(await poll("KP-2026-r6", "buyer@example.com")).toEqual({
+      ok: true,
+      status: "paid",
+    });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(orderRow("r6").status).toBe("paid");
   });
 
   it("refuses to settle when Beam's amount doesn't match the order", async () => {
