@@ -19,12 +19,18 @@ import {
   PENDING_ORDER_EXPIRY_MS,
   pendingOrderExpiryMs,
 } from "$plugins/shop/order-service";
-import { CENTRAL_JOB } from "$plugins/shop/central-jobs";
+import {
+  CENTRAL_JOB,
+  cancelReleaseRef,
+  queueCentralFollowUp,
+} from "$plugins/shop/central-jobs";
+import { COD_HOLD_MS, COD_PROVIDER } from "$plugins/shop/cod";
 import { JobError, type ConnectorContext, type JobResult } from "./manifest";
 import { getActiveConnectorByKind } from "./service";
 import {
   centralConfig,
   commitCentral,
+  releaseByRef,
   releaseCentral,
   reserveCentral,
   type CentralConfig,
@@ -71,6 +77,27 @@ async function setCentral(
     .run();
 }
 
+/** After a reserve timeout, wait this long before releasing by order_ref. */
+export const RELEASE_REF_DELAY_MS = 10 * 60 * 1000;
+
+/**
+ * Reservation TTL. An online order is unpaid for at most the pending
+ * window; a COD order stays pending until the cash is collected (up to
+ * COD_HOLD_DAYS) and only commits then, so its hold lasts that long plus
+ * a day.
+ */
+export function reserveTtlSeconds(
+  env: Pick<App.Platform["env"], "SHOP_PENDING_ORDER_EXPIRY_HOURS">,
+  providerName: string,
+): number {
+  if (providerName === COD_PROVIDER)
+    return Math.round((COD_HOLD_MS + 24 * 60 * 60 * 1000) / 1000);
+  return Math.round(
+    (pendingOrderExpiryMs(env.SHOP_PENDING_ORDER_EXPIRY_HOURS) ||
+      PENDING_ORDER_EXPIRY_MS) / 1000,
+  );
+}
+
 /**
  * The hook for createFromCart. Reserves every claim with Tonbab; on the
  * first failure it releases the ones already taken (best-effort, so a
@@ -86,6 +113,8 @@ export function tonbabCentralReserver(
 ) {
   return async (input: {
     orderId: string;
+    cartId: string;
+    providerName: string;
     email: string;
     phone: string | null;
     claims: CentralClaim[];
@@ -115,14 +144,13 @@ export function tonbabCentralReserver(
             phone: normalizePhone(input.phone) ?? null,
           },
           amountSatang: claim.amountSatang,
-          ttlSeconds: Math.round(
-            (pendingOrderExpiryMs(deps.env.SHOP_PENDING_ORDER_EXPIRY_HOURS) ||
-              PENDING_ORDER_EXPIRY_MS) / 1000,
-          ),
+          ttlSeconds: reserveTtlSeconds(deps.env, input.providerName),
+          cartId: input.cartId,
         },
         opts.fetchImpl,
       );
       if (r.ok) {
+        await cancelReleaseRef(d1, input.cartId, claim.code).catch(() => {});
         await setCentral(d1, claim.discountId, input.orderId, {
           status: "reserved",
           reservationId: r.reservationId,
@@ -149,17 +177,50 @@ export function tonbabCentralReserver(
           connectorId: null,
         });
       }
-      throw new CentralReserveError(
-        r.reason === "unreachable"
-          ? "unreachable"
-          : r.reason === "code_used"
-            ? "code_used"
-            : "rejected",
-        claim.code,
-        r.detail,
-      );
+      if (r.reason === "unreachable" && r.maybeHeld) {
+        // The request may have reached Tonbab: release what this order may
+        // hold, later (a resubmit within the delay replays the same
+        // reservation and cancels this job).
+        await queueCentralFollowUp(
+          d1,
+          {
+            connectorId: cfg.connectorId,
+            action: "release_ref",
+            discountId: claim.discountId,
+            orderId: input.orderId,
+            code: claim.code,
+            reservationId: "",
+            amountSatang: claim.amountSatang,
+            reason: "aborted",
+            cartId: input.cartId,
+          },
+          new Date(),
+          { delayMs: RELEASE_REF_DELAY_MS },
+        ).catch(() => {});
+      }
+      throw new CentralReserveError(r.reason, claim.code, r.detail);
     }
   };
+}
+
+async function orderTimeline(
+  d1: D1Database,
+  orderId: string,
+  message: string,
+): Promise<void> {
+  await d1
+    .prepare(
+      `INSERT INTO shop_order_events (id, order_id, kind, message, actor_email, created_at)
+       SELECT ?1, id, 'sync', ?3, NULL, ?4 FROM shop_orders WHERE id = ?2`,
+    )
+    .bind(
+      `oev_${crypto.randomUUID()}`,
+      orderId,
+      message,
+      new Date().toISOString(),
+    )
+    .run()
+    .catch(() => {});
 }
 
 /** Sync-job handler: commit or release one central reservation. */
@@ -168,12 +229,23 @@ export async function runCentralJob(
   payload: Record<string, unknown>,
   opts: { fetchImpl?: Fetch } = {},
 ): Promise<JobResult> {
-  const action = payload.action === "release" ? "release" : "commit";
+  const action =
+    payload.action === "release"
+      ? "release"
+      : payload.action === "release_ref"
+        ? "release_ref"
+        : "commit";
   const discountId = String(payload.discount_id ?? "");
   const orderId = String(payload.order_id ?? "");
   const code = String(payload.code ?? "");
   const reservationId = String(payload.reservation_id ?? "");
-  if (!discountId || !orderId || !code || !reservationId) {
+  const cartId = String(payload.cart_id ?? "");
+  if (
+    !discountId ||
+    !orderId ||
+    !code ||
+    (action === "release_ref" ? !cartId : !reservationId)
+  ) {
     throw new JobError("Malformed central follow-up payload.", false);
   }
   const cfg = await centralConfig(ctx.env, ctx.content, ctx.connector);
@@ -182,31 +254,35 @@ export async function runCentralJob(
     throw new JobError("Tonbab promotions API not configured.", true);
   }
   const outcome =
-    action === "commit"
-      ? await commitCentral(
-          cfg,
-          {
-            reservationId,
-            orderId,
-            code,
-            amountSatang: Number(payload.amount_satang ?? 0),
-          },
-          opts.fetchImpl,
-        )
-      : await releaseCentral(
-          cfg,
-          {
-            reservationId,
-            orderId,
-            code,
-            reason: String(payload.reason ?? "cancelled"),
-          },
-          opts.fetchImpl,
-        );
+    action === "release_ref"
+      ? await releaseByRef(cfg, { orderId, cartId, code }, opts.fetchImpl)
+      : action === "commit"
+        ? await commitCentral(
+            cfg,
+            {
+              reservationId,
+              orderId,
+              code,
+              amountSatang: Number(payload.amount_satang ?? 0),
+            },
+            opts.fetchImpl,
+          )
+        : await releaseCentral(
+            cfg,
+            {
+              reservationId,
+              orderId,
+              code,
+              reason: String(payload.reason ?? "cancelled"),
+            },
+            opts.fetchImpl,
+          );
   if (outcome.done) {
-    await setCentral(ctx.db, discountId, orderId, {
-      status: action === "commit" ? "committed" : "released",
-    });
+    // release_ref: the order was never written; no redemption row.
+    if (action !== "release_ref")
+      await setCentral(ctx.db, discountId, orderId, {
+        status: action === "commit" ? "committed" : "released",
+      });
     await ctx.log({
       direction: "outbound",
       action: `promotions.${action}`,
@@ -217,8 +293,18 @@ export async function runCentralJob(
     return { summary: { action, order_id: orderId, result: outcome.detail } };
   }
   if (outcome.retryable) throw new JobError(outcome.detail, true);
-  // Refused for good: a person has to look (central_status: conflict).
-  await setCentral(ctx.db, discountId, orderId, { status: "conflict" });
+  // Refused for good: a person has to look (central_status: conflict,
+  // on the order's timeline and in the connector's activity).
+  if (action !== "release_ref") {
+    await setCentral(ctx.db, discountId, orderId, { status: "conflict" });
+    await orderTimeline(
+      ctx.db,
+      orderId,
+      action === "commit"
+        ? `Tonbab did not count code ${code} (${outcome.detail}). Check the code's use in Tonbab.`
+        : `Tonbab did not release code ${code} (${outcome.detail}).`,
+    );
+  }
   await ctx.log({
     direction: "outbound",
     action: `promotions.${action}`,

@@ -704,6 +704,7 @@ export function buildPromotionFixtures(
   // webhook signing secret.
   const connectorId = "con_tonbab01";
   const orderRef = "ord_Gw7d2a";
+  const cartRef = "cart_Hq3m";
   const code = "NY-7KQ2M9TA";
   const central: Array<
     [string, string, Record<string, unknown>, string, number]
@@ -719,7 +720,8 @@ export function buildPromotionFixtures(
         amount_satang: 20000,
         ttl_seconds: 172800,
       },
-      `khaopad:${connectorId}:${orderRef}:${code}`,
+      // Stable per cart and code: a resubmit replays the reservation.
+      `khaopad:${connectorId}:cart:${cartRef}:${code}`,
       1798250000,
     ],
     [
@@ -735,6 +737,14 @@ export function buildPromotionFixtures(
       { order_ref: orderRef, reason: "expired" },
       `khaopad:${connectorId}:${orderRef}:${code}:release`,
       1798423000,
+    ],
+    [
+      // After a reserve that timed out: release by order_ref (no id).
+      "release_ref",
+      "/api/v1/promotions/codes/release",
+      { code, order_ref: orderRef, reason: "aborted" },
+      `khaopad:${connectorId}:cart:${cartRef}:${code}:release`,
+      1798250700,
     ],
   ];
   for (const [name, path, body, idem, t] of central) {
@@ -761,12 +771,27 @@ export function buildPromotionFixtures(
   out["central-reserve.reserve.code_used.response.json"] = json({
     error: { code: "code_used", message: "This code was redeemed at POS-01." },
   });
+  out["central-reserve.reserve.code_reserved.response.json"] = json({
+    error: {
+      code: "code_reserved",
+      message: "This code is held by an order in progress.",
+    },
+  });
   out["central-reserve.commit.response.json"] = json({
     reservation_id: "rsv_8KQ2",
     status: "committed",
   });
   out["central-reserve.commit.already.response.json"] = json({
     error: { code: "already_committed", message: "Already committed." },
+  });
+  out["central-reserve.commit.expired.response.json"] = json({
+    error: {
+      code: "reservation_expired",
+      message: "The reservation lapsed before commit.",
+    },
+  });
+  out["central-reserve.release_ref.response.json"] = json({
+    released: 1,
   });
   out["central-reserve.release.response.json"] = json({
     reservation_id: "rsv_8KQ2",

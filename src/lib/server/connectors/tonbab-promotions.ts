@@ -57,12 +57,26 @@ export async function centralConfig(
   };
 }
 
+/** Commit / release keys: per order and code (plus `:commit` / `:release`). */
 export function idempotencyKey(
   connectorId: string,
   orderId: string,
   code: string,
 ): string {
   return `khaopad:${connectorId}:${orderId}:${code}`;
+}
+
+/**
+ * Reserve key: stable per cart and code, so a shopper resubmitting after
+ * a timeout replays the first reservation instead of meeting it as
+ * `code_reserved`. A cart becomes at most one order.
+ */
+export function reserveIdempotencyKey(
+  connectorId: string,
+  cartId: string,
+  code: string,
+): string {
+  return `khaopad:${connectorId}:cart:${cartId}:${code}`;
 }
 
 type Fetch = typeof fetch;
@@ -127,10 +141,20 @@ const errorCode = (json: Record<string, unknown> | null) =>
 
 export type ReserveOutcome =
   | { ok: true; reservationId: string; expiresAt: string | null }
-  /** The code is used up (or unknown) at Tonbab: refuse it. */
-  | { ok: false; reason: "code_used" | "rejected"; detail: string }
-  /** Timeout, network, 5xx, 429: refuse (fail closed) and say so. */
-  | { ok: false; reason: "unreachable"; detail: string };
+  /** 409 code_used: the use is gone on another channel. */
+  | { ok: false; reason: "code_used"; detail: string }
+  /** 409 code_reserved: held by an order in flight (maybe our own). */
+  | { ok: false; reason: "code_reserved"; detail: string }
+  /** Any other refusal about the code (400, 422, other 409). */
+  | { ok: false; reason: "rejected"; detail: string }
+  /**
+   * Can't get an answer about the code: timeout, network, 5xx, 429, or
+   * an answer about us, not the code (401, 403, 404: token, scope or
+   * base URL wrong). Refuse (fail closed) and keep the code.
+   * `maybeHeld`: the request may have reached Tonbab (timeout, network,
+   * 5xx), so a reservation may exist and should be released.
+   */
+  | { ok: false; reason: "unreachable"; detail: string; maybeHeld: boolean };
 
 export async function reserveCentral(
   cfg: CentralConfig,
@@ -140,6 +164,7 @@ export async function reserveCentral(
     customer: { email: string | null; phone: string | null };
     amountSatang: number;
     ttlSeconds: number;
+    cartId: string;
   },
   fetchImpl: Fetch = fetch,
 ): Promise<ReserveOutcome> {
@@ -154,12 +179,17 @@ export async function reserveCentral(
       amount_satang: input.amountSatang,
       ttl_seconds: input.ttlSeconds,
     },
-    idempotencyKey(cfg.connectorId, input.orderId, input.code),
+    reserveIdempotencyKey(cfg.connectorId, input.cartId, input.code),
     RESERVE_TIMEOUT_MS,
     fetchImpl,
   );
   if ("error" in r)
-    return { ok: false, reason: "unreachable", detail: r.error };
+    return {
+      ok: false,
+      reason: "unreachable",
+      detail: r.error,
+      maybeHeld: true,
+    };
   if (r.status >= 200 && r.status < 300) {
     const id = r.json?.reservation_id;
     if (typeof id !== "string" || !id)
@@ -167,6 +197,7 @@ export async function reserveCentral(
         ok: false,
         reason: "unreachable",
         detail: "no reservation_id in the answer",
+        maybeHeld: true,
       };
     return {
       ok: true,
@@ -176,10 +207,25 @@ export async function reserveCentral(
     };
   }
   if (r.status === 429 || r.status >= 500)
-    return { ok: false, reason: "unreachable", detail: `HTTP ${r.status}` };
+    return {
+      ok: false,
+      reason: "unreachable",
+      detail: `HTTP ${r.status}`,
+      maybeHeld: r.status >= 500,
+    };
   const code = errorCode(r.json);
-  if (r.status === 409 && (code === "code_used" || code === "code_reserved"))
+  // About us, not the code: the token, scope or base URL is wrong.
+  if (r.status === 401 || r.status === 403 || r.status === 404)
+    return {
+      ok: false,
+      reason: "unreachable",
+      detail: `HTTP ${r.status} ${code}`.trim(),
+      maybeHeld: false,
+    };
+  if (r.status === 409 && code === "code_used")
     return { ok: false, reason: "code_used", detail: code };
+  if (r.status === 409 && code === "code_reserved")
+    return { ok: false, reason: "code_reserved", detail: code };
   return {
     ok: false,
     reason: "rejected",
@@ -215,13 +261,14 @@ async function followUp(
   if (r.status >= 200 && r.status < 300)
     return { done: true, detail: `HTTP ${r.status}` };
   const code = errorCode(r.json);
-  // Already committed / released / lapsed at Tonbab: nothing left to do.
-  if (
-    r.status === 409 &&
-    ["already_committed", "already_released", "reservation_expired"].includes(
-      code,
-    )
-  )
+  // Already in the state asked for: nothing left to do. A commit that
+  // finds the reservation lapsed is NOT done: the use isn't counted at
+  // Tonbab, so a person has to look (conflict).
+  const doneCodes =
+    action === "commit"
+      ? ["already_committed"]
+      : ["already_released", "reservation_expired"];
+  if (r.status === 409 && doneCodes.includes(code))
     return { done: true, detail: code };
   if (r.status === 404 && action === "release")
     return { done: true, detail: "not_found" };
@@ -268,4 +315,43 @@ export function releaseCentral(
     { ...input, body: { reason: input.reason } },
     fetchImpl,
   );
+}
+
+/**
+ * Release whatever this order holds for the code, without a reservation
+ * id: after a reserve that timed out (the reservation may exist, we never
+ * saw its id). 2xx, 404 and "already released / lapsed" are done.
+ */
+export async function releaseByRef(
+  cfg: CentralConfig,
+  input: { orderId: string; cartId: string; code: string },
+  fetchImpl: Fetch = fetch,
+): Promise<FollowUpOutcome> {
+  const r = await post(
+    cfg,
+    "/api/v1/promotions/codes/release",
+    { code: input.code, order_ref: input.orderId, reason: "aborted" },
+    `${reserveIdempotencyKey(cfg.connectorId, input.cartId, input.code)}:release`,
+    FOLLOW_UP_TIMEOUT_MS,
+    fetchImpl,
+  );
+  if ("error" in r) return { done: false, retryable: true, detail: r.error };
+  if (r.status >= 200 && r.status < 300)
+    return { done: true, detail: `HTTP ${r.status}` };
+  const code = errorCode(r.json);
+  if (r.status === 404) return { done: true, detail: "not_found" };
+  if (
+    r.status === 409 &&
+    ["already_released", "reservation_expired", "already_committed"].includes(
+      code,
+    )
+  )
+    return { done: true, detail: code };
+  if (r.status === 429 || r.status >= 500)
+    return { done: false, retryable: true, detail: `HTTP ${r.status}` };
+  return {
+    done: false,
+    retryable: false,
+    detail: `HTTP ${r.status} ${code}`.trim(),
+  };
 }

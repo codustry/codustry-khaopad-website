@@ -545,8 +545,11 @@ export const POST: RequestHandler = async ({
             { status: 409 },
           );
         }
-        // Used on another channel (or refused there): off the cart, and
-        // disabled here so it isn't offered again.
+        // Every other refusal takes the code off the cart. Only an
+        // explicit code_used also disables it here: a code held by an
+        // order in flight (code_reserved, possibly this shopper's own
+        // timed-out attempt) or refused for another reason may still be
+        // good.
         const next = withoutCartCode(cart.discountCode, err.code);
         await env.DB.prepare(
           `UPDATE shop_carts SET discount_code = ?2
@@ -555,21 +558,48 @@ export const POST: RequestHandler = async ({
           .bind(cart.id, next)
           .run()
           .catch(() => {});
-        await env.DB.prepare(
-          `UPDATE shop_discount_redeem_codes
-           SET status = 'disabled', disabled_reason = 'used_elsewhere', updated_at = ?2
-           WHERE code = ?1 AND status = 'active'`,
-        )
-          .bind(err.code, new Date().toISOString())
-          .run()
-          .catch(() => {});
+        if (err.kind === "code_reserved") {
+          return json(
+            {
+              ok: false,
+              code: "DISCOUNT_HELD",
+              discountCode: err.code,
+              message:
+                "This code is being used in another order right now. Try again shortly, or continue without it.",
+            },
+            { status: 409 },
+          );
+        }
+        if (err.kind === "code_used") {
+          await env.DB.prepare(
+            `UPDATE shop_discount_redeem_codes
+             SET status = 'disabled', disabled_reason = 'used_elsewhere', updated_at = ?2
+             WHERE code = ?1 AND status = 'active'`,
+          )
+            .bind(err.code, new Date().toISOString())
+            .run()
+            .catch(() => {});
+          return json(
+            {
+              ok: false,
+              code: "DISCOUNT_INVALID",
+              reason: "MAX_REDEMPTIONS_HIT",
+              discountCode: err.code,
+              message: `Discount code ${err.code} has already been used`,
+            },
+            { status: 409 },
+          );
+        }
+        console.warn(
+          `[shop.checkout] central reserve refused ${err.code}: ${err.detail}`,
+        );
         return json(
           {
             ok: false,
             code: "DISCOUNT_INVALID",
-            reason: "MAX_REDEMPTIONS_HIT",
+            reason: "NOT_ELIGIBLE",
             discountCode: err.code,
-            message: `Discount code ${err.code} has already been used`,
+            message: `Discount code ${err.code} can't be used for this order`,
           },
           { status: 409 },
         );

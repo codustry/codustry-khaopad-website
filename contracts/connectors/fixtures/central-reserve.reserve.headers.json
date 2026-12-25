@@ -3,7 +3,7 @@
   "_path": "/api/v1/promotions/codes/reserve",
   "Content-Type": "application/json",
   "Authorization": "Bearer <TONBAB_PROMOTIONS_TOKEN>",
-  "Idempotency-Key": "khaopad:con_tonbab01:ord_Gw7d2a:NY-7KQ2M9TA",
+  "Idempotency-Key": "khaopad:con_tonbab01:cart:cart_Hq3m:NY-7KQ2M9TA",
   "Khaopad-Signature": "t=1798250000,v1=ad092b98ed722267d7a47de0c4adeab55aaa3eb3933957ff552747d1bbf20372",
   "User-Agent": "Khaopad-Promotions/1",
   "_test": {

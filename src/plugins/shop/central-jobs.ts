@@ -15,27 +15,39 @@ export const CENTRAL_JOB = "promotions.central";
 
 export type CentralFollowUp = {
   connectorId: string;
-  action: "commit" | "release";
+  /**
+   * `release_ref`: release by order_ref after a reserve whose answer we
+   * never saw (timeout): no reservation id. Carries `cartId`.
+   */
+  action: "commit" | "release" | "release_ref";
   discountId: string;
   orderId: string;
   code: string;
   reservationId: string;
   amountSatang: number;
   reason?: "cancelled" | "expired" | "aborted";
+  cartId?: string;
 };
+
+/** Dedupe key of a release_ref job: per cart and code. */
+export function releaseRefDedupeKey(cartId: string, code: string): string {
+  return `central:release_ref:${cartId}:${code}`;
+}
 
 /** Queue one follow-up; a duplicate of a queued or running one is a no-op. */
 export async function queueCentralFollowUp(
   d1: D1Database,
   f: CentralFollowUp,
   now: Date = new Date(),
+  opts: { delayMs?: number } = {},
 ): Promise<void> {
   const iso = now.toISOString();
+  const runAt = new Date(now.getTime() + (opts.delayMs ?? 0)).toISOString();
   await d1
     .prepare(
       `INSERT INTO sync_jobs (id, connector_id, kind, payload, status, attempts,
          next_attempt_at, dedupe_key, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, 'queued', 0, ?5, ?6, ?5, ?5)
+       VALUES (?1, ?2, ?3, ?4, 'queued', 0, ?7, ?6, ?5, ?5)
        ON CONFLICT DO NOTHING`,
     )
     .bind(
@@ -50,9 +62,13 @@ export async function queueCentralFollowUp(
         reservation_id: f.reservationId,
         amount_satang: f.amountSatang,
         ...(f.reason ? { reason: f.reason } : {}),
+        ...(f.cartId ? { cart_id: f.cartId } : {}),
       }),
       iso,
-      `central:${f.action}:${f.orderId}:${f.discountId}`,
+      f.action === "release_ref" && f.cartId
+        ? releaseRefDedupeKey(f.cartId, f.code)
+        : `central:${f.action}:${f.orderId}:${f.discountId}`,
+      runAt,
     )
     .run();
 }
@@ -102,4 +118,22 @@ export async function sweepCentralCommits(
     });
   }
   return list.length;
+}
+
+/**
+ * A reserve for this cart and code succeeded: a queued release_ref from
+ * an earlier timed-out attempt must not release what is now this
+ * order's reservation (the stable key replays the same one).
+ */
+export async function cancelReleaseRef(
+  d1: D1Database,
+  cartId: string,
+  code: string,
+): Promise<void> {
+  await d1
+    .prepare(
+      `DELETE FROM sync_jobs WHERE dedupe_key = ?1 AND status = 'queued'`,
+    )
+    .bind(releaseRefDedupeKey(cartId, code))
+    .run();
 }

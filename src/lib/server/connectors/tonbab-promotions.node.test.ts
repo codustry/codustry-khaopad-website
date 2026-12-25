@@ -13,9 +13,10 @@ import {
 } from "../../../../contracts/connectors/gen-promotions";
 import {
   commitCentral,
-  idempotencyKey,
+  releaseByRef,
   releaseCentral,
   reserveCentral,
+  reserveIdempotencyKey,
   type CentralConfig,
 } from "./tonbab-promotions";
 
@@ -76,6 +77,7 @@ const reserveInput = {
   customer: { email: "nida@example.com", phone: "+66812345678" },
   amountSatang: 20000,
   ttlSeconds: 172800,
+  cartId: "cart_Hq3m",
 };
 
 describe("reserve", () => {
@@ -92,9 +94,23 @@ describe("reserve", () => {
     });
     expect(calls).toHaveLength(1);
     expectSigned(calls[0], "reserve");
-    expect(idempotencyKey("con_tonbab01", "ord_Gw7d2a", "NY-7KQ2M9TA")).toBe(
-      headersOf("reserve")["Idempotency-Key"],
+    expect(
+      reserveIdempotencyKey("con_tonbab01", "cart_Hq3m", "NY-7KQ2M9TA"),
+    ).toBe(headersOf("reserve")["Idempotency-Key"]);
+  });
+
+  it("the reserve key is per cart and code, not per order: a resubmit replays", async () => {
+    const a = mockFetch(200, fixture("central-reserve.reserve.response.json"));
+    await reserveCentral(cfg, reserveInput, a.impl);
+    await reserveCentral(
+      cfg,
+      { ...reserveInput, orderId: "ord_second_attempt" },
+      a.impl,
     );
+    const keys = a.calls.map(
+      (c) => (c.init.headers as Record<string, string>)["idempotency-key"],
+    );
+    expect(keys[0]).toBe(keys[1]);
   });
 
   it("409 code_used refuses the code", async () => {
@@ -107,6 +123,32 @@ describe("reserve", () => {
       reason: "code_used",
     });
   });
+
+  it("409 code_reserved is its own outcome (held in flight), never code_used", async () => {
+    const { impl } = mockFetch(
+      409,
+      fixture("central-reserve.reserve.code_reserved.response.json"),
+    );
+    expect(await reserveCentral(cfg, reserveInput, impl)).toMatchObject({
+      ok: false,
+      reason: "code_reserved",
+    });
+  });
+
+  it.each([401, 403, 404])(
+    "HTTP %i is about our config, not the code: unreachable, nothing held",
+    async (status) => {
+      const { impl } = mockFetch(
+        status,
+        JSON.stringify({ error: { code: "unauthorized" } }),
+      );
+      expect(await reserveCentral(cfg, reserveInput, impl)).toMatchObject({
+        ok: false,
+        reason: "unreachable",
+        maybeHeld: false,
+      });
+    },
+  );
 
   it("another 4xx is a refusal, not 'unreachable'", async () => {
     const { impl } = mockFetch(
@@ -161,7 +203,11 @@ describe("reserve", () => {
     const started = Date.now();
     const r = await reserveCentral(cfg, reserveInput, impl);
     const took = Date.now() - started;
-    expect(r).toMatchObject({ ok: false, reason: "unreachable" });
+    expect(r).toMatchObject({
+      ok: false,
+      reason: "unreachable",
+      maybeHeld: true,
+    });
     expect(took).toBeGreaterThanOrEqual(1400);
     expect(took).toBeLessThan(3000);
   });
@@ -206,6 +252,44 @@ describe("commit and release", () => {
       done: true,
       detail: "already_committed",
     });
+  });
+
+  it("a commit that finds the reservation lapsed is a conflict, not done", async () => {
+    expect(
+      await commitCentral(
+        cfg,
+        commitInput,
+        mockFetch(409, fixture("central-reserve.commit.expired.response.json"))
+          .impl,
+      ),
+    ).toEqual({
+      done: false,
+      retryable: false,
+      detail: "HTTP 409 reservation_expired",
+    });
+  });
+
+  it("release by order_ref sends the fixture bytes; 404 is done", async () => {
+    const ok = mockFetch(
+      200,
+      fixture("central-reserve.release_ref.response.json"),
+    );
+    const input = {
+      orderId: "ord_Gw7d2a",
+      cartId: "cart_Hq3m",
+      code: "NY-7KQ2M9TA",
+    };
+    expect(await releaseByRef(cfg, input, ok.impl)).toMatchObject({
+      done: true,
+    });
+    expectSigned(ok.calls[0], "release_ref");
+    expect(await releaseByRef(cfg, input, mockFetch(404, "").impl)).toEqual({
+      done: true,
+      detail: "not_found",
+    });
+    expect(
+      await releaseByRef(cfg, input, mockFetch(503, "").impl),
+    ).toMatchObject({ done: false, retryable: true });
   });
 
   it("5xx and network errors retry; another 4xx is a conflict for a person", async () => {

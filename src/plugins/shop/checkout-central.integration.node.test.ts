@@ -199,7 +199,13 @@ type Call = {
 };
 let calls: Call[] = [];
 /** Tonbab answers by path; `down` makes every call fail like a dead host. */
-function tonbab(answers: { reserve?: [number, unknown]; down?: boolean } = {}) {
+function tonbab(
+  answers: {
+    reserve?: [number, unknown];
+    commit?: [number, unknown];
+    down?: boolean;
+  } = {},
+) {
   calls = [];
   vi.stubGlobal(
     "fetch",
@@ -218,7 +224,9 @@ function tonbab(answers: { reserve?: [number, unknown]; down?: boolean } = {}) {
             200,
             { reservation_id: "rsv_1", expires_at: null },
           ])
-        : [200, { status: "ok" }];
+        : u.endsWith("/commit") && answers.commit
+          ? answers.commit
+          : [200, { status: "ok" }];
       return new Response(JSON.stringify(json), { status });
     }),
   );
@@ -296,8 +304,9 @@ describe("cross-channel codes (redemption_scope global)", () => {
       amount_satang: 20000,
       ttl_seconds: 172800,
     });
+    // Per cart and code: a resubmit replays the same reservation.
     expect(calls[0].headers["idempotency-key"]).toBe(
-      `khaopad:con_tonbab01:${orderId}:NY-GLOBAL1`,
+      `khaopad:con_tonbab01:cart:${CART}:NY-GLOBAL1`,
     );
     expect(calls[0].headers["khaopad-signature"]).toMatch(
       /^t=\d+,v1=[0-9a-f]{64}$/,
@@ -406,7 +415,10 @@ describe("cross-channel codes (redemption_scope global)", () => {
     expect(count(`SELECT COUNT(*) AS n FROM shop_discount_redemptions`)).toBe(
       0,
     );
-    expect(count(`SELECT COUNT(*) AS n FROM sync_jobs`)).toBe(0);
+    // The request may have reached Tonbab: a delayed release by order_ref.
+    expect(
+      jobs().map((j) => [j.dedupe_key, JSON.parse(j.payload).action]),
+    ).toEqual([[`central:release_ref:${CART}:NY-GLOBAL4`, "release_ref"]]);
     expect(cartState()).toEqual({
       status: "open",
       discount_code: "NY-GLOBAL4",
@@ -435,5 +447,157 @@ describe("cross-channel codes (redemption_scope global)", () => {
     expect(
       sqlite.prepare(`SELECT discount_satang FROM shop_orders`).get(),
     ).toEqual({ discount_satang: 20000 });
+  });
+
+  it("COD: the hold lasts as long as the COD window (commit comes when the cash is in)", async () => {
+    connectTonbab();
+    tonbab();
+    await personal("global", "NY-COD1");
+    const res = await post(startRoute, "/api/shop/checkout/start", {
+      email: "buyer@example.com",
+      shippingAddress: ADDRESS,
+      shippingMethod: "m1",
+      paymentMethod: "cod",
+    });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    // 45 days + 1 day.
+    expect(calls[0].body.ttl_seconds).toBe(46 * 24 * 60 * 60);
+  });
+
+  it("a commit answered reservation_expired is a conflict: not committed, on the timeline", async () => {
+    connectTonbab();
+    tonbab({ commit: [409, { error: { code: "reservation_expired" } }] });
+    await personal("global", "NY-LAPSE1");
+    const res = await checkout();
+    const orderId = String(res.json.orderId);
+    await new OrderService(d1).markPaid({ orderId, providerChargeId: "chg_2" });
+    const [result] = await runJobs();
+    expect(result.summary).toMatchObject({
+      action: "commit",
+      result: "conflict",
+    });
+    expect(
+      sqlite
+        .prepare(
+          `SELECT central_status FROM shop_discount_redemptions WHERE order_id = ?`,
+        )
+        .get(orderId),
+    ).toEqual({ central_status: "conflict" });
+    expect(
+      sqlite
+        .prepare(
+          `SELECT kind, message FROM shop_order_events WHERE order_id = ? AND kind = 'sync'`,
+        )
+        .all(orderId),
+    ).toEqual([
+      {
+        kind: "sync",
+        message: expect.stringContaining("reservation_expired"),
+      },
+    ]);
+  });
+
+  it.each([401, 403, 404])(
+    "Tonbab answers %i (our token/scope/URL): unverifiable, code kept and NOT disabled",
+    async (status) => {
+      connectTonbab();
+      tonbab({ reserve: [status, { error: { code: "unauthorized" } }] });
+      await personal("global", "NY-AUTH1");
+      const res = await checkout();
+      expect(res.status).toBe(409);
+      expect(res.json.code).toBe("DISCOUNT_UNVERIFIABLE");
+      expect(cartState()).toEqual({
+        status: "open",
+        discount_code: "NY-AUTH1",
+      });
+      expect(
+        sqlite
+          .prepare(
+            `SELECT status FROM shop_discount_redeem_codes WHERE code = 'NY-AUTH1'`,
+          )
+          .get(),
+      ).toEqual({ status: "active" });
+      // Nothing can be held: no release job.
+      expect(jobs()).toEqual([]);
+    },
+  );
+
+  it("another refusal (422): off the cart, NOT disabled here", async () => {
+    connectTonbab();
+    tonbab({ reserve: [422, { error: { code: "not_your_code" } }] });
+    await personal("global", "NY-REF1");
+    const res = await checkout();
+    expect(res.status).toBe(409);
+    expect(res.json).toMatchObject({
+      code: "DISCOUNT_INVALID",
+      reason: "NOT_ELIGIBLE",
+    });
+    expect(cartState()).toEqual({ status: "open", discount_code: null });
+    expect(
+      sqlite
+        .prepare(
+          `SELECT status FROM shop_discount_redeem_codes WHERE code = 'NY-REF1'`,
+        )
+        .get(),
+    ).toEqual({ status: "active" });
+  });
+
+  it("code_reserved: 'try again shortly', off the cart, never disabled", async () => {
+    connectTonbab();
+    tonbab({ reserve: [409, { error: { code: "code_reserved" } }] });
+    await personal("global", "NY-HELD1");
+    const res = await checkout();
+    expect(res.status).toBe(409);
+    expect(res.json).toMatchObject({
+      code: "DISCOUNT_HELD",
+      discountCode: "NY-HELD1",
+    });
+    expect(cartState()).toEqual({ status: "open", discount_code: null });
+    expect(
+      sqlite
+        .prepare(
+          `SELECT status FROM shop_discount_redeem_codes WHERE code = 'NY-HELD1'`,
+        )
+        .get(),
+    ).toEqual({ status: "active" });
+  });
+
+  it("a timeout then a resubmit: same reserve key, the pending release is cancelled, the order goes through", async () => {
+    connectTonbab();
+    tonbab({ down: true });
+    await personal("global", "NY-RETRY1");
+    expect((await checkout()).json.code).toBe("DISCOUNT_UNVERIFIABLE");
+    const firstKey = calls[0].headers["idempotency-key"];
+    expect(jobs()).toHaveLength(1);
+    tonbab();
+    const res = await checkout();
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(calls[0].headers["idempotency-key"]).toBe(firstKey);
+    expect(jobs()).toEqual([]);
+    expect(
+      sqlite
+        .prepare(
+          `SELECT status FROM shop_discount_redeem_codes WHERE code = 'NY-RETRY1'`,
+        )
+        .get(),
+    ).toEqual({ status: "active" });
+  });
+
+  it("a release_ref job, when it runs, releases by order_ref", async () => {
+    connectTonbab();
+    tonbab({ down: true });
+    await personal("global", "NY-REL1");
+    await checkout();
+    const payload = JSON.parse(jobs()[0].payload);
+    tonbab();
+    const [r] = await runJobs();
+    expect(r.summary).toMatchObject({ action: "release_ref" });
+    expect(calls.at(-1)).toMatchObject({
+      url: "https://tonbab.example/api/v1/promotions/codes/release",
+      body: { code: "NY-REL1", order_ref: payload.order_id, reason: "aborted" },
+    });
+    expect(calls.at(-1)!.headers["idempotency-key"]).toBe(
+      `khaopad:con_tonbab01:cart:${CART}:NY-REL1:release`,
+    );
   });
 });

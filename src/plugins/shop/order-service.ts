@@ -111,12 +111,13 @@ import { allocateDiscount } from "./totals";
 /**
  * §7: a cross-channel code could not be reserved centrally.
  * `unreachable`: timeout, network, 5xx or not configured (fail closed).
- * `code_used`: the use is gone on another channel. `rejected`: any other
- * refusal from the central system.
+ * `code_used`: the use is gone on another channel. `code_reserved`: held
+ * by an order in flight (try again shortly). `rejected`: any other
+ * refusal about the code.
  */
 export class CentralReserveError extends Error {
   constructor(
-    readonly kind: "unreachable" | "code_used" | "rejected",
+    readonly kind: "unreachable" | "code_used" | "code_reserved" | "rejected",
     readonly code: string,
     readonly detail: string,
   ) {
@@ -291,6 +292,9 @@ export type CreateOrderFromCartInput = {
    */
   centralReserve?: (input: {
     orderId: string;
+    cartId: string;
+    /** The payment provider: a COD order stays unpaid much longer. */
+    providerName: string;
     email: string;
     phone: string | null;
     claims: CentralClaim[];
@@ -814,6 +818,8 @@ export class OrderService {
       try {
         await input.centralReserve({
           orderId,
+          cartId: cart.id,
+          providerName: input.providerName,
           email: input.email,
           phone: input.userPhone ?? null,
           claims: centralClaims,

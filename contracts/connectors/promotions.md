@@ -268,7 +268,11 @@ and the `.response.json` files. Client and its contract test:
   is written:
   `POST {base_url}/api/v1/promotions/codes/reserve` with
   `Authorization: Bearer <token>`,
-  `Idempotency-Key: khaopad:<connector_id>:<order_id>:<CODE>`,
+  `Idempotency-Key: khaopad:<connector_id>:cart:<cart_id>:<CODE>`
+  (stable per cart and code, so a shopper resubmitting after a timeout
+  replays the first reservation; on a replay Tonbab returns the same
+  reservation and moves its `order_ref` to the one sent; once a
+  reservation is released or lapsed, the key no longer replays it),
   `Khaopad-Signature` (v2, the connector's webhook signing secret over
   the exact body) and
   `{ code, channel_store_id, order_ref, customer { email, phone }, amount_satang, ttl_seconds }`
@@ -279,17 +283,33 @@ and the `.response.json` files. Client and its contract test:
   when the order is paid and `POST …/reservations/{id}/release`
   `{ order_ref, reason: cancelled|expired|aborted }` when it is cancelled
   or expires unpaid. Both run as connector sync jobs (retried with
-  backoff; `Idempotency-Key` gains `:commit` / `:release`); the shop
-  sweep re-queues any paid order still `reserved`. Done: 2xx, and for
-  commit `409 already_committed`, for release `409 already_released`,
-  `409 reservation_expired` or `404`. Retried: 429, 5xx, network. Any
-  other answer sets `central_status: conflict` for a person.
-- `409 code_used` or `code_reserved` (or any other 4xx): the local
-  reservation is dropped, no order is written, the code comes off the
-  cart and is disabled on this site (`used_elsewhere`); the shopper sees
-  "This code has already been used up." (`DISCOUNT_INVALID`,
-  `MAX_REDEMPTIONS_HIT`).
-- Unreachable (timeout, 5xx, 429, network) or no promotions API
+  backoff; `Idempotency-Key: khaopad:<connector_id>:<order_id>:<CODE>`
+  plus `:commit` / `:release`); the shop sweep re-queues any paid order
+  still `reserved`. Done: 2xx, and for commit `409 already_committed`,
+  for release `409 already_released`, `409 reservation_expired` or
+  `404`. Retried: 429, 5xx, network. Any other answer, **including a
+  commit answered `409 reservation_expired`**, sets `central_status:
+conflict`, writes the order's timeline and the connector's activity
+  log: the use was not counted at Tonbab and a person has to look.
+- After a reserve whose answer never arrived (timeout, network, 5xx),
+  Khao Pad queues `POST {base_url}/api/v1/promotions/codes/release`
+  `{ code, order_ref, reason: "aborted" }` (`Idempotency-Key` = the
+  reserve key plus `:release`) to run 10 minutes later: release whatever
+  that order_ref holds for the code. Done: 2xx, 404, `409
+already_released` / `reservation_expired`. A resubmit that reserves
+  the code for the same cart within the 10 minutes cancels the job.
+- `409 code_used`: the local reservation is dropped, no order is
+  written, the code comes off the cart and is disabled on this site
+  (`used_elsewhere`); the shopper sees "This code has already been used
+  up." (`DISCOUNT_INVALID`, `MAX_REDEMPTIONS_HIT`). This is the only
+  answer that disables a code.
+- `409 code_reserved` (held by an order in flight): the code comes off
+  the cart, is **not** disabled, and checkout/start answers
+  `409 DISCOUNT_HELD` ("try again in a few minutes").
+- Any other 4xx about the code (400, 422, another 409): the code comes
+  off the cart, is not disabled (`DISCOUNT_INVALID`, `NOT_ELIGIBLE`).
+- Unreachable (timeout, 5xx, 429, network), an answer about our setup
+  (401, 403, 404: token, scope or base URL), or no promotions API
   configured: **the code is refused (fail closed)**. No order is written,
   the code stays on the cart, and checkout/start answers
   `409 DISCOUNT_UNVERIFIABLE` ("ตรวจสอบโค้ดส่วนลดไม่ได้ชั่วคราว ลองอีกครั้ง
@@ -300,9 +320,11 @@ and the `.response.json` files. Client and its contract test:
   and the site's own promotions, never call the connector and keep
   working.
 - `ttl_seconds` follows the order's own unpaid window
-  (`SHOP_PENDING_ORDER_EXPIRY_HOURS`, default 48 h); a lapsed TTL still
-  accepts a later commit. A release lost in transit is covered by the
-  TTL.
+  (`SHOP_PENDING_ORDER_EXPIRY_HOURS`, default 48 h). A cash-on-delivery
+  order stays unpaid until the cash is collected and only commits then,
+  so its reservation asks for the COD hold plus a day (45 + 1 days =
+  3,974,400 s); Tonbab must accept a TTL that long. A release lost in
+  transit is covered by the TTL.
 - Total caps shared across channels are **soft**: they can overshoot by
   the number of orders in flight.
 - A refund never gives a single-use code back.
