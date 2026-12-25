@@ -51,12 +51,46 @@ import {
   type BundleComponentDetail,
   type BundleComponentInput,
 } from "./bundles";
+// Gallery (0057) and variant-structure edits. Same benign import cycle
+// as bundles.ts: those modules import ShopValidationError from here.
+import {
+  addProductMedia,
+  listProductMedia,
+  removeProductMedia,
+  reorderProductMedia,
+  setFeaturedMedia,
+  setProductMedia,
+  syncFeaturedIntoGallery,
+  type ProductMediaInput,
+} from "./product-media";
+import type { GalleryImage } from "$lib/shop/gallery";
+import {
+  addOption,
+  addOptionValue,
+  addVariant,
+  archiveVariant,
+  deleteVariant,
+  getInventorySettings,
+  removeOptionValue,
+  restoreVariant,
+  updateInventorySettings,
+  variantUsage,
+  type InventorySettings,
+  type NewVariantInput,
+  type VariantUsage,
+} from "./variant-editing";
 
 // ─── Types ──────────────────────────────────────────────────
 
 export type LocalizedText = {
   title: string;
   descriptionMarkdown?: string | null;
+  /**
+   * Per-locale search-listing overrides (0051). On write, a key that is
+   * absent leaves the stored value alone; `null` or "" clears it.
+   */
+  seoTitle?: string | null;
+  seoDescription?: string | null;
 };
 
 export type ProductLocalizations = Record<string, LocalizedText>;
@@ -90,6 +124,10 @@ export type VariantInput = {
   optionValueIds: string[];
   /** Initial on-hand stock. Ignored on update — use adjustInventory(). */
   initialOnHand?: number;
+  /** Cost per item (admin-only, for margin). Create only. */
+  costSatang?: number | null;
+  /** Overselling policy. Create only — see updateInventorySettings(). */
+  continueSellingWhenOutOfStock?: boolean;
 };
 
 export type CreateProductInput = {
@@ -172,7 +210,7 @@ function nowIso(): string {
  * `position` — so a "Size / Color" product produces "M / Red", not
  * "Red / M".
  */
-function computeVariantTitle(
+export function computeVariantTitle(
   optionValueIds: string[],
   optionValues: Map<string, { value: string; optionPosition: number }>,
 ): string {
@@ -271,6 +309,8 @@ export class ShopService {
       map.set(l.locale, {
         title: l.title,
         descriptionMarkdown: l.descriptionMarkdown,
+        seoTitle: l.seoTitle,
+        seoDescription: l.seoDescription,
       });
       locsByProduct.set(l.productId, map);
     }
@@ -543,6 +583,8 @@ export class ShopService {
       localizations[l.locale] = {
         title: l.title,
         descriptionMarkdown: l.descriptionMarkdown,
+        seoTitle: l.seoTitle,
+        seoDescription: l.seoDescription,
       };
     }
 
@@ -691,8 +733,8 @@ export class ShopService {
         id: itemId,
         variantId,
         tracked: true,
-        costSatang: null,
-        continueSellingWhenOutOfStock: false,
+        costSatang: v.costSatang ?? null,
+        continueSellingWhenOutOfStock: v.continueSellingWhenOutOfStock ?? false,
       });
       inventoryLevelInserts.push({
         itemId,
@@ -745,6 +787,8 @@ export class ShopService {
         locale,
         title: loc.title,
         descriptionMarkdown: loc.descriptionMarkdown ?? null,
+        seoTitle: loc.seoTitle?.trim() || null,
+        seoDescription: loc.seoDescription?.trim() || null,
       })),
     );
     if (optionInserts.length) {
@@ -766,6 +810,10 @@ export class ShopService {
     }
     if (inventoryLevelInserts.length) {
       await this.db.insert(shopInventoryLevels).values(inventoryLevelInserts);
+    }
+    // Gallery (0057): the featured image is the first gallery image.
+    if (input.featuredMediaId) {
+      await syncFeaturedIntoGallery(this.d1, productId, input.featuredMediaId);
     }
 
     // Best-effort FTS refresh (matches d1.ts snapshotVersion's policy:
@@ -799,6 +847,8 @@ export class ShopService {
       featuredMediaId?: string | null;
       /** #165 — marks this product's variants as fixed bundles. */
       isBundle?: boolean;
+      /** 0051 — hide the product page from search engines. */
+      noindex?: boolean;
     },
   ): Promise<void> {
     markProductChanged(id);
@@ -822,9 +872,121 @@ export class ShopService {
     if ("tags" in fields)
       set.tags = fields.tags?.length ? JSON.stringify(fields.tags) : null;
     if ("isBundle" in fields) set.isBundle = fields.isBundle ?? false;
+    if ("noindex" in fields) set.noindex = fields.noindex ?? false;
     if ("featuredMediaId" in fields)
       set.featuredMediaId = fields.featuredMediaId ?? null;
     await this.db.update(shopProducts).set(set).where(eq(shopProducts.id, id));
+    // Keep the gallery's first image equal to the featured one (0057).
+    if ("featuredMediaId" in fields) {
+      await syncFeaturedIntoGallery(
+        this.d1,
+        id,
+        fields.featuredMediaId ?? null,
+      );
+    }
+  }
+
+  // ── Gallery (0057) ─────────────────────────────────────
+  // See product-media.ts: the first image is always the featured one.
+
+  listProductMedia(productId: string): Promise<GalleryImage[]> {
+    return listProductMedia(this.d1, productId);
+  }
+
+  setProductMedia(
+    productId: string,
+    items: ProductMediaInput[],
+  ): Promise<GalleryImage[]> {
+    return setProductMedia(this.d1, productId, items);
+  }
+
+  addProductMedia(
+    productId: string,
+    items: ProductMediaInput[],
+  ): Promise<GalleryImage[]> {
+    return addProductMedia(this.d1, productId, items);
+  }
+
+  removeProductMedia(
+    productId: string,
+    mediaId: string,
+  ): Promise<GalleryImage[]> {
+    return removeProductMedia(this.d1, productId, mediaId);
+  }
+
+  reorderProductMedia(
+    productId: string,
+    orderedMediaIds: string[],
+  ): Promise<GalleryImage[]> {
+    return reorderProductMedia(this.d1, productId, orderedMediaIds);
+  }
+
+  setFeaturedMedia(
+    productId: string,
+    mediaId: string,
+  ): Promise<GalleryImage[]> {
+    return setFeaturedMedia(this.d1, productId, mediaId);
+  }
+
+  // ── Variant structure on an existing product ───────────
+  // See variant-editing.ts for the rules (unique combinations, archive
+  // rather than delete anything an order or cart points at).
+
+  addOption(
+    productId: string,
+    name: string,
+    firstValue: string,
+  ): Promise<{ optionId: string; valueId: string }> {
+    return addOption(this.d1, productId, name, firstValue);
+  }
+
+  addOptionValue(
+    productId: string,
+    optionId: string,
+    value: string,
+  ): Promise<{ id: string; value: string }> {
+    return addOptionValue(this.d1, productId, optionId, value);
+  }
+
+  removeOptionValue(productId: string, valueId: string): Promise<void> {
+    return removeOptionValue(this.d1, productId, valueId);
+  }
+
+  addVariant(productId: string, input: NewVariantInput): Promise<string> {
+    return addVariant(this.d1, productId, input);
+  }
+
+  archiveVariant(productId: string, variantId: string): Promise<void> {
+    return archiveVariant(this.d1, productId, variantId);
+  }
+
+  restoreVariant(productId: string, variantId: string): Promise<void> {
+    return restoreVariant(this.d1, productId, variantId);
+  }
+
+  deleteVariant(productId: string, variantId: string): Promise<void> {
+    return deleteVariant(this.d1, productId, variantId);
+  }
+
+  variantUsage(variantIds: string[]): Promise<Map<string, VariantUsage>> {
+    return variantUsage(this.d1, variantIds);
+  }
+
+  /** Cost and overselling policy per variant (admin only). */
+  getInventorySettings(
+    variantIds: string[],
+  ): Promise<Map<string, InventorySettings>> {
+    return getInventorySettings(this.d1, variantIds);
+  }
+
+  updateInventorySettings(
+    variantId: string,
+    fields: {
+      costSatang?: number | null;
+      continueSellingWhenOutOfStock?: boolean;
+    },
+  ): Promise<void> {
+    return updateInventorySettings(this.d1, variantId, fields);
   }
 
   /**
@@ -1020,6 +1182,13 @@ export class ShopService {
           ),
         );
     } else {
+      // SEO overrides are written only when the caller sent the key, so
+      // a title-only upsert (Admin API, scripts) keeps them.
+      const seo: { seoTitle?: string | null; seoDescription?: string | null } =
+        {};
+      if ("seoTitle" in loc) seo.seoTitle = loc.seoTitle?.trim() || null;
+      if ("seoDescription" in loc)
+        seo.seoDescription = loc.seoDescription?.trim() || null;
       await this.db
         .insert(shopProductLocalizations)
         .values({
@@ -1027,6 +1196,7 @@ export class ShopService {
           locale,
           title,
           descriptionMarkdown: loc.descriptionMarkdown || null,
+          ...seo,
         })
         .onConflictDoUpdate({
           target: [
@@ -1036,6 +1206,7 @@ export class ShopService {
           set: {
             title,
             descriptionMarkdown: loc.descriptionMarkdown || null,
+            ...seo,
           },
         });
     }
@@ -1051,8 +1222,8 @@ export class ShopService {
   }
 
   /**
-   * Update a variant's price / compare-at / SKU. No FTS refresh —
-   * the index only holds localization text.
+   * Update a variant's price / compare-at / SKU / barcode / image /
+   * weight. No FTS refresh — the index only holds localization text.
    */
   async updateVariant(
     variantId: string,
@@ -1060,6 +1231,11 @@ export class ShopService {
       priceSatang?: Satang | number;
       compareAtSatang?: Satang | number | null;
       sku?: string | null;
+      barcode?: string | null;
+      /** Variant image (media library id); null falls back to the product's. */
+      mediaId?: string | null;
+      /** Shipping weight in grams; null clears it. */
+      weightGrams?: number | null;
     },
   ): Promise<void> {
     markVariantChanged(variantId);
@@ -1101,6 +1277,18 @@ export class ShopService {
       set.compareAtSatang = compareAt;
     }
     if ("sku" in fields) set.sku = fields.sku?.trim() || null;
+    if ("barcode" in fields) set.barcode = fields.barcode?.trim() || null;
+    if ("mediaId" in fields) set.mediaId = fields.mediaId?.trim() || null;
+    if ("weightGrams" in fields) {
+      const grams = fields.weightGrams ?? null;
+      if (grams !== null && (!Number.isSafeInteger(grams) || grams < 0)) {
+        throw new ShopValidationError(
+          "Weight must be a whole number of grams",
+          "weightGrams",
+        );
+      }
+      set.weightGrams = grams;
+    }
     if (Object.keys(set).length === 0) return;
     try {
       await this.db

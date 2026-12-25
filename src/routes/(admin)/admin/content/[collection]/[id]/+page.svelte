@@ -7,6 +7,7 @@
 	 * point: a content type added by inserting registry rows gets a
 	 * working editor with no new code.
 	 */
+	import * as m from '$lib/paraglide/messages';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -79,6 +80,10 @@
 		</span>
 	{/if}
 {/snippet}
+
+<svelte:head>
+	<title>{data.isNew ? 'New entry' : (data.entry?.slug ?? 'Entry')} — {c.apiId} — {m.cms_app_name()}</title>
+</svelte:head>
 
 <PageShell width="form">
 	<PageHeader

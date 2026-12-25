@@ -18,10 +18,12 @@ import {
 import { createContentProvider } from "$lib/server/content";
 import { QueryCache } from "$lib/server/content/query/cache";
 import { localeFromPathname } from "$lib/i18n";
+import { redirectsHook } from "$lib/server/seo/redirects-hook";
 import { R2MediaService } from "$lib/server/media";
 import { initPlugins } from "$lib/plugins";
 import { injectAppHead } from "$lib/server/app-head";
 import { discountLinkHook } from "$lib/server/shop/discount-link";
+import { attributionHook } from "$lib/server/analytics/attribution-hook";
 import { cacheControlFor } from "$lib/server/http/cache-policy";
 import {
   TURNSTILE_CSP,
@@ -524,10 +526,13 @@ export const handle = sequence(
   pluginInitHook,
   paraglideLocaleHook,
   discountLinkHook,
+  attributionHook,
   authHook,
   cacheHook,
   securityHeadersHook,
   adminWriteGuardHook,
+  // Acts only on a public 404: redirect rows, else the 404 log.
+  redirectsHook,
   analyticsPageViewHook,
   // Innermost so the page-view hook above still records ad clicks
   // answered from the cache ($lib/server/http/tracking-params).

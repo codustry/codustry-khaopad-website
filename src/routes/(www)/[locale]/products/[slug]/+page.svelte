@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
 	import { track } from '$lib/analytics/track';
+	import { satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import { localePath } from '$lib/i18n';
 	import * as m from '$lib/paraglide/messages';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
@@ -19,6 +20,13 @@
 	// Bindable variant selector — updates ?variant= without page reload
 	// via goto({ replaceState: true, noScroll: true }).
 	let selectedId = $state<string>(product.selectedVariantId);
+
+	// Gallery (0057): the server sends the ordered images, or the featured
+	// image alone. Index into it; reset if the list shrinks.
+	const gallery = $derived(product.images);
+	let activeImage = $state(0);
+	const activeImageIndex = $derived(activeImage < gallery.length ? activeImage : 0);
+	const heroImage = $derived(gallery[activeImageIndex] ?? null);
 	const selectedVariant = $derived(
 		product.variants.find((v) => v.id === selectedId) ?? product.variants[0],
 	);
@@ -53,6 +61,8 @@
 			variantId: selectedVariant.id,
 			priceSatang: selectedVariant.priceSatang,
 		});
+		// Consent-gated pixels (no-op without consent).
+		trackPixel('view_item', pixelPayload(selectedVariant));
 		try {
 			const referrer = document.referrer;
 			if (!referrer) return;
@@ -143,6 +153,15 @@
 		}
 	}
 
+	function pixelPayload(v: { id: string; priceSatang: number }) {
+		const price = satangToMajor(v.priceSatang);
+		return {
+			currency: 'THB',
+			value: price,
+			items: [{ id: v.id, name: localization.title, price, quantity: 1 }],
+		};
+	}
+
 	async function addToCart() {
 		if (!selectedVariant || adding) return;
 		adding = true;
@@ -178,6 +197,7 @@
 				return;
 			}
 			added = true;
+			trackPixel('add_to_cart', pixelPayload(selectedVariant));
 			// Refresh the layout's cart badge — the layout load `depends`
 			// on this key, so the header count updates without a reload.
 			await invalidate('/api/shop/cart');
@@ -215,17 +235,49 @@
 		{/if}
 	</header>
 
-	{#if product.featuredMediaId}
-		<!-- The LCP element: loaded eagerly with high fetch priority. -->
-		<ShopImage
-			mediaId={product.featuredMediaId}
-			alt={localization.title}
-			sizes="(min-width: 480px) 448px, 100vw"
-			width={640}
-			height={640}
-			priority
-			class="mb-8 aspect-square w-full max-w-md rounded-lg border border-border object-cover"
-		/>
+	{#if heroImage}
+		<div class="mb-8 max-w-md space-y-3">
+			<!-- The LCP element: loaded eagerly with high fetch priority.
+			     Keyed so switching images swaps the element, not just src. -->
+			{#key heroImage.mediaId}
+				<ShopImage
+					mediaId={heroImage.mediaId}
+					alt={heroImage.alt || localization.title}
+					sizes="(min-width: 480px) 448px, 100vw"
+					width={640}
+					height={640}
+					priority
+					class="aspect-square w-full rounded-lg border border-border object-cover"
+				/>
+			{/key}
+			{#if gallery.length > 1}
+				<ul class="flex flex-wrap gap-2" aria-label={m.shop_gallery_label()}>
+					{#each gallery as image, i (image.mediaId)}
+						<li>
+							<button
+								type="button"
+								onclick={() => (activeImage = i)}
+								aria-pressed={i === activeImageIndex}
+								aria-label={m.shop_gallery_show_image({ n: String(i + 1), total: String(gallery.length) })}
+								class="block h-16 w-16 overflow-hidden rounded-md border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {i ===
+								activeImageIndex
+									? 'border-foreground'
+									: 'border-transparent hover:border-border'}"
+							>
+								<ShopImage
+									mediaId={image.mediaId}
+									alt=""
+									sizes="64px"
+									width={64}
+									height={64}
+									class="h-full w-full object-cover"
+								/>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
 	{/if}
 
 	<section class="mb-8 space-y-4">

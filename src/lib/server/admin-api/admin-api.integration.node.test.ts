@@ -107,6 +107,7 @@ function seedOrder(
     status?: string;
     channel?: string;
     billingTaxId?: string;
+    attributionJson?: string;
   },
 ) {
   const billing = opts.billingTaxId
@@ -126,9 +127,9 @@ function seedOrder(
     .prepare(
       `INSERT INTO shop_orders (id, order_number, email, status, financial_status, channel,
          subtotal_satang, shipping_satang, total_satang, tax_mode, provider_name, provider_charge_id,
-         shipping_address_json, billing_address_json, created_at, updated_at, paid_at)
+         shipping_address_json, billing_address_json, created_at, updated_at, paid_at, attribution_json)
        VALUES (?, ?, 'buyer@example.com', ?, ?, ?, 90000, 5000, 95000, 'inclusive', 'beam', 'chg_1',
-         ?, ?, ?, ?, ?)`,
+         ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
@@ -151,6 +152,7 @@ function seedOrder(
       ["pending", "cancelled"].includes(opts.financial ?? "paid")
         ? null
         : opts.updatedAt,
+      opts.attributionJson ?? null,
     );
   sqlite
     .prepare(
@@ -348,9 +350,36 @@ describe("auth and scopes", () => {
 describe("orders", () => {
   it("serializes an order with every contract field; customer data needs customers:read", async () => {
     seedVariant("var_a1", "SKU-A", 5);
+    const touch = (over: Record<string, unknown>) => ({
+      channel: "paid_search",
+      source: "google",
+      medium: "cpc",
+      campaign: "xmas",
+      content: "none",
+      term: "none",
+      referrer_host: "google.com",
+      landing_path: "/th/products/tee",
+      click_id_type: "gclid",
+      click_id: "Cj0KCQ",
+      at: "2026-12-20",
+      ...over,
+    });
     seedOrder("o1", {
       updatedAt: "2026-12-25T04:12:09.000Z",
       billingTaxId: "0105555555555",
+      attributionJson: JSON.stringify({
+        first_touch: touch({}),
+        last_touch: touch({
+          channel: "email",
+          source: "newsletter",
+          medium: "email",
+          click_id_type: null,
+          click_id: null,
+          referrer_host: null,
+        }),
+        discount_code: "XMAS10",
+        referring_article_id: null,
+      }),
     });
 
     const withCustomer = seedKey(["orders:read", "customers:read"]);
@@ -383,6 +412,16 @@ describe("orders", () => {
       issued_number: null,
     });
     expect(typeof full.body?.tax_invoice_request.address).toBe("string");
+    expect(full.body?.attribution).toMatchObject({
+      first_touch: {
+        channel: "paid_search",
+        source: "google",
+        click_id_type: "gclid",
+        click_id: "Cj0KCQ",
+      },
+      last_touch: { channel: "email", source: "newsletter", click_id: null },
+      discount_code: "XMAS10",
+    });
 
     // By order number too.
     const byNumber = await call(getOrderRoute, {
@@ -405,6 +444,11 @@ describe("orders", () => {
       tax_invoice_request: null,
     });
     expect(redacted.body?.shipping.address).toBeNull();
+    // Attribution stays, but the ad click id is customer data.
+    expect(redacted.body?.attribution.first_touch).toMatchObject({
+      click_id_type: "gclid",
+      click_id: null,
+    });
     expect(redacted.body?.amounts.total_satang).toBe(95000);
   });
 
@@ -614,6 +658,22 @@ describe("fulfillments", () => {
 });
 
 describe("products and inventory", () => {
+  it("embeds the gallery as images[] in order, matching the fixture", async () => {
+    seedVariant("var_a1", "SKU-A", 1);
+    sqlite.exec(`INSERT INTO shop_product_media (product_id, media_id, position, alt) VALUES
+      ('prd_tee', 'med_b', 1, NULL), ('prd_tee', 'med_a', 0, 'Front')`);
+    const key = seedKey(["products:read"]);
+    const list = await call(listProductsRoute, {
+      key,
+      path: "/api/v1/admin/products",
+    });
+    expectSameKeys(list.body, fixture("products.list.json"));
+    expect(list.body?.data[0].images).toEqual([
+      { media_id: "med_a", position: 0, alt: "Front", url: "/api/media/med_a" },
+      { media_id: "med_b", position: 1, alt: null, url: "/api/media/med_b" },
+    ]);
+  });
+
   it("lists products and reads one by id or handle, matching the products fixture", async () => {
     seedVariant("var_a1", "SKU-A", 37, 2);
     seedVariant("var_a2", "SKU-B", 0);
@@ -624,6 +684,8 @@ describe("products and inventory", () => {
     });
     expectSameKeys(list.body, fixture("products.list.json"));
     expect(list.body?.data[0].variants).toHaveLength(2);
+    // No gallery and no featured image: an empty list, never missing.
+    expect(list.body?.data[0].images).toEqual([]);
     expect(list.body?.data[0].variants[0].inventory).toEqual({
       tracked: true,
       on_hand: 37,

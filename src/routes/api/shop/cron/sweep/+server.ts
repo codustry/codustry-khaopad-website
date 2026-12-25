@@ -22,6 +22,7 @@ import { dbErrorMessage } from "$lib/db-error";
  */
 import { error, json } from "@sveltejs/kit";
 import { CartService } from "$plugins/shop/cart-service";
+import { flushConversions } from "$lib/server/marketing/conversions";
 import {
   OrderService,
   pendingOrderExpiryMs,
@@ -46,6 +47,8 @@ async function runSweep(ctx: SettleContext) {
       err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
+  // Server-side conversions that are due (retries, missed flushes).
+  const conversions = await flushConversions(env, { limit: 50, now });
   const releasedReservations = await svc.sweepExpiredReservations(now);
   const abandonedCarts = await svc.sweepAbandonedCarts(now);
   // Unpaid orders with no activity past the expiry window are cancelled
@@ -122,6 +125,7 @@ async function runSweep(ctx: SettleContext) {
   return {
     reconciled,
     releasedReservations,
+    conversions,
     abandonedCarts,
     expiredOrders,
     recoveryEmailsSent,
