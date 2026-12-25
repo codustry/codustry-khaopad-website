@@ -186,6 +186,16 @@ The Worker built by adapter-cloudflare has no `scheduled` handler, so a `[trigge
 curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" https://example.com/api/shop/cron/sweep
 ```
 
+### IndexNow (optional)
+
+Set `INDEXNOW_KEY` in the environment's `[vars]` (8–128 characters of `a-z A-Z 0-9 -`; not a secret, it is served at `/indexnow-key.txt`) and call the sweep from the same scheduler every 10 to 60 minutes:
+
+```bash
+curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" https://example.com/api/seo/cron/indexnow
+```
+
+Each run submits every live article, page, product and collection whose `updated_at` changed since the previous successful run (the first run looks back 24 hours), one URL per locale that has the content, up to 10,000 URLs. It covers every way content changes (admin, API, imports, scheduled publishing). Without the key the endpoint does nothing.
+
 ### Webhook delivery and retries
 
 Each event sent to a webhook is one row in `webhook_deliveries`, with a status of `pending`, `succeeded`, `failed` or `dead`. The first attempt runs when the event fires. A retryable failure (no answer, timeout, 408, 425, 429 or 5xx) is retried 1 min, 5 min, 30 min, 2 h and 12 h later, each with ±20% jitter, and a `Retry-After` header can push a retry later (up to 24 h). After the sixth attempt fails, the delivery is `dead`. Any other answer (a 3xx, most 4xx, or a URL that no longer passes validation) marks it `failed` with no retry. `/admin/webhooks` lists recent deliveries; admins can **Retry now** a failed or dead one (fresh retry budget, same event) or **Redeliver** a succeeded one.
