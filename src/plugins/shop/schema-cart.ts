@@ -91,6 +91,10 @@ export const shopCarts = sqliteTable(
     // v3.5: set once the recovery email has been sent for this cart.
     // Prevents re-sending on every sweep tick. NULL = never sent.
     recoveryEmailSentAt: text("recovery_email_sent_at"),
+    // 0053: first/last-touch attribution copied from the visitor's
+    // consent-gated `kp_attr` cookie (JSON, OrderAttribution shape in
+    // $lib/server/analytics/attribution). NULL without analytics consent.
+    attributionJson: text("attribution_json"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -269,6 +273,11 @@ export const shopOrders = sqliteTable(
     // against it when the order is created and finalised at payment —
     // the same way for every payment provider. NULL = no discount.
     discountId: text("discount_id"),
+    // ── Attribution (0053) ──
+    // Snapshot of the cart's attribution at checkout, plus the discount
+    // code used (JSON, OrderAttribution shape). NULL when the visitor
+    // gave no analytics consent, and on external / pre-0053 orders.
+    attributionJson: text("attribution_json"),
   },
   (t) => ({
     externalUq: uniqueIndex("shop_orders_external_source_id_uq")

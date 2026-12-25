@@ -11,6 +11,14 @@ compatibility_flags = ["nodejs_compat"]
 main = ".svelte-kit/cloudflare/_worker.js"
 assets = { directory = ".svelte-kit/cloudflare", binding = "ASSETS" }
 
+# Workers Logs: keeps console output and request logs searchable in the
+# Cloudflare dashboard (Workers → Logs) instead of only live in
+# `wrangler tail`. Inherited by every [env.*] below. Lower
+# head_sampling_rate (0–1) to log a fraction of requests on busy sites.
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 # ──────────────────────────────────────
 # Routes — uncomment and configure for production
 # ──────────────────────────────────────
@@ -112,6 +120,14 @@ BETTER_AUTH_URL = "https://example.com"
 # Not a secret — the feed is a public, unauthenticated, read-only
 # endpoint, so [vars] is the right home for it rather than a secret.
 # CAREERS_FEED_URL = "https://app.tonbab.com/api/careers/<tenant-slug>/jobs"
+
+# ─── IndexNow (optional) ──────────────────────────────────────
+# Key for https://www.indexnow.org (8–128 chars of a-z A-Z 0-9 -, e.g.
+# `openssl rand -hex 16`). Not a secret: it is served at
+# /indexnow-key.txt for engines to verify. With it set, call
+# /api/seo/cron/indexnow from your scheduler (see docs/DEPLOYMENT.md) and
+# changed URLs are submitted. Set it per environment (production only).
+# INDEXNOW_KEY = "0123456789abcdef0123456789abcdef"
 
 # ──────────────────────────────────────
 # Environments

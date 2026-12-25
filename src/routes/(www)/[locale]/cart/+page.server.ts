@@ -9,6 +9,10 @@ import { error, fail, redirect } from "@sveltejs/kit";
 import { CartService } from "$plugins/shop/cart-service";
 import { ensureCartSession, readCartSession } from "$plugins/shop/cart-cookie";
 import { verifyRestoreToken } from "$plugins/shop/abandoned-cart-email";
+import {
+  appliedDiscount,
+  applyPendingDiscount,
+} from "$lib/server/shop/discount-link";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -61,7 +65,15 @@ export const load: PageServerLoad = async ({
   const priceChanges = items.filter(
     (i) => i.priceSatangAtAdd !== i.currentPriceSatang,
   );
+  // A code from a shared link waits in a cookie until there is a cart.
+  if (cart && items.length > 0) {
+    await applyPendingDiscount(env.DB, cookies, cart, subtotal, locals.user);
+  }
+  const discount = cart
+    ? await appliedDiscount(env.DB, cart, subtotal, locals.user)
+    : null;
   return {
+    discount,
     cart: cart ? { id: cart.id, status: cart.status } : null,
     items,
     subtotalSatang: subtotal,

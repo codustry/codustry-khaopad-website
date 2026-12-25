@@ -21,9 +21,9 @@ describe("product detail — featured image wiring", () => {
 
   it("renders the featured image when the product has one", () => {
     expect(page).toMatch(/\{#if product\.featuredMediaId\}/);
-    expect(page).toMatch(
-      /src=\{`\/api\/media\/\$\{product\.featuredMediaId\}`\}/,
-    );
+    expect(page).toMatch(/<ShopImage\s+mediaId=\{product\.featuredMediaId\}/);
+    // The hero is the LCP element: it must load eagerly at high priority.
+    expect(page).toMatch(/<ShopImage[^>]*\spriority\s/);
     // Meaningful alt — this is THE product image, not decoration.
     expect(page).toContain("alt={localization.title}");
   });
