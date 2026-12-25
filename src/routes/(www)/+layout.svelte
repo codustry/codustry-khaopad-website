@@ -16,6 +16,13 @@
 	import CookieBanner from '$lib/components/consent/CookieBanner.svelte';
 	import { onMount } from 'svelte';
 	import { loadAnalyticsBeacon, readConsentCookie, type ConsentRecord } from '$lib/consent';
+	import { afterNavigate } from '$app/navigation';
+	import {
+		applyPixelConsent,
+		browserHost,
+		pixelConfigFromSettings,
+		trackPixel,
+	} from '$lib/marketing/pixels';
 	import SiteHeader from '$lib/components/www/SiteHeader.svelte';
 	import SiteFooter from '$lib/components/www/SiteFooter.svelte';
 	import { getChrome } from '$lib/components/www/chrome';
@@ -65,11 +72,57 @@
 	// to analytics. The CSP allows its origins only when a token is set.
 	// The first-party D1 page-view counter runs regardless.
 	let consent = $state<ConsentRecord | null>(null);
+	// PDPA consent v2: the "manage" sheet opens from any element marked
+	// `data-consent-manage` (the default footer's "Privacy settings" link;
+	// a deployment footer adds the same attribute) or from a
+	// `#privacy-settings` link, so withdrawing is one click from every page.
+	let consentManageOpen = $state(false);
+	let consentManageSource = $state<'footer' | 'account'>('footer');
 	onMount(() => {
 		consent = readConsentCookie(document.cookie);
+		const openManage = (source: string | undefined) => {
+			consentManageSource = source === 'account' ? 'account' : 'footer';
+			consentManageOpen = true;
+		};
+		const onClick = (e: MouseEvent) => {
+			const el = (e.target as Element | null)?.closest?.('[data-consent-manage]');
+			if (!(el instanceof HTMLElement)) return;
+			e.preventDefault();
+			openManage(el.dataset.consentManage);
+		};
+		const onHash = () => {
+			if (location.hash === '#privacy-settings') openManage('footer');
+		};
+		document.addEventListener('click', onClick);
+		window.addEventListener('hashchange', onHash);
+		onHash();
+		return () => {
+			document.removeEventListener('click', onClick);
+			window.removeEventListener('hashchange', onHash);
+		};
 	});
 	$effect(() => {
 		if (consent) loadAnalyticsBeacon(document, data.siteSettings?.cfaToken, consent);
+	});
+
+	// ─── Marketing pixels (consent-gated) ──────────────────────
+	// GA4 waits for analytics consent; Meta, TikTok and LINE Tag wait for
+	// marketing consent. Nothing loads, and no third-party request is
+	// made, before the visitor's own cookie says yes ($lib/marketing/pixels).
+	const pixelConfig = $derived(pixelConfigFromSettings(data.siteSettings));
+	let pixelsStarted = false;
+	$effect(() => {
+		if (!consent) return;
+		const host = browserHost();
+		if (!host) return;
+		const added = applyPixelConsent(host, pixelConfig, consent);
+		if (added.length > 0 && !pixelsStarted) {
+			pixelsStarted = true;
+			trackPixel('page_view', {});
+		}
+	});
+	afterNavigate((nav) => {
+		if (nav.type !== 'enter' && pixelsStarted) trackPixel('page_view', {});
 	});
 
 	// Read at render time so a deployment's startup registration is picked up
@@ -231,6 +284,9 @@
 {#if consent}
 	<CookieBanner
 		{consent}
+		policyVersion={data.siteSettings?.consentPolicyVersion}
+		bind:manageOpen={consentManageOpen}
+		manageSource={consentManageSource}
 		onchange={(next) => (consent = next)}
 		privacyHref={data.hasPrivacyPage
 			? localePath(toLocale(data.locale), '/privacy-policy')

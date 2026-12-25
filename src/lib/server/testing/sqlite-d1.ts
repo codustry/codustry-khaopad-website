@@ -77,20 +77,28 @@ export function d1Shim(db: Database.Database): D1Database {
       },
     }) as unknown as D1PreparedStatement;
 
+  // D1 runs batches one at a time. Two concurrent callers (a webhook and
+  // a poller racing in a test) must not interleave their BEGINs, so
+  // batches queue behind each other here.
+  let batchQueue: Promise<unknown> = Promise.resolve();
   return {
     prepare: (sql: string) => makeStmt(sql),
-    batch: async (stmts: D1PreparedStatement[]) => {
-      // D1 batches are atomic: emulate with a transaction.
-      db.exec("BEGIN");
-      try {
-        const out = [];
-        for (const s of stmts) out.push(await s.all());
-        db.exec("COMMIT");
-        return out;
-      } catch (err) {
-        db.exec("ROLLBACK");
-        throw err;
-      }
+    batch: (stmts: D1PreparedStatement[]) => {
+      const next = batchQueue.then(async () => {
+        // D1 batches are atomic: emulate with a transaction.
+        db.exec("BEGIN");
+        try {
+          const out = [];
+          for (const s of stmts) out.push(await s.all());
+          db.exec("COMMIT");
+          return out;
+        } catch (err) {
+          db.exec("ROLLBACK");
+          throw err;
+        }
+      });
+      batchQueue = next.catch(() => undefined);
+      return next;
     },
     exec: async (sql: string) => {
       db.exec(sql);

@@ -1,8 +1,8 @@
 # Admin API v1
 
 A JSON API for back-office integrations (POS, accounting, warehouse, AI
-assistants): read orders, products and stock; mark orders fulfilled; set
-stock counts. Base path: `/api/v1/admin`. Version: `2026-12-25`.
+assistants): read orders, products and stock; mark orders fulfilled; record
+cash-on-delivery collections; set stock counts. Base path: `/api/v1/admin`. Version: `2026-12-25`.
 
 The public content API (`/api/v1/articles`, …) is separate and unchanged.
 
@@ -20,6 +20,7 @@ Authorization: Bearer kp_live_…
 | `orders:read`        | `GET /orders`, `GET /orders/{id}`                                                                                       |
 | `customers:read`     | Adds customer data to order responses. Without it, `email`, `customer`, addresses and `tax_invoice_request` are `null`. |
 | `fulfillments:write` | `POST /orders/{id}/fulfillments`                                                                                        |
+| `payments:write`     | `POST /orders/{id}/payments` (marks an order paid). Never part of a default or connector grant: create a key for it.    |
 | `products:read`      | `GET /products`, `GET /products/{id}`                                                                                   |
 | `inventory:read`     | `GET /inventory`                                                                                                        |
 | `inventory:write`    | `PUT /inventory/{sku}`, `PUT /inventory`                                                                                |
@@ -45,6 +46,7 @@ existing ones are never renamed.
 | 403    | `insufficient_scope` (`details.required`)                                                                  |
 | 404    | `not_found`, `sku_not_found`                                                                               |
 | 409    | `not_tracked`, `conflict` (e.g. fulfilling an unpaid order, or the same Idempotency-Key still in progress) |
+|        | For `POST /orders/{id}/payments`, `details.reason` says which (see that endpoint).                         |
 | 413    | `too_large` (body over 256 KB or more than 100 bulk items)                                                 |
 | 422    | `idempotency_key_reused`                                                                                   |
 | 429    | `rate_limited`                                                                                             |
@@ -91,6 +93,92 @@ satang, copied from the order as it was charged. Refund amounts are
 positive. `tax_invoice_request` is present when the buyer gave a tax ID at
 checkout.
 
+Payment fields (additive, `api_version` unchanged):
+
+- `payment` — `{ provider, charge_id, method, paid_at }`, or `null` when no
+  provider was ever attached. `provider` is `beam`, `stripe`,
+  `promptpay_direct` (the shop's own PromptPay QR, still awaiting staff
+  confirmation), `manual` (staff recorded the payment; `charge_id` is
+  `manual:<payments[].id>`), `cod` (cash on delivery: pending until the
+  collection is recorded, then `charge_id` is `manual:<payments[].id>`) or
+  `external`. `method` is how the order was paid
+  (`promptpay`, `card`, `truemoney`, `linepay`, `shopeepay`,
+  `mobile_banking`, `bank_transfer`, `cash`, `cod`, `other`), or `null` when the
+  gateway did not say (a hosted page where the buyer picked the method).
+- `payments[]` — the money that arrived, one entry per captured payment
+  (succeeded and unapplied rows of the payment ledger; pending, failed and
+  superseded attempts are left out):
+
+  ```json
+  {
+    "id": "ptx_…",
+    "kind": "charge",
+    "provider": "beam",
+    "method": "promptpay",
+    "status": "succeeded",
+    "amount_satang": 202100,
+    "currency": "THB",
+    "fee_satang": null,
+    "provider_charge_id": "chg_…",
+    "reference": "KHP-2026-00042",
+    "settlement_ref": null,
+    "captured_at": "2026-12-25T04:12:09Z",
+    "created_at": "2026-12-25T04:10:00Z",
+    "resolved_at": null
+  }
+  ```
+
+  `kind` is `charge` (a gateway payment), `manual` (recorded by staff) or
+  `external` (paid in another system, for example a POS sale pushed in).
+  `status` is `succeeded` (applied to the order) or `unapplied`: money
+  that arrived but did not pay the order — paid after it was cancelled,
+  the wrong amount, or a second payment on an already-paid order. An
+  unapplied payment never changes `financial_status`; it is a refund-due
+  liability until `resolved_at` is set (staff refunded or settled it, or
+  a gateway refund of that exact charge arrived).
+  `fee_satang` is `null` when the fee is unknown; Khao Pad never computes
+  gateway fees. Orders paid before the ledger existed have one entry
+  built from the order itself.
+
+- Adding a payment row (or resolving one) bumps `updated_at`.
+- `amounts.unapplied_satang` — the sum of unapplied payments not yet
+  resolved. Greater than 0 means the store owes the buyer a refund (see
+  fixture `orders.get.refund-due.json`).
+- `amounts.paid_satang` — the sum of succeeded `payments[].amount_satang`. It equals
+  `total_satang` for an order paid once. `net_paid_satang` keeps its
+  meaning (`total_satang − refunded_satang` once paid).
+- `amounts.cod_fee_satang` — the part of `shipping_satang` that is the
+  cash-on-delivery fee; `0` for every other order. Informational: the total
+  is still `subtotal − discount + shipping + tax`.
+
+`attribution` (added without an api_version change; treat it as optional)
+is the web order's marketing source, or `null`. It is `null` when the
+shopper didn't accept analytics cookies, and on POS, marketplace and older
+orders:
+
+```json
+"attribution": {
+  "first_touch": {
+    "channel": "paid_social", "source": "facebook", "medium": "paid_social",
+    "campaign": "xmas-2026", "content": "carousel-a", "term": "none",
+    "referrer_host": "facebook.com", "landing_path": "/th/collections/gift-sets",
+    "click_id_type": "fbclid", "click_id": "IwAR3xYz", "at": "2026-12-20"
+  },
+  "last_touch": { "…": "same shape" },
+  "discount_code": "XMAS10",
+  "referring_article_id": null
+}
+```
+
+`channel` is one of `direct`, `organic_search`, `paid_search`, `social`,
+`paid_social`, `email`, `affiliate` or `referral`. Untagged values are the
+literal `none`, and values that failed normalisation are `other`.
+`click_id` is `null` without `customers:read`, and also when the shopper
+didn't grant marketing consent. `at` is a UTC date. Webhook bodies don't
+change: they still point at the order, and receivers read `attribution`
+from `GET /orders/{id}`. The field is informational. Report by the order's
+own `channel` for POS and marketplace sales.
+
 ### `POST /orders/{id}/fulfillments`
 
 ```json
@@ -107,7 +195,48 @@ Marks a paid order fulfilled (all lines: `line_ids` must be `null`),
 records the carrier and tracking number, emits `order.fulfilled` and, if
 `notify_customer` is not `false`, sends the shipped email. Returns 201
 with the order. If the order is already fulfilled, returns 200 with the
-order and changes nothing. An unpaid order is 409.
+order and changes nothing. An unpaid order is 409, except a cash-on-delivery
+order (`payment.provider` `cod`), which ships before it is paid.
+
+### `POST /orders/{id}/payments`
+
+Records money collected outside Khao Pad. Today only cash on delivery:
+the courier collected, your back office reconciled the remittance, and
+tells Khao Pad which order it pays. Scope `payments:write`.
+
+```json
+{
+  "source_ref": "tonbab:REM-2026-0042:KHP-2026-00052",
+  "method": "cod",
+  "amount_satang": 208100,
+  "currency": "THB",
+  "collected_at": "2026-12-26T09:30:00Z",
+  "note": "Kerry COD remittance 2026-12-26"
+}
+```
+
+- `source_ref` (required): your id for this collection, 1–128 printable
+  ASCII characters, not starting with `slip:`. **The same order and
+  `source_ref` is one payment forever**: a retry with another
+  Idempotency-Key, even days later, returns 200 with the order and records
+  nothing. The ledger row's `reference` is this value.
+- `amount_satang` must equal `amounts.total_satang`. `collected_at` and
+  `note` are optional and kept in the ledger note.
+- 201 with the order (now `financial_status: paid`, `payment.provider:
+cod`, `payment.method: cod`, one `payments[]` entry with `kind: manual`,
+  `provider: cod`, `method: cod`). Goes through the same path as the staff
+  **Record payment** button: receipt email, stock committed, `order.paid`
+  webhook. The legacy status follows fulfilment (an already delivered
+  order stays `delivered`).
+- 409 `conflict`, `details.reason`:
+  `not_cod` (the order was not placed as cash on delivery),
+  `not_pending` (no longer awaiting payment: paid, cancelled, refunded),
+  `amount_mismatch` (with `details.total_satang`),
+  `source_ref_reused` (that `source_ref` was recorded with another amount).
+- 400 `invalid_request` lists every problem in `details.errors`.
+
+Fixtures: `payments.post.request.json`, `payments.post.response.json`.
+Validators: `src/lib/server/connectors/payments-contract.ts`.
 
 ### `GET /products`, `GET /products/{id}`
 
@@ -124,7 +253,7 @@ image alone; a product with no images has `[]`. Added in 0057; clients
 that ignore unknown fields are unaffected.
 
 `source` is `null` unless the product is fed by a connector's product
-sync (0061). For Tonbab it is
+sync (0062). For Tonbab it is
 `{ kind: "tonbab", tonbab_product_ids, synced_at, hidden_by_source,
 price_owner, sync_title_description }`, and each variant carries
 `tonbab_variant_id` (or `null`). See

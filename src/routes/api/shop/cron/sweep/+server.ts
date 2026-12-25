@@ -22,6 +22,7 @@ import { dbErrorMessage } from "$lib/db-error";
  */
 import { error, json } from "@sveltejs/kit";
 import { CartService } from "$plugins/shop/cart-service";
+import { flushConversions } from "$lib/server/marketing/conversions";
 import {
   OrderService,
   pendingOrderExpiryMs,
@@ -46,6 +47,8 @@ async function runSweep(ctx: SettleContext) {
       err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
+  // Server-side conversions that are due (retries, missed flushes).
+  const conversions = await flushConversions(env, { limit: 50, now });
   const releasedReservations = await svc.sweepExpiredReservations(now);
   const abandonedCarts = await svc.sweepAbandonedCarts(now);
   // Unpaid orders with no activity past the expiry window are cancelled
@@ -93,14 +96,21 @@ async function runSweep(ctx: SettleContext) {
     );
   }
 
-  // Housekeeping: stale rate-limit counters and back-in-stock signups
-  // that were never confirmed.
+  // Housekeeping: stale rate-limit counters, back-in-stock signups that
+  // were never confirmed, and payment events past their retention.
   try {
     const { pruneRateLimits } = await import("$lib/server/shop/rate-limit");
     const { pruneUnconfirmedBackInStock } =
       await import("$plugins/shop/back-in-stock");
     await pruneRateLimits(env.DB, now.getTime());
     await pruneUnconfirmedBackInStock(env.DB, now);
+    // 0059: gateway event log retention (180 days).
+    const { prunePaymentEvents } = await import("$plugins/shop/payment-events");
+    await prunePaymentEvents(env.DB, now);
+    // 0060: transfer-slip images past their retention period (PDPA).
+    const { pruneSlipImages } =
+      await import("$plugins/shop/slip-service.server");
+    await pruneSlipImages(env, now);
   } catch (err) {
     // eslint-disable-next-line no-console
     console.warn(
@@ -122,6 +132,7 @@ async function runSweep(ctx: SettleContext) {
   return {
     reconciled,
     releasedReservations,
+    conversions,
     abandonedCarts,
     expiredOrders,
     recoveryEmailsSent,

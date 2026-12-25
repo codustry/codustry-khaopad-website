@@ -6,12 +6,12 @@
 
 Config lives in four different places depending on what it is. Know which goes where:
 
-| Layer                  | Where                                   | Scope       | Examples                                        |
-| ---------------------- | --------------------------------------- | ----------- | ----------------------------------------------- |
-| Bindings               | `wrangler.toml` `[[d1_databases]]` etc. | Per project | `DB`, `MEDIA_BUCKET`, `CONTENT_CACHE`           |
-| Plain vars             | `wrangler.toml` `[vars]`                | Per project | `CONTENT_MODE`, locales, URLs                   |
-| Cloudflare secrets     | `wrangler secret put`                   | Per project | `BETTER_AUTH_SECRET`, `CRON_SECRET`             |
-| GitHub Actions secrets | GitHub repo/org → Settings → Secrets    | CI only     | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+| Layer                  | Where                                   | Scope       | Examples                                                                                                   |
+| ---------------------- | --------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
+| Bindings               | `wrangler.toml` `[[d1_databases]]` etc. | Per project | `DB`, `MEDIA_BUCKET`, `CONTENT_CACHE`                                                                      |
+| Plain vars             | `wrangler.toml` `[vars]`                | Per project | `CONTENT_MODE`, locales, URLs                                                                              |
+| Cloudflare secrets     | `wrangler secret put`                   | Per project | `BETTER_AUTH_SECRET`, `CRON_SECRET`, optional `META_CAPI_TOKEN` / `TIKTOK_EVENTS_TOKEN` / `GA4_API_SECRET` |
+| GitHub Actions secrets | GitHub repo/org → Settings → Secrets    | CI only     | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`                                                            |
 
 **Secrets are never committed.** They live either in Cloudflare's encrypted secret store (runtime) or in GitHub's (CI). Plain vars in `wrangler.toml [vars]` are considered public — treat them like anything else in the repo.
 
@@ -147,6 +147,52 @@ IMAGE_TRANSFORMS = "true"
 
 Without it, the original image is served, still with width/height, `sizes`, lazy loading, and a high fetch priority on the product-page hero.
 
+## Transfer-slip verification (optional)
+
+Orders paid by direct PromptPay transfer can carry the customer's transfer slip. A slip service looks the transfer up with the banks; Khao Pad then checks the amount (it must equal the order total), the receiving PromptPay account, the date, and that the slip was never used before. Settings live under **Shop → Payments**; slips waiting for staff are under **Shop → Slip review**.
+
+Credentials are secrets, set like any other (`wrangler secret put … --env <env>`, or **Admin → Credentials**, which stores them encrypted). Never put them in `[vars]`.
+
+| Secret                  | Value                                                              |
+| ----------------------- | ------------------------------------------------------------------ |
+| `SLIP_VERIFY_PROVIDER`  | `easyslip`, `thunder` or `slipok`                                  |
+| `SLIP_VERIFY_API_KEY`   | The service's API key. Server-side only; each check may be billed. |
+| `SLIP_VERIFY_BRANCH_ID` | SlipOK only: the branch ID from the SlipOK API URL.                |
+
+Without a provider every slip waits for staff review. A provider outage, quota error or timeout (8 s) never rejects a payment: the slip goes to the queue. The provider is called with its own duplicate memory switched off; reuse is blocked by Khao Pad's unique index on the slip's transaction reference.
+
+A payment is recorded automatically only when **Record the payment automatically** is on and the provider confirmed the exact total, the shop's account and the date. Everything else (short or over amount, another account, an old slip, no readable QR) waits for staff. Approving records the order total through the same path as **Record payment**, once per slip.
+
+**Slip images are personal data** (payer name, bank, account). They are stored privately:
+
+- With a `SLIP_BUCKET` R2 binding, slips go there. Recommended, and **required when `MEDIA_PUBLIC_BASE_URL` is set**: a public custom domain would serve every key in the media bucket, so slip uploads stay off until a private bucket is bound.
+- Without one (and no public media domain), slips go to `MEDIA_BUCKET` under `private/slips/<order>/<check>`. Media is then reachable only through `/api/media/<id>`, which serves registered media rows, never arbitrary keys.
+
+```toml
+[[env.production.r2_buckets]]
+binding = "SLIP_BUCKET"
+bucket_name = "khaopad-slips"   # no public access, no custom domain
+```
+
+**Customer uploads.** With **Customers can send slips** on, the order page of a pending direct-PromptPay order shows the QR, the amount, the time left on the stock hold and a slip upload. Access follows the order page (the buyer, the order email, or the browser that placed it). Limits: JPEG, PNG or WebP, at most 5 MB (checked from the file's bytes); 10 uploads per hour per IP and 6 per hour per order (`SHOP_RATE_LIMITS=off` disables them). The browser reads the slip's QR (BarcodeDetector, else a small decoder loaded on demand) and re-encodes the photo as a JPEG at most 1600 px wide, which strips location data. Neither step is trusted: a slip without a readable QR still uploads and waits for staff. Customers see only "checking", "already used", "not accepted" (with the shop's message) or paid, never the provider's findings.
+
+Images are served only to admins, with `Cache-Control: private, no-store`. They are deleted after the retention period (default 365 days, 30–1825) by the shop cron sweep, so schedule `/api/shop/cron/sweep` (see `CRON_SECRET` below). Staff can also delete one image at once from the review queue (for a deletion request). The check row stays after deletion, so the transaction reference keeps blocking reuse. The provider's raw answer is never stored.
+
+## Cash on delivery (optional)
+
+**Shop → Payments → Cash on delivery**: switch it on, set an optional fee (added to the delivery charge, taxed like shipping, shown to the customer), an optional highest order total (fee included), and the shipping zones where it is offered (none ticked = every zone). Only carts with goods that ship can use it.
+
+A COD order is placed `pending`. It can be fulfilled and delivered while unpaid (no other unpaid order can). Its stock stays held for 45 days and the pending-order expiry sweep never cancels it. When the courier pays you:
+
+- staff open the order and use **Record payment → Cash on delivery collected** (exact total), or
+- your back office calls `POST /api/v1/admin/orders/{id}/payments` with a key holding `payments:write` (see `docs/admin-api.md`). That scope is never granted by default; create a dedicated key.
+
+A refused parcel: **Parcel refused or not collected** on the order cancels it and puts the held stock back. Refunds of COD orders are recorded offline (money goes back outside Khao Pad).
+
+## Pay links
+
+On an order still awaiting payment, **Copy pay link** (admin) copies the customer's order page with a signed `access` parameter. Opened before the order is paid, it lets the customer pay or upload a slip without typing their email; the browser is remembered and the parameter leaves the address bar. Once the order is paid the link proves nothing (the customer uses the receipt link or their email). It uses the same secret as the "placed in this browser" cookie (`BETTER_AUTH_SECRET`), so rotating that secret invalidates every pay link already sent. Each link made is audit-logged.
+
 ## Monitoring
 
 - **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails.
@@ -203,6 +249,40 @@ The Worker built by adapter-cloudflare has no `scheduled` handler, so a `[trigge
 ```bash
 curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" https://example.com/api/shop/cron/sweep
 ```
+
+### Marketing pixels and server-side conversions (optional)
+
+Pixel **ids** are site settings (`/admin/settings/pixels`): GA4 measurement id, Meta Pixel id, TikTok Pixel code, LINE Tag id. They load in the browser only after the visitor consents (GA4 after analytics consent, the ad tags after marketing consent); the CSP allows each origin only when its id is set.
+
+Paid orders are also sent server-side with the same event id as the browser pixel (`purchase-<order number>`), so platforms count them once. Each destination needs its API token as a **Worker secret** (never `[vars]`):
+
+| Secret                | Destination                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| `META_CAPI_TOKEN`     | Meta Conversions API (Events Manager → Settings → Generate access token)           |
+| `TIKTOK_EVENTS_TOKEN` | TikTok Events API (Events Manager → pixel → Settings → Generate access token)      |
+| `GA4_API_SECRET`      | GA4 Measurement Protocol (Admin → Data streams → Measurement Protocol API secrets) |
+
+```sh
+wrangler secret put META_CAPI_TOKEN --env production
+wrangler secret put TIKTOK_EVENTS_TOKEN --env production
+wrangler secret put GA4_API_SECRET --env production
+```
+
+Optional `[vars]`: `META_TEST_EVENT_CODE` (Meta "Test events" while setting up; remove afterwards) and `META_GRAPH_VERSION` (default `v27.0`). A destination without its secret sends nothing server-side.
+
+Consent rules: an order is queued (`conversion_outbox`, migration 0056) only when the buyer had analytics or marketing consent at checkout. GA4 needs analytics and receives no personal data; Meta and TikTok need marketing and then receive the SHA-256 of the normalised email and phone, the pixel cookies, IP and user agent. Sending never blocks payment confirmation: it runs in the background after a payment webhook settles the order, when the buyer opens the order page, and from `/api/shop/cron/sweep` (retries with backoff, up to 6 attempts). Delivery status is on the pixels settings page.
+
+LINE Tag is browser-only for now: the LINE Conversion API endpoint was not verified for this release. Verify the TikTok and Meta payloads in each platform's test tool before relying on them.
+
+### IndexNow (optional)
+
+Set `INDEXNOW_KEY` in the environment's `[vars]` (8–128 characters of `a-z A-Z 0-9 -`; not a secret, it is served at `/indexnow-key.txt`) and call the sweep from the same scheduler every 10 to 60 minutes:
+
+```bash
+curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" https://example.com/api/seo/cron/indexnow
+```
+
+Each run submits every live article, page, product and collection whose `updated_at` changed since the previous successful run (the first run looks back 24 hours), one URL per locale that has the content, up to 10,000 URLs. It covers every way content changes (admin, API, imports, scheduled publishing). Without the key the endpoint does nothing.
 
 ### Webhook delivery and retries
 

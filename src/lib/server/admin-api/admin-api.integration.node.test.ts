@@ -107,6 +107,7 @@ function seedOrder(
     status?: string;
     channel?: string;
     billingTaxId?: string;
+    attributionJson?: string;
   },
 ) {
   const billing = opts.billingTaxId
@@ -126,9 +127,9 @@ function seedOrder(
     .prepare(
       `INSERT INTO shop_orders (id, order_number, email, status, financial_status, channel,
          subtotal_satang, shipping_satang, total_satang, tax_mode, provider_name, provider_charge_id,
-         shipping_address_json, billing_address_json, created_at, updated_at, paid_at)
+         shipping_address_json, billing_address_json, created_at, updated_at, paid_at, attribution_json)
        VALUES (?, ?, 'buyer@example.com', ?, ?, ?, 90000, 5000, 95000, 'inclusive', 'beam', 'chg_1',
-         ?, ?, ?, ?, ?)`,
+         ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
@@ -151,6 +152,7 @@ function seedOrder(
       ["pending", "cancelled"].includes(opts.financial ?? "paid")
         ? null
         : opts.updatedAt,
+      opts.attributionJson ?? null,
     );
   sqlite
     .prepare(
@@ -348,9 +350,36 @@ describe("auth and scopes", () => {
 describe("orders", () => {
   it("serializes an order with every contract field; customer data needs customers:read", async () => {
     seedVariant("var_a1", "SKU-A", 5);
+    const touch = (over: Record<string, unknown>) => ({
+      channel: "paid_search",
+      source: "google",
+      medium: "cpc",
+      campaign: "xmas",
+      content: "none",
+      term: "none",
+      referrer_host: "google.com",
+      landing_path: "/th/products/tee",
+      click_id_type: "gclid",
+      click_id: "Cj0KCQ",
+      at: "2026-12-20",
+      ...over,
+    });
     seedOrder("o1", {
       updatedAt: "2026-12-25T04:12:09.000Z",
       billingTaxId: "0105555555555",
+      attributionJson: JSON.stringify({
+        first_touch: touch({}),
+        last_touch: touch({
+          channel: "email",
+          source: "newsletter",
+          medium: "email",
+          click_id_type: null,
+          click_id: null,
+          referrer_host: null,
+        }),
+        discount_code: "XMAS10",
+        referring_article_id: null,
+      }),
     });
 
     const withCustomer = seedKey(["orders:read", "customers:read"]);
@@ -383,6 +412,16 @@ describe("orders", () => {
       issued_number: null,
     });
     expect(typeof full.body?.tax_invoice_request.address).toBe("string");
+    expect(full.body?.attribution).toMatchObject({
+      first_touch: {
+        channel: "paid_search",
+        source: "google",
+        click_id_type: "gclid",
+        click_id: "Cj0KCQ",
+      },
+      last_touch: { channel: "email", source: "newsletter", click_id: null },
+      discount_code: "XMAS10",
+    });
 
     // By order number too.
     const byNumber = await call(getOrderRoute, {
@@ -405,6 +444,11 @@ describe("orders", () => {
       tax_invoice_request: null,
     });
     expect(redacted.body?.shipping.address).toBeNull();
+    // Attribution stays, but the ad click id is customer data.
+    expect(redacted.body?.attribution.first_touch).toMatchObject({
+      click_id_type: "gclid",
+      click_id: null,
+    });
     expect(redacted.body?.amounts.total_satang).toBe(95000);
   });
 
@@ -443,6 +487,147 @@ describe("orders", () => {
       refunded_satang: 45000,
       net_paid_satang: 50000,
     });
+  });
+
+  it("payments[] lists only money that arrived; paid_satang sums it; payment.method is filled (0058)", async () => {
+    seedVariant("var_a1", "SKU-A", 5);
+    seedOrder("o1", { updatedAt: "2026-12-25T04:12:09.000Z" });
+    sqlite
+      .prepare(
+        `UPDATE shop_orders SET payment_method = 'promptpay' WHERE id = 'o1'`,
+      )
+      .run();
+    const tx = sqlite.prepare(
+      `INSERT INTO shop_payment_transactions
+         (id, order_id, kind, provider, method, provider_ref, provider_charge_id,
+          reference, status, amount_satang, created_at, processed_at, updated_at)
+       VALUES (?, 'o1', 'charge', 'beam', ?, ?, ?, 'KHP-o1', ?, 95000, ?, ?, ?)`,
+    );
+    tx.run(
+      "ptx_failed",
+      "promptpay",
+      "ch_x",
+      null,
+      "failed",
+      "2026-12-25T04:00:00.000Z",
+      "2026-12-25T04:01:00.000Z",
+      "2026-12-25T04:01:00.000Z",
+    );
+    tx.run(
+      "ptx_ok",
+      "promptpay",
+      "plink_1",
+      "chg_1",
+      "succeeded",
+      "2026-12-25T04:10:00.000Z",
+      "2026-12-25T04:12:09.000Z",
+      "2026-12-25T04:12:09.000Z",
+    );
+    const key = seedKey(["orders:read"]);
+    const res = await call(getOrderRoute, {
+      key,
+      path: "/api/v1/admin/orders/o1",
+      params: { id: "o1" },
+    });
+    expect(res.status).toBe(200);
+    const fx = fixture("orders.get.paid.json");
+    expectSameKeys(res.body?.payments[0], fx.payments[0]);
+    expect(Object.keys(res.body?.payments[0]).sort()).toEqual(
+      Object.keys(fx.payments[0]).sort(),
+    );
+    expect(res.body?.payments).toEqual([
+      {
+        id: "ptx_ok",
+        kind: "charge",
+        provider: "beam",
+        method: "promptpay",
+        status: "succeeded",
+        amount_satang: 95000,
+        currency: "THB",
+        fee_satang: null,
+        provider_charge_id: "chg_1",
+        reference: "KHP-o1",
+        settlement_ref: null,
+        captured_at: "2026-12-25T04:12:09.000Z",
+        created_at: "2026-12-25T04:10:00.000Z",
+        resolved_at: null,
+      },
+    ]);
+    expect(res.body?.amounts).toMatchObject({
+      total_satang: 95000,
+      paid_satang: 95000,
+      net_paid_satang: 95000,
+    });
+    expect(res.body?.payment).toMatchObject({
+      provider: "beam",
+      method: "promptpay",
+    });
+
+    // The list endpoint carries the same fields.
+    const list = await call(listOrdersRoute, {
+      key,
+      path: "/api/v1/admin/orders",
+    });
+    expect(list.body?.data[0].payments).toHaveLength(1);
+    expect(list.body?.data[0].amounts.paid_satang).toBe(95000);
+  });
+
+  it("an unapplied capture is listed and counted in unapplied_satang until resolved (0059)", async () => {
+    seedVariant("var_a1", "SKU-A", 5);
+    seedOrder("o1", {
+      updatedAt: "2026-12-25T05:07:31.000Z",
+      financial: "cancelled",
+      status: "cancelled",
+    });
+    sqlite
+      .prepare(`UPDATE shop_orders SET paid_at = NULL WHERE id = 'o1'`)
+      .run();
+    sqlite
+      .prepare(
+        `INSERT INTO shop_payment_transactions
+           (id, order_id, kind, provider, method, provider_ref, provider_charge_id,
+            reference, status, amount_satang, note, created_at, processed_at, updated_at)
+         VALUES ('ptx_u', 'o1', 'charge', 'beam', 'promptpay', 'chg_late', 'chg_late',
+            'KHP-o1', 'unapplied', 95000, 'paid after cancel',
+            '2026-12-25T04:12:00.000Z', '2026-12-25T05:07:31.000Z', '2026-12-25T05:07:31.000Z')`,
+      )
+      .run();
+    const key = seedKey(["orders:read"]);
+    const get = () =>
+      call(getOrderRoute, {
+        key,
+        path: "/api/v1/admin/orders/o1",
+        params: { id: "o1" },
+      });
+    const res = await get();
+    const fx = fixture("orders.get.refund-due.json");
+    expectSameKeys(res.body, fx);
+    expect(res.body?.financial_status).toBe("cancelled");
+    expect(res.body?.amounts).toMatchObject({
+      paid_satang: 0,
+      net_paid_satang: 0,
+      unapplied_satang: 95000,
+    });
+    expect(res.body?.payments).toEqual([
+      expect.objectContaining({
+        id: "ptx_u",
+        status: "unapplied",
+        amount_satang: 95000,
+        provider_charge_id: "chg_late",
+        resolved_at: null,
+      }),
+    ]);
+
+    sqlite
+      .prepare(
+        `UPDATE shop_payment_transactions SET resolved_at = '2026-12-26T00:00:00.000Z' WHERE id = 'ptx_u'`,
+      )
+      .run();
+    const after = await get();
+    expect(after.body?.amounts.unapplied_satang).toBe(0);
+    expect(after.body?.payments[0].resolved_at).toBe(
+      "2026-12-26T00:00:00.000Z",
+    );
   });
 
   it("404 for an unknown order", async () => {

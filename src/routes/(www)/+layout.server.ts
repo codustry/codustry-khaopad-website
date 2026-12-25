@@ -4,7 +4,12 @@ import { CartService } from "$plugins/shop/cart-service";
 import { readCartSession } from "$plugins/shop/cart-cookie";
 import { resolveFeedUrl } from "$plugins/careers/service";
 import { publicSiteSettings } from "$lib/server/public-settings";
-import { CLOUDFLARE_WEB_ANALYTICS_CSP } from "$lib/server/http/csp";
+import {
+  CLOUDFLARE_WEB_ANALYTICS_CSP,
+  mergeCspAdditions,
+  pixelCsp,
+} from "$lib/server/http/csp";
+import { pixelConfigFromSettings } from "$lib/marketing/pixels";
 import type { LayoutServerLoad } from "./$types";
 
 export const load: LayoutServerLoad = async ({
@@ -33,9 +38,14 @@ export const load: LayoutServerLoad = async ({
 
   // The Web Analytics beacon needs its two origins in the CSP; add them
   // only when a token is configured.
-  if (siteSettings?.cfaToken) {
-    locals.cspAdditions = CLOUDFLARE_WEB_ANALYTICS_CSP;
-  }
+  // Marketing pixels: their origins are allowed only for destinations
+  // with an id set; the browser loader still waits for the visitor's
+  // own opt-in before loading any of them.
+  const csp = mergeCspAdditions(
+    siteSettings?.cfaToken ? CLOUDFLARE_WEB_ANALYTICS_CSP : null,
+    pixelCsp(pixelConfigFromSettings(siteSettings)),
+  );
+  if (csp) locals.cspAdditions = csp;
 
   // Only offer the cookie banner's "learn more" link when a privacy page
   // actually exists. The href used to be hardcoded, so every install

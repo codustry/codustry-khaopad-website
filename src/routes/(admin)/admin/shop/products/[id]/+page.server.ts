@@ -20,6 +20,7 @@ import { logAudit } from "$lib/server/audit";
 import { resolveOrigin } from "$lib/seo";
 import { ShopService, ShopValidationError } from "$plugins/shop/service";
 import { notifyBackInStock } from "$plugins/shop/back-in-stock";
+import { renameProductSlug } from "$plugins/shop/product-slug";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { stockOwner } from "$lib/server/connectors/tonbab";
 import { getActiveConnectorByKind } from "$lib/server/connectors/service";
@@ -323,6 +324,8 @@ export const actions: Actions = {
     const collectionIds = parseIdList(fd, "collection_ids");
     const featuredMediaId = parseMediaId(fd, "featured_media_id");
     const gallery = parseGallery(fd);
+    // Optional: absent (older clients) or blank means "keep the slug".
+    const slugInput = String(fd.get("slug") ?? "").trim();
     // Search-engine listing (0051): per-locale overrides + noindex.
     // Written only when the SEO card was on the form.
     const seoPresent = fd.has("seo_present");
@@ -461,7 +464,12 @@ export const actions: Actions = {
       }
     }
 
+    let renamed: { from: string; to: string } | null = null;
     try {
+      // First, so a slug clash fails the save before anything is written.
+      if (slugInput) {
+        renamed = await renameProductSlug(env.DB, params.id, slugInput);
+      }
       await svc.updateProduct(params.id, {
         ...(keepVendor ? {} : { vendor: vendor || null }),
         productType: productType || null,
@@ -561,6 +569,7 @@ export const actions: Actions = {
       change: statusChanged ? `content, status → ${status}` : "content",
       title: titleEn,
       variantCount: variantUpdates.length,
+      ...(renamed ? { slugFrom: renamed.from, slugTo: renamed.to } : {}),
     });
     background(
       platform,

@@ -54,6 +54,7 @@
 		'orders:read': m.cms_api_scope_orders_read,
 		'orders:write': m.cms_api_scope_orders_write,
 		'fulfillments:write': m.cms_api_scope_fulfillments_write,
+		'payments:write': m.cms_api_scope_payments_write,
 		'products:read': m.cms_api_scope_products_read,
 		'products:write': m.cms_api_scope_products_write,
 		'inventory:read': m.cms_api_scope_inventory_read,

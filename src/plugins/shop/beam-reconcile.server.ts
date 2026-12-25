@@ -27,11 +27,16 @@ import {
   type SettleContext,
 } from "./beam-settle.server";
 import type { ChargeStatusResult } from "./payment";
+import { markAttemptFailed, recordUnapplied } from "./payment-ledger";
+import { logPaymentEvent } from "./payment-events";
+import { orderHasBeenPaid } from "./order-service";
+import type { PaymentEventOutcome } from "./schema-cart";
 import { shopOrders } from "./schema-cart";
 import { canViewOrder } from "$lib/server/shop/order-access";
 import { orderEmailThrottle } from "$lib/server/shop/rate-limit";
 import type { AuthUser } from "$lib/server/auth/types";
 import type { Cookies } from "@sveltejs/kit";
+import { unappliedNote } from "./unapplied-reason";
 
 type ShopOrderRow = typeof shopOrders.$inferSelect;
 
@@ -91,6 +96,8 @@ export function takeCheckSlot(orderId: string, now = Date.now()): boolean {
 export async function reconcileBeamOrder(
   ctx: SettleContext,
   order: ShopOrderRow,
+  /** Who asked: the order-status poll or the cron sweep (event log). */
+  source: "poll" | "cron" = "poll",
 ): Promise<{ status: string; charge?: ChargeState }> {
   if (order.status !== "pending") return { status: order.status };
   if ((order.providerName ?? "beam") !== "beam" || !order.providerChargeId) {
@@ -101,13 +108,72 @@ export async function reconcileBeamOrder(
     if (!provider?.getChargeStatus) return { status: order.status };
     const result = await provider.getChargeStatus(order.providerChargeId);
     const decision = decideReconcile(order, result);
+    // 0059: every non-pending decision goes to the gateway event log
+    // (a still-pending poll every few seconds would only flood it).
+    const log = (
+      outcome: PaymentEventOutcome,
+      detail: string,
+      transactionId?: string | null,
+    ) =>
+      logPaymentEvent(ctx.env.DB, {
+        provider: "beam",
+        source,
+        eventType: "status_check",
+        providerChargeId:
+          (result.ok && result.chargeId) || order.providerChargeId,
+        reference: result.ok ? (result.referenceId ?? null) : null,
+        amountSatang: result.ok ? (result.amount ?? null) : null,
+        orderId: order.id,
+        transactionId: transactionId ?? null,
+        outcome,
+        detail,
+      });
     if (decision.action === "report") {
+      if (decision.charge === "failed") {
+        // 0058: the attempt is dead; its ledger row says so. The order
+        // stays payable (a fresh attempt can still be made).
+        const changed = await markAttemptFailed(ctx.env.DB, {
+          orderId: order.id,
+          ref: order.providerChargeId,
+          provider: "beam",
+        });
+        if (changed) await log("failed", "attempt marked failed");
+      }
       return { status: order.status, charge: decision.charge };
     }
     if (decision.action === "refuse") {
       console.warn(
         `[shop.reconcile] ${order.orderNumber}: Beam reports paid but ${decision.reason} — not settling`,
       );
+      // 0059: a wrong AMOUNT is real money that does not pay this order:
+      // record it as unapplied (refund due). The order stays pending.
+      // Currency / reference mismatches are refused without booking.
+      const captureId =
+        (result.ok && result.chargeId) || order.providerChargeId;
+      if (
+        result.ok &&
+        decision.reason.startsWith("amount") &&
+        Number.isInteger(result.amount) &&
+        captureId
+      ) {
+        const txId = await recordUnapplied(ctx.env.DB, {
+          orderId: order.id,
+          provider: "beam",
+          captureId,
+          amountSatang: result.amount as number,
+          reason: unappliedNote("amount_mismatch", {
+            reported: result.amount as number,
+            total: order.totalSatang,
+          }),
+        });
+        await log(
+          txId ? "recorded" : "duplicate",
+          `unapplied: ${decision.reason}`,
+          txId,
+        );
+      } else {
+        await log("refused", decision.reason);
+      }
       return { status: order.status, charge: "pending" };
     }
     // A payment-link lookup reports the real charge id; prefer it so
@@ -117,6 +183,32 @@ export async function reconcileBeamOrder(
       order,
       (result.ok && result.chargeId) || order.providerChargeId,
     );
+    if (paid.justPaid) {
+      await log("settled", "paid");
+    } else if (!orderHasBeenPaid(paid)) {
+      // Cancelled while we asked: the money is unapplied.
+      const captureId =
+        (result.ok && result.chargeId) || order.providerChargeId;
+      const txId = await recordUnapplied(ctx.env.DB, {
+        orderId: order.id,
+        provider: "beam",
+        captureId,
+        amountSatang:
+          result.ok && Number.isInteger(result.amount)
+            ? (result.amount as number)
+            : order.totalSatang,
+        reason: unappliedNote("not_payable", {
+          status: paid.financialStatus,
+        }),
+      });
+      await log(
+        txId ? "recorded" : "duplicate",
+        `unapplied: paid after the order was ${paid.financialStatus}`,
+        txId,
+      );
+    } else {
+      await log("duplicate", "already paid");
+    }
     return { status: paid.status };
   } catch (err) {
     console.warn(
@@ -160,7 +252,7 @@ export async function reconcilePendingBeamOrders(
     .all();
   let settled = 0;
   for (const order of rows) {
-    const after = await reconcileBeamOrder(ctx, order);
+    const after = await reconcileBeamOrder(ctx, order, "cron");
     if (after.status === "paid") settled++;
   }
   return { checked: rows.length, settled };

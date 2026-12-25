@@ -606,6 +606,8 @@ export function buildPromotionFixtures(
       total_satang: total,
       refunded_satang: 0,
       net_paid_satang: total,
+      paid_satang: total,
+      unapplied_satang: 0,
     },
     discount: { code: "NY-7KQ2M9TA", kind: "gift_with_purchase", value: null },
     discounts: [
@@ -674,6 +676,24 @@ export function buildPromotionFixtures(
       method: "promptpay",
       paid_at: "2026-12-25T10:12:00Z",
     },
+    payments: [
+      {
+        id: "ptx_Gw7d2a",
+        kind: "charge",
+        provider: "beam",
+        method: "promptpay",
+        status: "succeeded",
+        amount_satang: total,
+        currency: "THB",
+        fee_satang: null,
+        provider_charge_id: "chg_test_91a2",
+        reference: "KHP-2026-00123",
+        settlement_ref: null,
+        captured_at: "2026-12-25T10:12:00Z",
+        created_at: "2026-12-25T10:05:00Z",
+        resolved_at: null,
+      },
+    ],
   };
   out["orders.get.stacked-discounts-gwp.json"] = json(stacked);
   return out;

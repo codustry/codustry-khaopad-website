@@ -150,9 +150,12 @@ describe("routes that look an order up by number", () => {
   const read = (p: string) =>
     readFileSync(new URL(`../../../routes/${p}`, import.meta.url), "utf8");
 
-  it("the order page load and return action both check access", () => {
+  it("the order page load and every action check access", () => {
     const src = read("(www)/[locale]/order/[orderNumber]/+page.server.ts");
-    expect(src.match(/canViewOrder\(/g)).toHaveLength(2);
+    // load, requestReturn, uploadSlip (PR 6): one check per lookup.
+    const lookups = src.match(/getOrderByNumber\(/g) ?? [];
+    expect(lookups).toHaveLength(3);
+    expect(src.match(/canViewOrder\(/g)).toHaveLength(lookups.length);
     // The old shape: signed-in → no email filter, anonymous → optional one.
     expect(src).not.toMatch(/locals\.user \? undefined/);
   });

@@ -16,6 +16,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
 	import {
 		getCheckoutSlots,
@@ -28,6 +29,8 @@
 	const locale = $derived(toLocale(page.params.locale ?? 'en'));
 
 	let email = $state(data.cart.email ?? data.userEmail ?? '');
+	// PDPA: marketing opt-in, unticked by default and never required.
+	let marketingOptIn = $state(false);
 	let submitting = $state(false);
 	let errorMessage = $state<string | null>(null);
 
@@ -45,7 +48,7 @@
 	// it's the dominant local rail — card/hosted for everyone else. The
 	// hosted link still offers every method, so this is a soft default,
 	// not a gate.
-	let method = $state<'promptpay' | 'card'>(
+	let method = $state<'promptpay' | 'card' | 'promptpay_direct' | 'cod'>(
 		toLocale(page.params.locale ?? 'en') === 'th' ? 'promptpay' : 'card',
 	);
 
@@ -72,7 +75,9 @@
 		phone: savedAddr?.phone ?? '',
 	});
 	const countries = $derived(countryOptions(toLocale(page.params.locale ?? 'en')));
-	let quotes = $state<Array<{ methodId: string; label: string; amountSatang: number }>>([]);
+	let quotes = $state<
+		Array<{ methodId: string; label: string; amountSatang: number; zoneId?: string }>
+	>([]);
 	let quotesLoading = $state(false);
 	let shippingMethod = $state<string | null>(null);
 
@@ -88,7 +93,12 @@
 			const res = await fetch(`/api/shop/shipping/quotes?country=${encodeURIComponent(c)}`);
 			const body = (await res.json()) as {
 				ok: boolean;
-				quotes?: Array<{ methodId: string; label: string; amountSatang: number }>;
+				quotes?: Array<{
+					methodId: string;
+					label: string;
+					amountSatang: number;
+					zoneId?: string;
+				}>;
 			};
 			quotes = body.ok ? (body.quotes ?? []) : [];
 			// Auto-select the first (cheapest-positioned) quote; the visitor
@@ -105,6 +115,17 @@
 
 	onMount(() => {
 		if (shipToAddress) void refreshQuotes();
+		// Consent-gated pixels (no-op without consent).
+		trackPixel('begin_checkout', {
+			currency: 'THB',
+			value: satangToMajor(data.subtotalSatang),
+			items: data.items.map((i) => ({
+				id: i.variantId,
+				name: i.productTitle,
+				price: satangToMajor(i.priceSatangAtAdd),
+				quantity: i.quantity,
+			})),
+		});
 	});
 
 	/** Server refusal codes with a localized message (checkout/start). */
@@ -120,6 +141,8 @@
 				return m.shop_err_checkout_in_progress();
 			case 'VARIANT_UNAVAILABLE':
 				return m.shop_err_item_unavailable();
+			case 'COD_UNAVAILABLE':
+				return m.shop_err_cod_unavailable();
 			default:
 				return fallback ?? m.shop_err_checkout_failed();
 		}
@@ -129,9 +152,33 @@
 	// Display-only: the server recomputes the authoritative total in
 	// checkout/start from its own quote of the same method id.
 	const freeShipping = $derived(data.discount?.ok === true && data.discount.freeShipping);
-	const displayTotalSatang = $derived(
+	const goodsAndShippingSatang = $derived(
 		data.totalSatang +
 			(shipToAddress && chosenQuote && !freeShipping ? chosenQuote.amountSatang : 0),
+	);
+	// PR 7: cash on delivery, offered only where the owner allows it.
+	// Display-only, like the total: checkout/start decides for real.
+	const codFeeSatang = $derived(data.cod?.feeSatang ?? 0);
+	const codOffered = $derived.by(() => {
+		const cod = data.cod;
+		if (!cod || !shipToAddress || !data.needsShipping) return false;
+		if (cod.allowedZones.length > 0) {
+			const zone = chosenQuote?.zoneId;
+			if (!zone || !cod.allowedZones.includes(zone)) return false;
+		}
+		return true;
+	});
+	const codOverMax = $derived(
+		!!data.cod &&
+			data.cod.maxOrderSatang > 0 &&
+			goodsAndShippingSatang + codFeeSatang > data.cod.maxOrderSatang,
+	);
+	$effect(() => {
+		// The address or cart changed and COD no longer applies.
+		if (method === 'cod' && (!codOffered || codOverMax)) method = 'promptpay';
+	});
+	const displayTotalSatang = $derived(
+		goodsAndShippingSatang + (method === 'cod' ? codFeeSatang : 0),
 	);
 
 	// Everything a slot component receives. Declared here rather than beside
@@ -302,12 +349,16 @@
 				orderNumber?: string;
 				code?: string;
 				message?: string;
+				/** Cash on delivery: the order is placed, nothing to pay now. */
+				cod?: boolean;
 			};
 			type PayResponse = {
 				ok: boolean;
 				paymentUrl?: string;
 				orderNumber?: string;
 				qr?: { image: string; expiresAt?: string };
+				/** Direct PromptPay: the order page shows the QR until staff confirm. */
+				direct?: { accountName: string; amountSatang: number };
 				message?: string;
 			};
 			// Step 1: reserve inventory + create pending order — ONCE (#217).
@@ -321,6 +372,7 @@
 					body: JSON.stringify({
 						email: email.trim(),
 						attributedArticleSlug,
+						marketingOptIn,
 						...(shipToAddress
 							? {
 									shippingAddress: {
@@ -342,6 +394,7 @@
 						...(slotContribution.billingAddress
 							? { billingAddress: slotContribution.billingAddress }
 							: {}),
+						...(method === 'cod' ? { paymentMethod: 'cod' } : {}),
 					}),
 				});
 				const startJson = (await startRes.json()) as StartResponse;
@@ -360,6 +413,12 @@
 					return;
 				}
 				startedOrder = { id: startJson.orderId!, number: startJson.orderNumber! };
+				if (startJson.cod) {
+					// Cash on delivery: placed, nothing to charge. The order page
+					// says what to pay the courier.
+					window.location.href = localePath(locale, `/order/${startJson.orderNumber}`);
+					return;
+				}
 			}
 			const order = startedOrder;
 			// Step 2: create Beam charge. PromptPay asks for an in-page QR
@@ -370,7 +429,7 @@
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({
 					orderId: order.id,
-					...(method === 'promptpay' ? { method: 'promptpay' } : {}),
+					...(method === 'promptpay' || method === 'promptpay_direct' ? { method } : {}),
 					...(retrying ? { attempt: crypto.randomUUID().slice(0, 8) } : {}),
 				}),
 			});
@@ -378,6 +437,16 @@
 			if (!payJson.ok) {
 				errorMessage = payJson.message ?? m.shop_err_payment_provider();
 				submitting = false;
+				return;
+			}
+			if (payJson.direct) {
+				// No gateway confirms a direct transfer, so there is nothing to
+				// poll for here: the order page shows the QR and stays the
+				// place to come back to.
+				window.location.href = localePath(
+					locale,
+					`/order/${payJson.orderNumber ?? order.number}`,
+				);
 				return;
 			}
 			if (payJson.qr && (payJson.orderNumber ?? order.number)) {
@@ -446,6 +515,19 @@
 						disabled={submitting}
 					/>
 				</div>
+				<label class="flex items-start gap-2 text-sm">
+					<input
+						type="checkbox"
+						name="marketingOptIn"
+						bind:checked={marketingOptIn}
+						disabled={submitting}
+						class="mt-0.5 h-4 w-4 shrink-0 rounded border-input accent-primary"
+					/>
+					<span>
+						{m.shop_marketing_opt_in()}
+						<span class="block text-xs text-muted-foreground">{m.shop_marketing_opt_in_help()}</span>
+					</span>
+				</label>
 			</section>
 
 			<section class="space-y-4 rounded-lg border border-border p-4">
@@ -668,7 +750,51 @@
 							/>
 							{m.shop_method_card()}
 						</label>
+						{#if data.promptpayDirect}
+							<label class="flex items-center gap-2 text-sm">
+								<input
+									type="radio"
+									name="payment-method"
+									value="promptpay_direct"
+									bind:group={method}
+									class="accent-primary"
+								/>
+								{m.shop_method_promptpay_direct()}
+							</label>
+						{/if}
+						{#if codOffered}
+							<label class="flex items-center gap-2 text-sm">
+								<input
+									type="radio"
+									name="payment-method"
+									value="cod"
+									bind:group={method}
+									disabled={codOverMax || startedOrder !== null}
+									aria-describedby="cod-note"
+									class="accent-primary"
+								/>
+								{m.shop_method_cod()}
+							</label>
+						{/if}
 					</fieldset>
+					{#if codOffered}
+						<p id="cod-note" class="text-sm text-muted-foreground">
+							{#if codOverMax && data.cod}
+								{m.shop_method_cod_over_max({
+									max: formatSatang(data.cod.maxOrderSatang as Satang, locale),
+								})}
+							{:else if method === 'cod'}
+								{codFeeSatang > 0
+									? m.shop_method_cod_note_fee({ fee: formatSatang(codFeeSatang as Satang, locale) })
+									: m.shop_method_cod_note()}
+							{/if}
+						</p>
+					{/if}
+					{#if method === 'promptpay_direct'}
+						<p class="text-sm text-muted-foreground">
+							{m.shop_method_promptpay_direct_note()}
+						</p>
+					{/if}
 					{#if method === 'card'}
 						<p class="text-sm text-muted-foreground">
 							{m.shop_payment_redirect_note()}
@@ -741,6 +867,12 @@
 						{/if}
 					</span>
 				</div>
+				{#if method === 'cod' && codFeeSatang > 0}
+					<div class="flex justify-between text-muted-foreground">
+						<span>{m.shop_cod_fee_line()}</span>
+						<span class="tabular-nums">{formatSatang(codFeeSatang as Satang, locale)}</span>
+					</div>
+				{/if}
 				<div class="flex justify-between text-muted-foreground">
 					<span>{m.shop_tax()}</span>
 					<span class="tabular-nums">
