@@ -8,6 +8,7 @@ import {
   resolveOrigin,
   type PageSeo,
 } from "$lib/seo";
+import { applyTitleTemplate } from "$lib/seo/title-template";
 import { expandBlocks } from "$lib/server/content/blocks";
 import { trackView, trackVisitorSource } from "$lib/server/analytics";
 import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
@@ -114,7 +115,11 @@ export const load: PageServerLoad = async ({
     localization.seoDescription ?? localization.excerpt ?? undefined;
 
   const seo: PageSeo = {
-    title: seoTitle,
+    // Site title template (Settings); JSON-LD keeps the bare headline.
+    title: applyTitleTemplate(seoTitle, {
+      template: settings?.seoTitleTemplate,
+      siteName: settings?.siteName,
+    }),
     description: seoDescription,
     canonical,
     locale,

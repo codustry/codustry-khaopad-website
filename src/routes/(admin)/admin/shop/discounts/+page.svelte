@@ -3,7 +3,8 @@
 	import { Ticket, Plus } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
-	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatMoney } from '$lib/i18n/format';
 	import * as m from '$lib/paraglide/messages';
 	import type { PageData, ActionData } from './$types';
 
@@ -14,10 +15,16 @@
 
 	type Code = PageData['codes'][number];
 
+	const KIND_LABELS: Record<string, () => string> = {
+		percent: m.shop_discount_type_percent,
+		fixed_satang: m.shop_discount_type_fixed,
+		free_shipping: m.shop_discount_type_free_shipping
+	};
+
 	const columns: Column<Code>[] = [
 		{ key: 'code', header: m.shop_admin_col_code(), cell: codeCell },
 		{ key: 'method', header: m.shop_admin_col_method(), cell: methodCell },
-		{ key: 'kind', header: m.shop_admin_col_kind(), cell: kindCell },
+		{ key: 'kind', header: m.shop_admin_col_type(), cell: kindCell },
 		{ key: 'value', header: m.shop_admin_col_value(), align: 'right', numeric: true, cell: valueCell },
 		{ key: 'used', header: m.shop_admin_col_used(), align: 'right', numeric: true, cell: usedCell },
 		{ key: 'status', header: m.cms_filter_status(), cell: statusCell },
@@ -45,14 +52,14 @@
 {/snippet}
 
 {#snippet kindCell(c: Code)}
-	<span class="text-xs text-muted-foreground">{c.kind.replace('_', ' ')}</span>
+	<span class="text-xs text-muted-foreground">{KIND_LABELS[c.kind]?.() ?? c.kind}</span>
 {/snippet}
 
 {#snippet valueCell(c: Code)}
 	{#if c.kind === 'percent'}
 		{c.valuePercent}%
 	{:else if c.kind === 'fixed_satang' && c.valueSatang != null}
-		{formatSatang(c.valueSatang as Satang)}
+		{formatMoney(c.valueSatang, getLocale())}
 	{:else}
 		—
 	{/if}
@@ -65,7 +72,7 @@
 {/snippet}
 
 {#snippet statusCell(c: Code)}
-	<StatusBadge status={c.active ? 'active' : 'inactive'} />
+	<StatusBadge domain="discount" status={c.active ? 'active' : 'disabled'} />
 {/snippet}
 
 {#snippet actionsCell(c: Code)}
@@ -76,6 +83,10 @@
 		</Button>
 	</form>
 {/snippet}
+
+<svelte:head>
+	<title>{m.shop_admin_discounts()} — {m.cms_app_name()}</title>
+</svelte:head>
 
 <PageShell width="wide">
 	<PageHeader title={m.shop_admin_discounts()} icon={Ticket} />

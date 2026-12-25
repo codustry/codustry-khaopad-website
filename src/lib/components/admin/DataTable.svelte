@@ -51,6 +51,7 @@
 
 <script lang="ts" generics="T">
 	import { cn } from '$lib/utils';
+	import * as m from '$lib/paraglide/messages';
 	import { ArrowDown, ArrowUp, ArrowUpDown } from '@lucide/svelte';
 
 	let {
@@ -67,6 +68,10 @@
 		onSelectionChange,
 		rowHref,
 		bare = false,
+		scrollLabel,
+		leading,
+		leadingHeader = '',
+		rowLabel,
 		class: className = ''
 	}: {
 		columns: Column<T>[];
@@ -87,6 +92,18 @@
 		rowHref?: (row: T) => string;
 		/** No border, radius or shadow: the table sits inside a Card (IndexTable). */
 		bare?: boolean;
+		/**
+		 * For tables with no links or controls inside: makes the scroll
+		 * container a labelled, focusable region so keyboard users can
+		 * scroll it on a phone (axe `scrollable-region-focusable`).
+		 */
+		scrollLabel?: string;
+		/** A narrow cell before the first column (thumbnails). */
+		leading?: Snippet<[T]>;
+		/** Screen-reader header for the leading column. */
+		leadingHeader?: string;
+		/** Names a row for its checkbox ("Select #1001"). */
+		rowLabel?: (row: T) => string;
 		class?: string;
 	} = $props();
 
@@ -127,9 +144,13 @@
 		tables on a phone instead of letting them scroll, which is the
 		exact defect fixed across 13 files in v3.8.0.
 	-->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
+		role={scrollLabel ? 'region' : undefined}
+		aria-label={scrollLabel}
+		tabindex={scrollLabel ? 0 : undefined}
 		class={cn(
-			'overflow-x-auto bg-card',
+			'overflow-x-auto bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
 			// Inside an IndexTable the row ⋯ menus would be clipped by the
 			// scroll container; from lg up the table fits, so let them out.
 			bare
@@ -151,10 +172,13 @@
 								checked={allSelected}
 								indeterminate={someSelected}
 								onchange={toggleAll}
-								aria-label="Select all rows"
+								aria-label={m.admin_select_all_rows()}
 								class="h-4 w-4 rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
 							/>
 						</th>
+					{/if}
+					{#if leading}
+						<th scope="col" class="w-14 py-2 pl-4 pr-0"><span class="sr-only">{leadingHeader}</span></th>
 					{/if}
 					{#each columns as col (col.key)}
 						{@const isActive = sortKey === col.key}
@@ -205,10 +229,13 @@
 									type="checkbox"
 									checked={selected.includes(key)}
 									onchange={() => toggleRow(key)}
-									aria-label="Select row"
+									aria-label={m.admin_select_row_named({ label: rowLabel ? rowLabel(row) : key })}
 									class="h-4 w-4 rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
 								/>
 							</td>
+						{/if}
+						{#if leading}
+							<td class="w-14 py-2 pl-4 pr-0">{@render leading(row)}</td>
 						{/if}
 						{#each columns as col, i (col.key)}
 							<td

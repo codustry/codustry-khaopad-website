@@ -15,7 +15,9 @@
  * `enhanceWithToast()` wires a `use:enhance` form to it, so pages stop
  * hand-rolling a `$state` message per form.
  */
-import type { SubmitFunction } from "@sveltejs/kit";
+import type { ActionResult, SubmitFunction } from "@sveltejs/kit";
+import { deserialize } from "$app/forms";
+import { invalidateAll } from "$app/navigation";
 import * as m from "$lib/paraglide/messages";
 
 export type ToastTone = "success" | "error" | "info";
@@ -92,6 +94,26 @@ export const toaster = new Toaster();
 export const toast = {
   success: (message: string, options?: ToastOptions) =>
     toaster.push(message, "success", options),
+  /**
+   * Success toast with an Undo button (10 s). `onUndo` runs when the
+   * button is pressed; if it throws or rejects, an error toast follows.
+   * Shopify offers Undo for reversible bulk/status changes rather than a
+   * confirm dialog up front.
+   */
+  undoable: (message: string, onUndo: () => unknown | Promise<unknown>) =>
+    toaster.push(message, "success", {
+      action: {
+        label: m.admin_undo(),
+        onClick: () => {
+          void Promise.resolve()
+            .then(onUndo)
+            .then(
+              () => toast.info(m.admin_toast_undone()),
+              () => toast.error(m.admin_toast_error()),
+            );
+        },
+      },
+    }),
   error: (message: string, options?: ToastOptions) =>
     toaster.push(message, "error", options),
   info: (message: string, options?: ToastOptions) =>
@@ -121,4 +143,34 @@ export function enhanceWithToast(
         toast.error(messages.error ?? m.admin_toast_error());
       }
     };
+}
+
+/**
+ * Post to a SvelteKit form action from script (an Undo button has no
+ * form to submit), then refresh the page data like `use:enhance` would.
+ * Rejects when the action fails, so `toast.undoable` can report it.
+ *
+ *   toast.undoable(m.x_archived(), () =>
+ *     submitAction("?/bulk", { ids: [id], op: "activate" }));
+ */
+export async function submitAction(
+  action: string,
+  fields: Record<string, string | string[]>,
+  fetcher: typeof fetch = fetch,
+): Promise<ActionResult> {
+  const body = new FormData();
+  for (const [key, value] of Object.entries(fields)) {
+    for (const v of Array.isArray(value) ? value : [value]) body.append(key, v);
+  }
+  const response = await fetcher(action, {
+    method: "POST",
+    body,
+    headers: { "x-sveltekit-action": "true" },
+  });
+  const result = deserialize(await response.text());
+  if (result.type === "failure" || result.type === "error") {
+    throw new Error(`Action ${action} failed`);
+  }
+  await invalidateAll();
+  return result;
 }
