@@ -11,6 +11,8 @@
 		DataTable,
 		TableToolbar,
 		StatusBadge,
+		toast,
+		submitAction,
 		type Column,
 		type SortDirection
 	} from '$lib/components/admin';
@@ -110,7 +112,32 @@
 {#snippet actionsCell(product: Product)}
 	<div class="flex justify-end gap-1">
 		{#if product.status !== 'archived'}
-			<form method="POST" action="?/archive" use:enhance class="inline">
+			<!--
+				Archive is reversible, so it acts at once and offers Undo in
+				the toast (restores the previous status through ?/bulk),
+				instead of asking first.
+			-->
+			<form
+				method="POST"
+				action="?/archive"
+				use:enhance={() => {
+					const previous = product.status;
+					return async ({ result, update }) => {
+						await update();
+						if (result.type === 'success') {
+							toast.undoable(m.shop_admin_archived_toast({ title: product.title }), () =>
+								submitAction('?/bulk', {
+									ids: [product.id],
+									op: previous === 'active' ? 'activate' : 'draft'
+								})
+							);
+						} else {
+							toast.error(m.admin_toast_error());
+						}
+					};
+				}}
+				class="inline"
+			>
 				<input type="hidden" name="id" value={product.id} />
 				<Button type="submit" variant="ghost" size="sm" title={m.shop_admin_archive()}>
 					<Archive class="h-4 w-4" />
