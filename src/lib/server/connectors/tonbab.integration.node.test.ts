@@ -22,7 +22,9 @@ import {
   decodePairingCode,
   disconnectConnector,
   getActiveConnectorByKind,
+  getConnector,
   setCapabilities,
+  setPaused,
   stockOwner,
   TONBAB_SCOPES,
 } from "./index";
@@ -381,6 +383,72 @@ describe("handshake", () => {
       body: { webhook_url: "https://hooks.tonbab.example/khaopad/tok_1" },
     });
     expect(on.body.status).toBe("active");
+  });
+
+  it("an admin's pause holds: the key can't resume it, move the webhook or read orders", async () => {
+    const { pairing, decoded } = await pairAndActivate();
+    const key = decoded.api_key as string;
+    const params = { id: pairing.connectorId };
+    await setPaused(
+      d1,
+      (await getConnector(d1, pairing.connectorId))!,
+      true,
+      "admin1",
+    );
+    const orders = await call(listOrdersRoute, {
+      key,
+      path: "/api/v1/admin/orders",
+    });
+    expect(orders.status).toBe(409);
+    expect(orders.body.error.code).toBe("conflict");
+    const on = await call(activateRoute, {
+      key,
+      method: "POST",
+      path: "/x",
+      params,
+      body: { webhook_url: "https://elsewhere.example/hook" },
+    });
+    expect(on.status).toBe(409);
+    const c = (await getConnector(d1, pairing.connectorId))!;
+    expect(c.status).toBe("paused");
+    expect(c.config.webhook_url).toBe(
+      "https://hooks.tonbab.example/khaopad/tok_1",
+    );
+    expect((await content.getWebhook(c.webhookId!))!.url).toBe(
+      "https://hooks.tonbab.example/khaopad/tok_1",
+    );
+    // Health still answers, so Tonbab can show why.
+    const health = await call(healthRoute, { key, path: "/x", params });
+    expect(health.body.status).toBe("paused");
+    // Once an admin resumes, the key works again.
+    await setPaused(d1, c, false, "admin1");
+    const after = await call(listOrdersRoute, {
+      key,
+      path: "/api/v1/admin/orders",
+    });
+    expect(after.status).toBe(200);
+  });
+
+  it("a webhook_url move on re-activate is its own audit entry", async () => {
+    const { pairing, decoded } = await pairAndActivate();
+    await call(activateRoute, {
+      key: decoded.api_key as string,
+      method: "POST",
+      path: "/x",
+      params: { id: pairing.connectorId },
+      body: { webhook_url: "https://hooks2.tonbab.example/k" },
+    });
+    const row = sqlite
+      .prepare(
+        `SELECT metadata FROM audit_log WHERE action = 'connector.update' AND entity_id = ?`,
+      )
+      .get(pairing.connectorId) as { metadata: string } | undefined;
+    expect(row).toBeTruthy();
+    expect(JSON.parse(row!.metadata)).toMatchObject({
+      change: "webhook_url",
+      from: "https://hooks.tonbab.example",
+      to: "https://hooks2.tonbab.example",
+    });
   });
 
   it("disconnect revokes the key, drops the subscription and wipes the inbound secret", async () => {

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   approvable,
   assessSlip,
+  sameTransRef,
   parseChecks,
   rejectable,
   slipLedgerRef,
@@ -30,9 +31,39 @@ const facts = (over: Partial<SlipFacts> = {}): SlipFacts => ({
 });
 
 describe("assessSlip", () => {
+  it("a provider confirmation of a different ref than the QR names is not approved", () => {
+    const verified = (transRef: string | null) =>
+      assessSlip({
+        qrRead: true,
+        qrTransRef: "REF000040",
+        duplicate: false,
+        provider: {
+          kind: "verdict",
+          verdict: {
+            status: "verified",
+            facts: facts({ transRef }),
+            receiverChecked: true,
+          },
+        },
+        orderPlacedAt: PLACED,
+      });
+    expect(verified("REF000040").status).toBe("approved");
+    // Case does not matter: banks print one case, the QR text may not.
+    expect(verified("ref000040").status).toBe("approved");
+    for (const other of ["REF000041", null, ""]) {
+      expect(verified(other)).toMatchObject({
+        status: "needs_review",
+        providerNote: "ref_mismatch",
+      });
+    }
+    expect(sameTransRef(" abc123 ", "ABC123")).toBe(true);
+    expect(sameTransRef(null, null)).toBe(false);
+  });
+
   it("our duplicate is a hard block, whatever the provider says", () => {
     const a = assessSlip({
       qrRead: true,
+      qrTransRef: "T1",
       duplicate: true,
       provider: { kind: "skipped" },
       orderPlacedAt: PLACED,
@@ -46,6 +77,7 @@ describe("assessSlip", () => {
   it("provider verified + receiver seen + date ok → approved", () => {
     const a = assessSlip({
       qrRead: true,
+      qrTransRef: "T1",
       duplicate: false,
       provider: {
         kind: "verdict",
@@ -70,6 +102,7 @@ describe("assessSlip", () => {
   it("receiver hidden → needs_review (real money, unknown account)", () => {
     const a = assessSlip({
       qrRead: true,
+      qrTransRef: "T1",
       duplicate: false,
       provider: {
         kind: "verdict",
@@ -84,6 +117,7 @@ describe("assessSlip", () => {
   it("a slip from before the order (beyond 1 h grace) → mismatch", () => {
     const a = assessSlip({
       qrRead: true,
+      qrTransRef: "T1",
       duplicate: false,
       provider: {
         kind: "verdict",
@@ -110,6 +144,7 @@ describe("assessSlip", () => {
   ] as const)("provider rejection %s → mismatch", (reason, check) => {
     const a = assessSlip({
       qrRead: true,
+      qrTransRef: "T1",
       duplicate: false,
       provider: {
         kind: "verdict",
@@ -130,6 +165,7 @@ describe("assessSlip", () => {
   it("provider down, not configured, or no QR → needs_review", () => {
     const down = assessSlip({
       qrRead: true,
+      qrTransRef: "T1",
       duplicate: false,
       provider: {
         kind: "verdict",
@@ -145,6 +181,7 @@ describe("assessSlip", () => {
     expect(
       assessSlip({
         qrRead: true,
+        qrTransRef: "T1",
         duplicate: false,
         provider: { kind: "not_configured" },
         orderPlacedAt: PLACED,
@@ -152,6 +189,7 @@ describe("assessSlip", () => {
     ).toBe("needs_review");
     const noQr = assessSlip({
       qrRead: false,
+      qrTransRef: null,
       duplicate: false,
       provider: { kind: "skipped" },
       orderPlacedAt: PLACED,

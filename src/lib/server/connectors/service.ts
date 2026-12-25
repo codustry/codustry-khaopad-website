@@ -239,8 +239,15 @@ export async function setPaused(
   if (connector.status === "disconnected") {
     throw new ConnectorError("This connector is disconnected.", "invalid");
   }
+  // `paused_by: "admin"` marks a pause made here. The connector's own
+  // key can't undo it (activate answers 409) and can't use the Admin API
+  // until an admin resumes; a pause the remote side asked for
+  // (`deactivate`) is `paused_by: "remote"` and it may resume it itself.
+  const { paused_by: _was, ...config } = connector.config;
+  void _was;
   await patchConnector(d1, connector.id, {
     status: paused ? "paused" : "active",
+    config: paused ? { ...config, paused_by: "admin" } : config,
   });
   await logAudit(
     d1,

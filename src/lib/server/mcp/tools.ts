@@ -34,7 +34,7 @@ import {
 } from "./args";
 import { keyAllows, principalHasRole, type McpPrincipal } from "./principal";
 import { WRITE_TOOLS } from "./write-tools";
-import { payLinkUrl, payLinkUsable } from "$lib/server/shop/order-access";
+import { payLinkOffered, payLinkUrl } from "$lib/server/shop/order-access";
 import { DEFAULT_LOCALE } from "$lib/i18n";
 
 export interface ToolContext {
@@ -785,7 +785,7 @@ const getOrder: McpTool = {
     // page with the buyer's details, so customer access is required).
     const secret = ctx.platform?.env?.BETTER_AUTH_SECRET;
     const payLink =
-      pii && secret && payLinkUsable(o)
+      pii && secret && payLinkOffered(o)
         ? await payLinkUrl({
             origin: ctx.origin,
             locale: DEFAULT_LOCALE,

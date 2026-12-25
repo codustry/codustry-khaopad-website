@@ -25,7 +25,7 @@ import {
   shopProductLocalizations,
 } from "$plugins/shop/schema";
 import { hasRole } from "$lib/server/auth/permissions";
-import { payLinkUrl, payLinkUsable } from "$lib/server/shop/order-access";
+import { payLinkOffered, payLinkUrl } from "$lib/server/shop/order-access";
 import { DEFAULT_LOCALE } from "$lib/i18n";
 import { logAudit } from "$lib/server/audit";
 import { OrderService, orderHasBeenPaid } from "$plugins/shop/order-service";
@@ -163,9 +163,10 @@ export const load: PageServerLoad = async ({
           }
         : null,
     slipsWaiting,
-    // PR 8: "Copy pay link" — offered while the order awaits payment.
+    // PR 8: "Copy pay link" — offered while the order awaits an online
+    // payment (never for cash on delivery: the courier collects it).
     // The link itself is made on request (audit-logged), never rendered.
-    payLink: payLinkUsable(order)
+    payLink: payLinkOffered(order)
       ? {
           locales: await locals.content
             .getSettings()
@@ -595,8 +596,9 @@ export const actions: Actions = {
   },
 
   /**
-   * PR 8: the order's pay link — its customer page carrying the same
-   * signed access proof as the "placed in this browser" cookie. Opening
+   * PR 8: the order's pay link — its customer page carrying a signed
+   * pay-link token (a different HMAC from the "placed in this browser"
+   * cookie's proof). Opening
    * it while the order awaits payment lets the customer pay (or upload a
    * slip) without their email; once paid it proves nothing.
    */
@@ -615,12 +617,13 @@ export const actions: Actions = {
         id: shopOrders.id,
         orderNumber: shopOrders.orderNumber,
         financialStatus: shopOrders.financialStatus,
+        providerName: shopOrders.providerName,
       })
       .from(shopOrders)
       .where(eq(shopOrders.id, params.id))
       .get();
     if (!order) throw error(404, "Order not found");
-    if (!payLinkUsable(order)) {
+    if (!payLinkOffered(order)) {
       return fail(409, { payLinkError: m.shop_pay_link_not_pending() });
     }
     const supported = await locals.content

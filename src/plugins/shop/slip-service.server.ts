@@ -5,7 +5,9 @@
  *   Submit  a slip image (+ the text of its QR, decoded in the browser)
  *           for a pending direct-PromptPay order. The image goes to
  *           PRIVATE R2 storage. The QR is parsed (`<bank>:<transRef>`);
- *           a ref already used on any order is a hard block. With a
+ *           a ref already used on any order is a hard block, matched
+ *           ignoring case and bank code (the QR text is client input).
+ *           The provider's answer counts only for the ref the QR names. With a
  *           provider configured the transfer is looked up and judged
  *           against the order. The check is stored; when the provider
  *           confirmed everything (exact total, right receiver, date) and
@@ -26,7 +28,7 @@
  * never stored.
  */
 import { drizzle } from "drizzle-orm/d1";
-import { and, asc, desc, eq, inArray, isNotNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { getSecrets } from "$lib/server/secrets/service";
 import { settleBeamPayment, type SettleContext } from "./beam-settle.server";
@@ -190,10 +192,18 @@ export function slipEligible(
   );
 }
 
-/** Previous uses of a transaction ref: a live check or an applied payment. */
+/**
+ * Previous uses of a transaction ref: a live check or an applied payment.
+ *
+ * Matched on the ref alone, upper-cased, whatever sending bank the stored
+ * key names: the QR text comes from the browser, so a re-cased ref or a
+ * different bank code must not make the same transfer look new. (Stored
+ * keys are `<bank>:<ref>`, so the ref starts at character 5; ledger
+ * references are `slip:<bank>:<ref>`, so at character 10.)
+ */
 async function findRefUse(
   d1: D1Database,
-  ref: string,
+  transRef: string,
   orderId: string,
 ): Promise<{
   paymentId: string | null;
@@ -201,13 +211,15 @@ async function findRefUse(
   sameOrderCheck: { id: string; status: ShopSlipCheck["status"] } | null;
 }> {
   const db = drizzle(d1);
+  const ref = transRef.trim().toUpperCase();
   const [pay, checks] = await Promise.all([
     db
       .select({ id: shopPaymentTransactions.id })
       .from(shopPaymentTransactions)
       .where(
         and(
-          eq(shopPaymentTransactions.reference, slipLedgerRef(ref)),
+          sql`${shopPaymentTransactions.reference} GLOB ${slipLedgerRef("[0-9][0-9][0-9]:*")}`,
+          sql`upper(substr(${shopPaymentTransactions.reference}, 10)) = ${ref}`,
           inArray(shopPaymentTransactions.status, ["succeeded", "unapplied"]),
         ),
       )
@@ -219,7 +231,7 @@ async function findRefUse(
         status: shopSlipChecks.status,
       })
       .from(shopSlipChecks)
-      .where(eq(shopSlipChecks.transRef, ref))
+      .where(sql`upper(substr(${shopSlipChecks.transRef}, 5)) = ${ref}`)
       .all(),
   ]);
   const live = checks.filter(
@@ -274,7 +286,7 @@ export async function submitSlip(
   let duplicateOfPayment: string | null = null;
   let duplicateOfCheck: string | null = null;
   if (qr) {
-    const use = await findRefUse(env.DB, qr.key, order.id);
+    const use = await findRefUse(env.DB, qr.transRef, order.id);
     // The same slip sent again for the same order: answer with the
     // existing check, store nothing new.
     if (use.sameOrderCheck && !use.paymentId) {
@@ -311,6 +323,7 @@ export async function submitSlip(
   }
   const assessment = assessSlip({
     qrRead: !!qr,
+    qrTransRef: qr?.transRef ?? null,
     duplicate,
     provider,
     orderPlacedAt: order.createdAt ? new Date(order.createdAt) : null,
@@ -371,8 +384,25 @@ export async function submitSlip(
   if (
     assessment.status === "approved" &&
     row.status === "needs_review" &&
-    settings.autoApprove
+    settings.autoApprove &&
+    qr
   ) {
+    // Look again now that our row exists: two submissions of one transfer
+    // racing through the provider lookup (e.g. with different bank codes,
+    // which the unique index does not catch) both see each other here, so
+    // neither pays on its own. Staff decide.
+    const again = await findRefUse(env.DB, qr.transRef, order.id);
+    if (again.paymentId || again.otherCheckId) {
+      await db
+        .update(shopSlipChecks)
+        .set({
+          providerNote: "possible_reuse",
+          updatedAt: new Date().toISOString(),
+        })
+        .where(eq(shopSlipChecks.id, checkId))
+        .run();
+      return { ok: true, checkId, status: row.status };
+    }
     const rec = await approveSlip(ctx, {
       checkId,
       actorId: null,

@@ -30,6 +30,7 @@ import {
 } from "$plugins/shop/variant-editing";
 import { addProductMedia, listProductMedia } from "$plugins/shop/product-media";
 import { enqueueJob } from "../jobs";
+import { getActiveConnectorByKind } from "../service";
 import type { ConnectorRecord } from "../types";
 import {
   validateProductSyncItem,
@@ -1048,20 +1049,35 @@ export async function productSyncInfo(
     .where(eq(connectorProducts.productId, productId))
     .all()
     .catch(() => [] as ConnectorProductRow[]);
-  const variantLinks = rows.length
+  // Fields are locked only while sync is actually running: the paired
+  // Tonbab connector has products.sync on, and the link belongs to it.
+  // After sync is turned off or Tonbab is disconnected, the link rows
+  // stay (history, "Synced from Tonbab" card) but Khao Pad owns every
+  // field again, otherwise nothing could ever change a synced price.
+  const tonbab = rows.length
+    ? await getActiveConnectorByKind(d1, "tonbab").catch(() => null)
+    : null;
+  const live =
+    tonbab && productSyncEnabled(tonbab)
+      ? rows.filter((r) => r.connectorId === tonbab.id)
+      : [];
+  const variantLinks = live.length
     ? await drizzle(d1)
         .select({ variantId: connectorVariantLinks.variantId })
         .from(connectorVariantLinks)
         .where(
-          inArray(
-            connectorVariantLinks.externalProductId,
-            rows.map((r) => r.externalId),
+          and(
+            eq(connectorVariantLinks.connectorId, tonbab!.id),
+            inArray(
+              connectorVariantLinks.externalProductId,
+              live.map((r) => r.externalId),
+            ),
           ),
         )
         .all()
     : [];
   const override = rows.length === 1 ? rows[0].syncTitleDescription : null;
-  const titleSync = rows.length === 1 && effectiveTitleSync(settings, override);
+  const titleSync = live.length === 1 && effectiveTitleSync(settings, override);
   const synced = rows.map((r) => r.syncedAt).filter(Boolean) as string[];
   return {
     linked: rows.length > 0,
@@ -1076,7 +1092,7 @@ export async function productSyncInfo(
     })),
     titleSync,
     titleSyncOverride: override,
-    lockedFields: rows.length ? tonbabOwnedFields(settings, titleSync) : [],
+    lockedFields: live.length ? tonbabOwnedFields(settings, titleSync) : [],
     priceOwner: settings.priceOwner,
     lastSyncedAt: synced.sort().at(-1) ?? null,
     linkedVariantIds: variantLinks.map((l) => l.variantId),

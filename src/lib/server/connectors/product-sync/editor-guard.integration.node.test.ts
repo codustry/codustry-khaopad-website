@@ -13,9 +13,15 @@ import {
   activateConnector,
   createConnector,
   createTonbabPairing,
+  disconnectConnector,
   getConnector,
+  setCapabilities,
 } from "../index";
-import { saveProductSyncSettings, setTitleSyncOverride } from "./engine";
+import {
+  productSyncInfo,
+  saveProductSyncSettings,
+  setTitleSyncOverride,
+} from "./engine";
 import { actions } from "../../../../routes/(admin)/admin/shop/products/[id]/+page.server";
 
 let sqlite: Database.Database;
@@ -84,7 +90,7 @@ async function linkedProduct() {
        VALUES (?, 'tv1', 'tp1', ?, ?)`,
     )
     .run(c.id, product.variants[0].id, now);
-  return { pid, variantId: product.variants[0].id };
+  return { pid, variantId: product.variants[0].id, connectorId: c.id };
 }
 
 async function save(pid: string, fields: Record<string, string>) {
@@ -173,6 +179,62 @@ describe("editor guard", () => {
       params: { id: pid },
     } as never)) as { status?: number };
     expect(res.status).toBe(409);
+  });
+});
+
+describe("lock follows the live sync", () => {
+  it("unlocks every field once products.sync is turned off", async () => {
+    const { pid, variantId, connectorId } = await linkedProduct();
+    expect((await productSyncInfo(d1, pid)).lockedFields).toContain("price");
+    const c = (await getConnector(d1, connectorId))!;
+    await setCapabilities(
+      d1,
+      c,
+      c.capabilities.filter((x) => x !== "products.sync"),
+      "admin1",
+    );
+    const info = await productSyncInfo(d1, pid);
+    expect(info.lockedFields).toEqual([]);
+    expect(info.linked).toBe(true);
+    // And the editor now saves the price and SKU it was sent.
+    await save(pid, {
+      title_en: "Tonbab name",
+      [`variant_${variantId}_price`]: "150.00",
+      [`variant_${variantId}_sku`]: "SKU-NEW",
+    });
+    const after = (await new ShopService(d1).getProduct(pid))!;
+    expect(after.variants[0]).toMatchObject({
+      priceSatang: 15000,
+      sku: "SKU-NEW",
+    });
+  });
+
+  it("unlocks every field once Tonbab is disconnected", async () => {
+    const { pid, connectorId } = await linkedProduct();
+    const c = (await getConnector(d1, connectorId))!;
+    await disconnectConnector({ env, content }, c, "admin1");
+    const info = await productSyncInfo(d1, pid);
+    expect(info.lockedFields).toEqual([]);
+    expect(info.linkedVariantIds).toEqual([]);
+  });
+
+  it("allows structure changes once sync is off", async () => {
+    const { pid, connectorId } = await linkedProduct();
+    const c = (await getConnector(d1, connectorId))!;
+    await setCapabilities(d1, c, [], "admin1");
+    const fd = new FormData();
+    fd.set("option_name", "Size");
+    fd.set("option_value", "M");
+    const res = (await actions.addOption({
+      request: new Request("https://shop.example.com/x", {
+        method: "POST",
+        body: fd,
+      }),
+      locals: { user, content },
+      platform: { env },
+      params: { id: pid },
+    } as never)) as { status?: number } | undefined;
+    expect(res?.status).not.toBe(409);
   });
 });
 

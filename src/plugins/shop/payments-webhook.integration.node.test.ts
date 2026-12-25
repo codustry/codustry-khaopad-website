@@ -13,6 +13,7 @@ import { actions as adminOrderActions } from "../../routes/(admin)/admin/shop/or
 import { resolveProviderForMethod } from "./beam-config.server";
 import { registerPaymentProvider } from "./payment";
 import { OrderService } from "./order-service";
+import { settleBeamPayment } from "./beam-settle.server";
 import { POST as payPOST } from "../../routes/api/shop/checkout/pay/+server";
 import type { PaymentProvider } from "./payment";
 
@@ -2241,6 +2242,290 @@ describe("unapplied money and the gateway event log (0059)", () => {
     expect(events("u9")).toEqual([
       expect.objectContaining({ source: "cron", outcome: "recorded" }),
     ]);
+  });
+
+  describe("a link payment whose attempt a QR superseded", () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const ledger = (orderId: string) =>
+      sqlite
+        .prepare(
+          `SELECT provider_ref, provider_charge_id, status, amount_satang
+             FROM shop_payment_transactions WHERE order_id = ?
+            ORDER BY created_at, rowid`,
+        )
+        .all(orderId) as Array<{
+        provider_ref: string | null;
+        provider_charge_id: string | null;
+        status: string;
+        amount_satang: number;
+      }>;
+    const linkPaid = (id: string, linkId: string) =>
+      JSON.stringify({
+        paymentLinkId: linkId,
+        status: "PAID",
+        order: {
+          netAmount: 25000,
+          currency: "THB",
+          referenceId: `KP-2026-${id}`,
+        },
+      });
+    /** Link L opened, then QR Q (which supersedes L). */
+    const linkThenQr = async (id: string) => {
+      pendingOrder(id, null);
+      const svc = new OrderService(d1);
+      await svc.attachProviderCharge({
+        orderId: id,
+        providerChargeId: `plink_${id}`,
+        providerName: "beam",
+      });
+      await svc.attachProviderCharge({
+        orderId: id,
+        providerChargeId: `ch_qr_${id}`,
+        providerName: "beam",
+        method: "promptpay",
+      });
+    };
+    /** Beam: the customer paid on the hosted page L (charge ch_C). */
+    const beamKnowsLinkCharge = (id: string) =>
+      stubBeamApi({
+        [`/api/v1/charges/ch_c_${id}`]: {
+          status: 200,
+          body: { status: "SUCCEEDED", amount: 25000 },
+        },
+        [`/api/v1/payment-links/plink_${id}`]: {
+          status: 200,
+          body: { status: "PAID", order: { netAmount: 25000 } },
+        },
+        [`/api/v1/charges?sourceId=plink_${id}`]: {
+          status: 200,
+          body: {
+            data: [
+              { chargeId: `ch_c_${id}`, status: "SUCCEEDED", amount: 25000 },
+            ],
+          },
+        },
+      });
+
+    it("charge.succeeded then payment_link.paid: one payment, no refund due", async () => {
+      await linkThenQr("lq1");
+      beamKnowsLinkCharge("lq1");
+      expect(
+        (
+          await postBeamWebhook(
+            succeeded("lq1", "ch_c_lq1"),
+            "charge.succeeded",
+          )
+        ).status,
+      ).toBe(200);
+      const res = await postBeamWebhook(
+        linkPaid("lq1", "plink_lq1"),
+        "payment_link.paid",
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).not.toMatchObject({ unapplied: true });
+      expect(ledger("lq1").filter((r) => r.status === "unapplied")).toEqual([]);
+      expect(ledger("lq1").filter((r) => r.status === "succeeded")).toEqual([
+        expect.objectContaining({ provider_charge_id: "ch_c_lq1" }),
+      ]);
+      expect(orderRow("lq1").provider_charge_id).toBe("ch_c_lq1");
+      expect(events("lq1").at(-1)).toMatchObject({ outcome: "duplicate" });
+    });
+
+    it("payment_link.paid then charge.succeeded: the link attempt is the payment, never the unpaid QR", async () => {
+      await linkThenQr("lq2");
+      expect(
+        (
+          await postBeamWebhook(
+            linkPaid("lq2", "plink_lq2"),
+            "payment_link.paid",
+          )
+        ).status,
+      ).toBe(200);
+      // The order must not point at the QR nobody paid: refunds go there.
+      expect(orderRow("lq2")).toMatchObject({
+        financial_status: "paid",
+        provider_charge_id: "plink_lq2",
+      });
+      expect(ledger("lq2").map((r) => [r.provider_ref, r.status])).toEqual([
+        ["plink_lq2", "succeeded"],
+        ["ch_qr_lq2", "cancelled"],
+      ]);
+      beamKnowsLinkCharge("lq2");
+      expect(
+        (
+          await postBeamWebhook(
+            succeeded("lq2", "ch_c_lq2"),
+            "charge.succeeded",
+          )
+        ).status,
+      ).toBe(200);
+      expect(ledger("lq2").filter((r) => r.status === "unapplied")).toEqual([]);
+      // The real charge id is adopted for refunds.
+      expect(orderRow("lq2").provider_charge_id).toBe("ch_c_lq2");
+      expect(ledger("lq2")[0]).toMatchObject({
+        provider_ref: "plink_lq2",
+        provider_charge_id: "ch_c_lq2",
+        status: "succeeded",
+      });
+    });
+
+    it("a DIFFERENT charge behind the link is a second payment, recorded once under its charge id", async () => {
+      await linkThenQr("lq3");
+      stubBeamApi({
+        "/api/v1/charges/ch_qr_lq3": {
+          status: 200,
+          body: { status: "SUCCEEDED", amount: 25000 },
+        },
+        "/api/v1/payment-links/plink_lq3": {
+          status: 200,
+          body: { status: "PAID", order: { netAmount: 25000 } },
+        },
+        "/api/v1/charges?sourceId=plink_lq3": {
+          status: 200,
+          body: {
+            data: [
+              { chargeId: "ch_other_lq3", status: "SUCCEEDED", amount: 25000 },
+            ],
+          },
+        },
+      });
+      // The QR paid the order.
+      await postBeamWebhook(succeeded("lq3", "ch_qr_lq3"), "charge.succeeded");
+      // Then the hosted page was paid too: link event, then its charge.
+      const res = await postBeamWebhook(
+        linkPaid("lq3", "plink_lq3"),
+        "payment_link.paid",
+      );
+      expect(await res.json()).toMatchObject({ unapplied: true });
+      await postBeamWebhook(
+        succeeded("lq3", "ch_other_lq3"),
+        "charge.succeeded",
+      );
+      expect(ledger("lq3").filter((r) => r.status === "unapplied")).toEqual([
+        expect.objectContaining({
+          provider_ref: "plink_lq3",
+          provider_charge_id: "ch_other_lq3",
+          amount_satang: 25000,
+        }),
+      ]);
+    });
+
+    it("a link event on a paid order whose charge cannot be looked up is retried, never booked", async () => {
+      await linkThenQr("lq4");
+      stubBeamApi({
+        "/api/v1/charges/ch_c_lq4": {
+          status: 200,
+          body: { status: "SUCCEEDED", amount: 25000 },
+        },
+      });
+      await postBeamWebhook(succeeded("lq4", "ch_c_lq4"), "charge.succeeded");
+      stubBeamApi({ "/api/v1/": { status: 503 } });
+      const res = await postBeamWebhook(
+        linkPaid("lq4", "plink_lq4"),
+        "payment_link.paid",
+      );
+      expect(res.status).toBe(503);
+      expect(ledger("lq4").filter((r) => r.status === "unapplied")).toEqual([]);
+    });
+  });
+
+  describe("a gateway capture on an order someone else settled", () => {
+    afterEach(() => vi.unstubAllGlobals());
+    const recordManual = async (id: string) => {
+      const url = new URL("http://localhost/admin");
+      const ctx = {
+        env: paymentsEnv() as unknown as App.Platform["env"],
+        content: contentStub,
+        url,
+        request: new Request(url),
+      };
+      const { drizzle } = await import("drizzle-orm/d1");
+      const { shopOrders } = await import("./schema-cart");
+      const { eq } = await import("drizzle-orm");
+      const row = await drizzle(d1)
+        .select()
+        .from(shopOrders)
+        .where(eq(shopOrders.id, id))
+        .get();
+      expect(row).toBeTruthy();
+      const paid = await settleBeamPayment(ctx, row!, `manual:ptx_m_${id}`, {
+        provider: "manual",
+        method: "bank_transfer",
+        manual: {
+          txId: `ptx_m_${id}`,
+          amountSatang: 25000,
+          reference: "BANK-1",
+          note: null,
+          createdBy: "staff-1",
+        },
+      });
+      expect(paid.justPaid).toBe(true);
+    };
+
+    it("Beam: a QR paid after staff recorded the payment is booked as refund due, not 503-looped", async () => {
+      pendingOrder("sm1", null);
+      await new OrderService(d1).attachProviderCharge({
+        orderId: "sm1",
+        providerChargeId: "ch_qr_sm1",
+        providerName: "beam",
+        method: "promptpay",
+      });
+      await recordManual("sm1");
+      stubBeamApi({
+        "/api/v1/charges/ch_qr_sm1": {
+          status: 200,
+          body: { status: "SUCCEEDED", amount: 25000 },
+        },
+      });
+      const statuses: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        statuses.push(
+          (
+            await postBeamWebhook(
+              succeeded("sm1", "ch_qr_sm1"),
+              "charge.succeeded",
+            )
+          ).status,
+        );
+      }
+      expect(statuses).toEqual([200, 200, 200]);
+      expect(
+        tx("sm1").map((r) => [r.provider, r.provider_charge_id, r.status]),
+      ).toEqual([
+        ["beam", "ch_qr_sm1", "unapplied"],
+        ["manual", "manual:ptx_m_sm1", "succeeded"],
+      ]);
+      expect(orderRow("sm1")).toMatchObject({
+        financial_status: "paid",
+        provider_charge_id: "manual:ptx_m_sm1",
+      });
+    });
+
+    it("Stripe: a session completed after staff recorded the payment is booked as refund due", async () => {
+      pendingOrder("sm2", "cs_sm2");
+      await recordManual("sm2");
+      const body = JSON.stringify({
+        type: "checkout.session.completed",
+        data: {
+          object: {
+            id: "cs_sm2",
+            payment_intent: "pi_sm2",
+            client_reference_id: "KP-2026-sm2",
+            amount_total: 25000,
+            payment_status: "paid",
+          },
+        },
+      });
+      expect((await postStripeWebhook(body)).status).toBe(200);
+      expect((await postStripeWebhook(body)).status).toBe(200);
+      expect(tx("sm2").filter((r) => r.status === "unapplied")).toEqual([
+        expect.objectContaining({
+          provider: "stripe",
+          provider_charge_id: "pi_sm2",
+        }),
+      ]);
+      expect(orderRow("sm2").provider_charge_id).toBe("manual:ptx_m_sm2");
+    });
   });
 
   describe("admin resolve action", () => {

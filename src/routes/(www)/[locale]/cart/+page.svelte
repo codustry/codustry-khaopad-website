@@ -248,7 +248,11 @@
 
 		<div class="mt-4 flex justify-end">
 			<div class="w-full sm:max-w-sm">
-				<DiscountCodeField discount={data.discount} {locale} />
+				<DiscountCodeField
+					discount={data.discount}
+					automatic={data.automaticDiscount}
+					{locale}
+				/>
 			</div>
 		</div>
 
