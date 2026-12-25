@@ -338,6 +338,24 @@
  * stacks vowels and tone marks above and below the consonant: tracking
  * pulls them apart, uppercase only ever hits the Latin words, and
  * headings need extra line height for the stacked marks. */
+/* Phone tab bar (MobileTabBar.svelte, below lg): 56px plus the home
+ * indicator. The page ends with a spacer of this height, and the SaveBar
+ * and toasts sit above it. 0 from lg up, where there is no tab bar. */
+[data-surface="admin"] {
+  --admin-tabbar-h: calc(3.5rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 64rem) {
+  [data-surface="admin"] {
+    --admin-tabbar-h: 0px;
+  }
+}
+/* Keep the shell clear of the notch in landscape (admin sets
+ * viewport-fit=cover). */
+.admin-safe-x {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
 [data-surface="admin"]:lang(th),
 [data-surface="admin"]:lang(th) * {
   letter-spacing: normal;

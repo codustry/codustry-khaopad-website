@@ -3,10 +3,14 @@
 	 * The admin sidebar.
 	 *
 	 * Groups follow the operator's tasks (Home, Content, Shop, Site,
-	 * Plugins, Administration; see sidebar-nav.ts). Settings and the user
-	 * menu are pinned to the footer, outside the scrolling list, so they
-	 * are on screen at 900px (AUDIT S3). Profile and Sign out live in the
-	 * user menu.
+	 * Plugins; see sidebar-nav.ts). The Administration group is not listed:
+	 * its items are the Settings hub's cards, behind the pinned Settings
+	 * entry. Settings and the user menu are pinned to the footer, outside
+	 * the scrolling list, so they are on screen at 900px (AUDIT S3).
+	 * Profile and Sign out live in the user menu.
+	 *
+	 * The phone drawer (variant "drawer", opened by the tab bar's More)
+	 * starts with Create shortcuts.
 	 *
 	 * Count badges (pending comments and reviews, orders to fulfil) come
 	 * from the layout load as `counts`, keyed by href. In the collapsed
@@ -18,12 +22,20 @@
 	 */
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { ChevronDown, ChevronLeft, ChevronsUpDown, LogOut, UserCircle, X } from '@lucide/svelte';
+	import { ChevronLeft, ChevronsUpDown, LogOut, Plus, UserCircle, X } from '@lucide/svelte';
 	import { Avatar } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import { cn } from '$lib/utils';
 	import ActionMenu, { type MenuAction } from './ActionMenu.svelte';
-	import { isPinnedNavHref, listNavGroups, type NavItem } from './sidebar-nav';
+	import {
+		isNavItemActive,
+		isPinnedNavHref,
+		isSettingsHubGroup,
+		listNavGroups,
+		quickCreateItems,
+		type NavItem
+	} from './sidebar-nav';
+	import { isPluginEnabled } from '$lib/plugins/optional';
 
 	type User = { name: string; role: string };
 
@@ -55,19 +67,15 @@
 	} = $props();
 
 	const COLLAPSE_KEY = 'khaopad:cms:sidebar:collapsed';
-	const ADMIN_GROUP_KEY = 'khaopad:cms:sidebar:admin-open';
 
 	// Collapse state persists across reloads via localStorage, hydrated on
 	// mount to avoid an SSR/CSR mismatch. The drawer never collapses.
 	let storedCollapsed = $state(false);
-	let adminGroupStored = $state<boolean | null>(null);
 
 	$effect(() => {
 		if (typeof window === 'undefined') return;
 		try {
 			storedCollapsed = localStorage.getItem(COLLAPSE_KEY) === '1';
-			const open = localStorage.getItem(ADMIN_GROUP_KEY);
-			adminGroupStored = open === null ? null : open === '1';
 		} catch {
 			// Private mode etc: fall back to expanded.
 		}
@@ -88,19 +96,8 @@
 	const groups = $derived(listNavGroups(enabledPlugins));
 	const allItems = $derived(groups.flatMap((g) => g.items));
 
-	function isActive(href: string) {
-		// Exact match wins; otherwise treat as section root (e.g.
-		// /admin/articles stays active on /admin/articles/new). A section
-		// root does not light up for a sub-path that has its own nav item
-		// (Settings vs Credentials at /admin/settings/secrets).
-		if (currentPath === href) return true;
-		if (!currentPath.startsWith(href + '/')) return false;
-		return !allItems.some(
-			(it) =>
-				it.href !== href &&
-				it.href.startsWith(href + '/') &&
-				(currentPath === it.href || currentPath.startsWith(it.href + '/'))
-		);
+	function isActive(item: NavItem) {
+		return isNavItemActive(currentPath, item, allItems);
 	}
 
 	function canSee(item: NavItem) {
@@ -112,8 +109,11 @@
 			.map((g) => ({
 				id: g.id,
 				title: g.title,
-				items: g.items.filter((it) => canSee(it) && !isPinnedNavHref(it.href))
+				items: g.items.filter(
+					(it) => canSee(it) && it.inSidebar !== false && !isPinnedNavHref(it.href)
+				)
 			}))
+			.filter((g) => !isSettingsHubGroup(g.id))
 			.filter((g) => g.items.length > 0)
 	);
 
@@ -121,21 +121,13 @@
 		allItems.find((it) => it.href === '/admin/settings' && canSee(it)) ?? null
 	);
 
-	// The Administration group is collapsed by default; it opens when it
-	// holds the current page or when the user opened it last time.
-	const adminGroupHasActive = $derived(
-		visibleGroups.find((g) => g.id === 'admin')?.items.some((it) => isActive(it.href)) ?? false
+	const createItems = $derived(
+		variant === 'drawer'
+			? quickCreateItems().filter(
+					(it) => canSee(it) && (!it.plugin || isPluginEnabled(it.plugin, enabledPlugins))
+				)
+			: []
 	);
-	const adminGroupOpen = $derived(adminGroupHasActive || adminGroupStored === true);
-
-	function toggleAdminGroup() {
-		adminGroupStored = !adminGroupOpen;
-		try {
-			localStorage.setItem(ADMIN_GROUP_KEY, adminGroupStored ? '1' : '0');
-		} catch {
-			// ignore
-		}
-	}
 
 	const ROLE_LABELS: Record<string, () => string> = {
 		super_admin: m.cms_role_super_admin,
@@ -160,7 +152,7 @@
 
 {#snippet navLink(item: NavItem)}
 	{@const Icon = item.icon}
-	{@const active = isActive(item.href)}
+	{@const active = isActive(item)}
 	{@const count = counts[item.href] ?? 0}
 	<a
 		href={resolve(item.href)}
@@ -251,38 +243,43 @@
 
 	<!-- Navigation groups (the only scrolling part) -->
 	<nav class="flex-1 overflow-y-auto px-2 pb-3" aria-label={m.admin_nav_label()}>
+		{#if createItems.length > 0}
+			<div class="mb-4">
+				<div class="px-2 pb-1 text-xs font-medium text-sidebar-foreground/70">
+					{m.admin_quick_create()}
+				</div>
+				<ul class="grid grid-cols-1 gap-1">
+					{#each createItems as item (item.href)}
+						{@const Icon = item.icon}
+						<li>
+							<a
+								href={resolve(item.href)}
+								class={cn(linkBase, linkIdle, 'min-h-11 border border-sidebar-border')}
+							>
+								<Plus class="h-4 w-4 shrink-0" aria-hidden="true" />
+								<span class="min-w-0 flex-1 truncate">{item.label()}</span>
+								<Icon class="h-4 w-4 shrink-0 text-sidebar-foreground/60" aria-hidden="true" />
+							</a>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
 		{#each visibleGroups as group, i (group.id)}
-			{@const collapsible = group.id === 'admin' && !collapsed}
 			<div class={cn(i > 0 && 'mt-4')}>
 				{#if collapsed}
 					{#if i > 0}<div class="mx-2 mb-2 border-t border-sidebar-border"></div>{/if}
-				{:else if collapsible}
-					<button
-						type="button"
-						class="flex w-full items-center justify-between rounded-md px-2 py-1 text-xs font-medium text-sidebar-foreground/70 hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-						aria-expanded={adminGroupOpen}
-						aria-controls={`nav-group-${group.id}`}
-						onclick={toggleAdminGroup}
-					>
-						<span>{group.title()}</span>
-						<ChevronDown
-							class={cn('h-3.5 w-3.5 transition-transform', !adminGroupOpen && '-rotate-90')}
-							aria-hidden="true"
-						/>
-					</button>
 				{:else if i > 0}
 					<!-- The first group (Home) needs no heading. -->
 					<div class="px-2 pb-1 text-xs font-medium text-sidebar-foreground/70">
 						{group.title()}
 					</div>
 				{/if}
-				{#if !collapsible || adminGroupOpen}
-					<ul id={`nav-group-${group.id}`} class="space-y-0.5">
-						{#each group.items as item (item.href)}
-							<li>{@render navLink(item)}</li>
-						{/each}
-					</ul>
-				{/if}
+				<ul id={`nav-group-${group.id}`} class="space-y-0.5">
+					{#each group.items as item (item.href)}
+						<li>{@render navLink(item)}</li>
+					{/each}
+				</ul>
 			</div>
 		{/each}
 	</nav>

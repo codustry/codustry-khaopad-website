@@ -1,9 +1,11 @@
 import { sql } from "drizzle-orm";
 import {
+  index,
   sqliteTable,
   text,
   integer,
   primaryKey,
+  uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
 // ─── Users & Auth (Better Auth managed) ──────────────────
@@ -690,6 +692,21 @@ export const webhooks = sqliteTable("webhooks", {
   /** JSON array of event names this webhook subscribes to. */
   events: text("events").notNull(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  /**
+   * Body format (connectors phase 1). `legacy`: `{ eventId, event,
+   * deliveredAt, data }` with the full payload. `event_v1`: the thin,
+   * versioned event of the connector contract, `{ id, type, created_at,
+   * api_version, data }`; receivers fetch the full record.
+   */
+  format: text("format", { enum: ["legacy", "event_v1"] })
+    .notNull()
+    .default("legacy"),
+  /**
+   * Set when a connector owns this subscription. Events that connector
+   * caused (`origin_connector`) are never sent back to it, and
+   * disconnecting it deletes the subscription.
+   */
+  connectorId: text("connector_id"),
   createdBy: text("created_by").references(() => users.id, {
     onDelete: "set null",
   }),
@@ -779,6 +796,143 @@ export const apiKeys = sqliteTable("api_keys", {
     .notNull()
     .$defaultFn(() => new Date().toISOString()),
 });
+
+// ─── Admin API idempotency (connectors phase 1) ─────────────
+//
+// One row per (API key, Idempotency-Key) for POST/PUT calls on
+// /api/v1/admin/*. A retry with the same key and the same request body
+// within 24 hours replays the stored response; the same key with a
+// different body is refused. Rows older than 24 hours are swept.
+
+export const apiIdempotencyKeys = sqliteTable(
+  "api_idempotency_keys",
+  {
+    apiKeyId: text("api_key_id").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    method: text("method").notNull(),
+    path: text("path").notNull(),
+    /** SHA-256 hex of method + path + raw body. */
+    requestHash: text("request_hash").notNull(),
+    status: integer("status").notNull(),
+    responseBody: text("response_body").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.apiKeyId, t.idempotencyKey] }),
+    createdIdx: index("api_idempotency_keys_created_at_idx").on(t.createdAt),
+  }),
+);
+
+// ─── Connectors (connectors phase 1) ────────────────────
+//
+// One row per installed connection to another system (a POS, an
+// accounting package, a marketplace import). The behaviour comes from a
+// code-side manifest (`defineConnector`, src/lib/server/connectors);
+// this row holds the install's state. Secret VALUES never live here:
+// `secret_refs` names entries in the encrypted secrets registry.
+
+export const CONNECTOR_STATUSES = [
+  "pending",
+  "active",
+  "paused",
+  "error",
+  "disconnected",
+] as const;
+export type ConnectorStatus = (typeof CONNECTOR_STATUSES)[number];
+
+export const connectors = sqliteTable(
+  "connectors",
+  {
+    id: text("id").primaryKey(),
+    /** Manifest id, e.g. 'tonbab'. */
+    kind: text("kind").notNull(),
+    status: text("status", { enum: CONNECTOR_STATUSES })
+      .notNull()
+      .default("pending"),
+    /** Manifest-defined settings (JSON object). */
+    config: text("config").notNull().default("{}"),
+    /** Capabilities the admin switched on (JSON array of strings). */
+    capabilities: text("capabilities").notNull().default("[]"),
+    /** Names of secrets-registry entries this install owns (JSON array). */
+    secretRefs: text("secret_refs").notNull().default("[]"),
+    /** API key issued to the remote side, when it calls us. */
+    apiKeyId: text("api_key_id").references(() => apiKeys.id, {
+      onDelete: "set null",
+    }),
+    /** Outbound webhook subscription feeding the remote side. */
+    webhookId: text("webhook_id"),
+    /** Opaque poll cursor, advanced only after a page commits. */
+    cursor: text("cursor"),
+    lastRunAt: text("last_run_at"),
+    lastInboundAt: text("last_inbound_at"),
+    lastOutboundAt: text("last_outbound_at"),
+    lastError: text("last_error"),
+    lastErrorAt: text("last_error_at"),
+    createdBy: text("created_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => ({
+    kindIdx: index("connectors_kind_idx").on(t.kind),
+  }),
+);
+
+// ─── Sync jobs (connectors phase 1) ─────────────────────
+//
+// Durable work queue for connectors, drained by the existing cron
+// endpoint with the same retry schedule as webhook deliveries. A job
+// carries at most 100 items so one run stays well inside a Worker's
+// limits. `locked_until` is a lease: a job whose runner died is picked
+// up again once the lease passes.
+
+export const SYNC_JOB_STATUSES = [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "dead",
+  "cancelled",
+] as const;
+export type SyncJobStatus = (typeof SYNC_JOB_STATUSES)[number];
+
+export const syncJobs = sqliteTable(
+  "sync_jobs",
+  {
+    id: text("id").primaryKey(),
+    connectorId: text("connector_id")
+      .notNull()
+      .references(() => connectors.id, { onDelete: "cascade" }),
+    /** Manifest job kind, e.g. 'orders.pull'. */
+    kind: text("kind").notNull(),
+    payload: text("payload").notNull().default("{}"),
+    status: text("status", { enum: SYNC_JOB_STATUSES })
+      .notNull()
+      .default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: text("next_attempt_at").notNull(),
+    lockedUntil: text("locked_until"),
+    lastError: text("last_error"),
+    /** Handler's summary of a finished run (JSON). */
+    result: text("result"),
+    /** Same key while queued/running = the same job (no duplicates). */
+    dedupeKey: text("dedupe_key"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    finishedAt: text("finished_at"),
+  },
+  (t) => ({
+    dueIdx: index("sync_jobs_due_idx").on(t.status, t.nextAttemptAt),
+    connectorIdx: index("sync_jobs_connector_created_idx").on(
+      t.connectorId,
+      t.createdAt,
+    ),
+    dedupeIdx: uniqueIndex("sync_jobs_dedupe_idx")
+      .on(t.connectorId, t.dedupeKey)
+      .where(sql`dedupe_key IS NOT NULL AND status IN ('queued', 'running')`),
+  }),
+);
 
 // ─── Customer saved addresses (v3.17 D1) ─────────────────
 // Saved shipping addresses for passwordless customer accounts. The
