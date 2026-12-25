@@ -32,8 +32,10 @@ export { default as LocaleTabs } from "./LocaleTabs.svelte";
 export { default as MediaField } from "./MediaField.svelte";
 export { default as ResourcePicker } from "./ResourcePicker.svelte";
 export { default as SkeletonRows } from "./SkeletonRows.svelte";
+export { default as Thumbnail } from "./Thumbnail.svelte";
+export { default as FilterChips } from "./FilterChips.svelte";
 export type { Filter, FilterOption } from "./TableToolbar.svelte";
-export type { IndexView } from "./IndexTable.svelte";
+export type { IndexView, SavedIndexView } from "./IndexTable.svelte";
 export type { LocaleTab, LocaleTabState } from "./LocaleTabs.svelte";
 export type { PickerItem } from "./resource-picker";
 
