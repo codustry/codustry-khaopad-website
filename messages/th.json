@@ -1304,5 +1304,17 @@
   "admin_apps_job_failed": "ไม่สำเร็จ",
   "admin_apps_job_dead": "เลิกลองแล้ว",
   "admin_apps_job_cancelled": "ปิดรายการแล้ว",
-  "admin_apps_back": "แอปและช่องทางขาย"
+  "admin_apps_back": "แอปและช่องทางขาย",
+  "shop_seo_section": "การแสดงผลบนเครื่องมือค้นหา",
+  "shop_seo_section_help": "ชื่อและคำอธิบายที่ Google และแอปแชตแสดงเมื่อมีคนค้นหาหรือแชร์ลิงก์ เว้นว่างไว้เพื่อใช้ชื่อและรายละเอียดของหน้านี้",
+  "shop_seo_description_empty": "ไม่มีคำอธิบายเฉพาะ — ระบบจะใช้ข้อความต้นของรายละเอียด",
+  "shop_seo_preview": "ตัวอย่างผลการค้นหา",
+  "shop_seo_preview_no_description": "ยังไม่มีคำอธิบาย Google จะเลือกข้อความจากหน้าเอง",
+  "shop_seo_th_needs_title": "ใส่ชื่อภาษาไทยก่อน จึงจะตั้งค่าการแสดงผลภาษาไทยได้",
+  "shop_seo_noindex": "ซ่อนจากเครื่องมือค้นหา",
+  "shop_seo_noindex_help": "ใส่ noindex ในหน้าสินค้า ลูกค้ายังเปิดหน้าและสั่งซื้อได้ตามปกติ แต่ Google จะไม่แสดงหน้านี้ในผลการค้นหา",
+  "cms_settings_title_template": "รูปแบบชื่อหน้า (SEO)",
+  "cms_settings_title_template_help": "ใช้กับหน้าสินค้า คอลเลกชัน บทความ และหน้าเพจ {titleToken} คือชื่อหน้า {siteToken} คือชื่อเว็บไซต์ เว้นว่างเพื่อใช้ชื่อหน้าอย่างเดียว",
+  "cms_settings_title_template_preview": "ตัวอย่าง:",
+  "cms_settings_title_template_sample": "กระเป๋าผ้าแคนวาส"
 }

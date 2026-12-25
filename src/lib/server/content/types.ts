@@ -251,6 +251,12 @@ export interface SiteSettings {
    * back to en, then to the Paraglide site_name/site_description
    * defaults.
    */
+  /**
+   * 0051 / SEO: site title template for resource pages (products,
+   * collections, articles, pages), e.g. `"{title} | {site}"`. Blank =
+   * the bare page title. See `applyTitleTemplate` in $lib/seo/title-template.
+   */
+  seoTitleTemplate?: string;
   homepageHeroTitle?: Partial<Record<Locale, string>>;
   homepageHeroSubtitle?: Partial<Record<Locale, string>>;
   [key: string]: unknown;

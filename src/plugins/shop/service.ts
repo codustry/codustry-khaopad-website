@@ -52,6 +52,12 @@ import {
 export type LocalizedText = {
   title: string;
   descriptionMarkdown?: string | null;
+  /**
+   * Per-locale search-listing overrides (0051). On write, a key that is
+   * absent leaves the stored value alone; `null` or "" clears it.
+   */
+  seoTitle?: string | null;
+  seoDescription?: string | null;
 };
 
 export type ProductLocalizations = Record<string, LocalizedText>;
@@ -266,6 +272,8 @@ export class ShopService {
       map.set(l.locale, {
         title: l.title,
         descriptionMarkdown: l.descriptionMarkdown,
+        seoTitle: l.seoTitle,
+        seoDescription: l.seoDescription,
       });
       locsByProduct.set(l.productId, map);
     }
@@ -538,6 +546,8 @@ export class ShopService {
       localizations[l.locale] = {
         title: l.title,
         descriptionMarkdown: l.descriptionMarkdown,
+        seoTitle: l.seoTitle,
+        seoDescription: l.seoDescription,
       };
     }
 
@@ -740,6 +750,8 @@ export class ShopService {
         locale,
         title: loc.title,
         descriptionMarkdown: loc.descriptionMarkdown ?? null,
+        seoTitle: loc.seoTitle?.trim() || null,
+        seoDescription: loc.seoDescription?.trim() || null,
       })),
     );
     if (optionInserts.length) {
@@ -793,6 +805,8 @@ export class ShopService {
       featuredMediaId?: string | null;
       /** #165 — marks this product's variants as fixed bundles. */
       isBundle?: boolean;
+      /** 0051 — hide the product page from search engines. */
+      noindex?: boolean;
     },
   ): Promise<void> {
     const existing = await this.db
@@ -815,6 +829,7 @@ export class ShopService {
     if ("tags" in fields)
       set.tags = fields.tags?.length ? JSON.stringify(fields.tags) : null;
     if ("isBundle" in fields) set.isBundle = fields.isBundle ?? false;
+    if ("noindex" in fields) set.noindex = fields.noindex ?? false;
     if ("featuredMediaId" in fields)
       set.featuredMediaId = fields.featuredMediaId ?? null;
     await this.db.update(shopProducts).set(set).where(eq(shopProducts.id, id));
@@ -1011,6 +1026,13 @@ export class ShopService {
           ),
         );
     } else {
+      // SEO overrides are written only when the caller sent the key, so
+      // a title-only upsert (Admin API, scripts) keeps them.
+      const seo: { seoTitle?: string | null; seoDescription?: string | null } =
+        {};
+      if ("seoTitle" in loc) seo.seoTitle = loc.seoTitle?.trim() || null;
+      if ("seoDescription" in loc)
+        seo.seoDescription = loc.seoDescription?.trim() || null;
       await this.db
         .insert(shopProductLocalizations)
         .values({
@@ -1018,6 +1040,7 @@ export class ShopService {
           locale,
           title,
           descriptionMarkdown: loc.descriptionMarkdown || null,
+          ...seo,
         })
         .onConflictDoUpdate({
           target: [
@@ -1027,6 +1050,7 @@ export class ShopService {
           set: {
             title,
             descriptionMarkdown: loc.descriptionMarkdown || null,
+            ...seo,
           },
         });
     }
