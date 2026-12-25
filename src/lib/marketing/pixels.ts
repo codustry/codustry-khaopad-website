@@ -129,6 +129,21 @@ export interface CommercePayload {
 
 export type PixelEventPayload = CommercePayload | Record<string, never>;
 
+/**
+ * The item id ad platforms see for a variant: its SKU when it has one,
+ * else the variant id. Every product feed (`feeds/catalog.ts`) uses the
+ * same rule for the catalog item id, and pixels / server conversions
+ * must send the same value in `content_ids` / `item_id`, or catalog ads
+ * and dynamic remarketing cannot match an event to a catalog item.
+ */
+export function catalogItemId(variant: {
+  sku?: string | null;
+  id: string;
+}): string {
+  const sku = variant.sku?.trim();
+  return sku ? sku : variant.id;
+}
+
 /** Satang → baht, rounded to 2 dp. */
 export function satangToMajor(satang: number): number {
   return Math.round(satang) / 100;

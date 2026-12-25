@@ -19,7 +19,7 @@
 	import { localePath, toLocale } from '$lib/i18n';
 	import { orderStatusLabel } from '$lib/shop/order-status';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
-	import { purchaseEventId, satangToMajor, trackPixel } from '$lib/marketing/pixels';
+	import { catalogItemId, purchaseEventId, satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import type { PageData, ActionData } from './$types';
 	import SlipUpload from './SlipUpload.svelte';
 
@@ -78,7 +78,7 @@
 				value: satangToMajor(order.totalSatang),
 				transactionId: order.orderNumber,
 				items: order.items.map((i) => ({
-					id: i.variantId ?? i.id,
+					id: catalogItemId({ sku: i.skuSnapshot, id: i.variantId ?? i.id }),
 					name: i.titleSnapshot,
 					price: satangToMajor(i.priceSnapshotSatang),
 					quantity: i.quantity,

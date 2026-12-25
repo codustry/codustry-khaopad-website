@@ -48,6 +48,7 @@ import { bundleAvailability, chunk } from "$plugins/shop/bundles";
 import { loadShippingConfig, quoteFromConfig } from "$plugins/shop/shipping";
 import { resolveTaxRate } from "$plugins/shop/tax";
 import { markdownToPlainText } from "./text";
+import { catalogItemId } from "$lib/marketing/pixels";
 
 export type FeedAvailability = "in_stock" | "out_of_stock";
 
@@ -358,7 +359,7 @@ export async function loadFeedCatalog(
       const gtin = isValidGtin(barcode) ? barcode : null;
 
       items.push({
-        id: v.sku || v.id,
+        id: catalogItemId(v),
         variantId: v.id,
         productId: product.id,
         itemGroupId: multi ? product.id : null,

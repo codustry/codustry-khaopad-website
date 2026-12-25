@@ -16,7 +16,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
-	import { satangToMajor, trackPixel } from '$lib/marketing/pixels';
+	import { catalogItemId, satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
 	import {
 		getCheckoutSlots,
@@ -120,7 +120,7 @@
 			currency: 'THB',
 			value: satangToMajor(data.subtotalSatang),
 			items: data.items.map((i) => ({
-				id: i.variantId,
+				id: catalogItemId({ sku: i.variantSku, id: i.variantId }),
 				name: i.productTitle,
 				price: satangToMajor(i.priceSatangAtAdd),
 				quantity: i.quantity,

@@ -233,7 +233,8 @@ export const load: PageServerLoad = async ({
       items: order.items.map((i) => ({
         id: i.id,
         titleSnapshot: i.titleSnapshot,
-        // Pixel purchase item id (same id the server conversion sends).
+        // With skuSnapshot, gives the pixel purchase item id (catalogItemId,
+        // the same id the server conversion and the product feeds use).
         variantId: i.variantId,
         productSlug: slugByVariantId.get(i.variantId) ?? null,
         skuSnapshot: i.skuSnapshot,

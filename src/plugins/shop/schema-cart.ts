@@ -612,6 +612,8 @@ export type ShopSlipCheck = typeof shopSlipChecks.$inferSelect;
 /** Cart items with variant + product context for rendering. */
 export type ShopCartItemWithContext = ShopCartItem & {
   variantTitle: string;
+  /** Current variant SKU (ad-platform catalog item id when set). */
+  variantSku: string | null;
   productSlug: string;
   productTitle: string;
   currentPriceSatang: number; // for price-change detection at checkout

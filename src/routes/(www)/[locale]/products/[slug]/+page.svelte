@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
 	import { track } from '$lib/analytics/track';
-	import { satangToMajor, trackPixel } from '$lib/marketing/pixels';
+	import { catalogItemId, satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import { localePath } from '$lib/i18n';
 	import * as m from '$lib/paraglide/messages';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
@@ -153,12 +153,12 @@
 		}
 	}
 
-	function pixelPayload(v: { id: string; priceSatang: number }) {
+	function pixelPayload(v: { id: string; sku?: string | null; priceSatang: number }) {
 		const price = satangToMajor(v.priceSatang);
 		return {
 			currency: 'THB',
 			value: price,
-			items: [{ id: v.id, name: localization.title, price, quantity: 1 }],
+			items: [{ id: catalogItemId(v), name: localization.title, price, quantity: 1 }],
 		};
 	}
 
