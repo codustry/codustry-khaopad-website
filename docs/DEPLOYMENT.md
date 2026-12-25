@@ -134,6 +134,11 @@ Example: `MEDIA_PUBLIC_BASE_URL=https://cdn.example.com` + `MEDIA_KEY_PREFIX=web
 
 Both are unset by default and behaviour is then unchanged. Existing media rows keep working: serve and delete always use the `r2_key` stored on the row, never a recomputed key, so changing the prefix later does not orphan old files. `/api/media/<id>` keeps working regardless, so old links never break.
 
+## Monitoring
+
+- **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails.
+- **Logs:** `wrangler.toml` enables Workers Logs (`[observability]`), so request logs and `console` output are searchable in the Cloudflare dashboard under Workers → Logs. Lower `head_sampling_rate` to keep a fraction of requests on busy sites.
+
 ## Environments (prod/staging/dev)
 
 Cloudflare Workers supports `[env.staging]` / `[env.production]` blocks in `wrangler.toml`, and Khao Pad now ships with both. Each env gets its own D1 database, R2 bucket, and KV namespace — **never share state across envs** or a destructive migration run against staging will wipe prod.
