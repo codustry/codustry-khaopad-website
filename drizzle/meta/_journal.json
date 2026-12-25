@@ -360,10 +360,10 @@
       "breakpoints": true
     },
     {
-      "idx": 61,
+      "idx": 62,
       "version": "6",
       "when": 1798240000000,
-      "tag": "0061_connector_product_sync",
+      "tag": "0062_connector_product_sync",
       "breakpoints": true
     }
   ]

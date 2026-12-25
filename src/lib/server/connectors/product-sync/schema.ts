@@ -1,5 +1,5 @@
 /**
- * Product sync tables (0061). Not in drizzle.config.ts's schema, like
+ * Product sync tables (0062). Not in drizzle.config.ts's schema, like
  * the shop tables: the migration is hand-written. See the migration
  * header for why `product_id` has no foreign key.
  */
