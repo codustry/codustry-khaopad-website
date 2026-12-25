@@ -445,6 +445,12 @@ export async function recordUnapplied(
     provider: string;
     /** Charge id (or payment-link id when no charge id was reported). */
     captureId: string;
+    /**
+     * The attempt ref the money was reported on, when it differs from
+     * `captureId` (a payment link whose charge id was looked up). That
+     * attempt row becomes the unapplied row.
+     */
+    attemptRef?: string | null;
     amountSatang: number;
     method?: string | null;
     reason: string;
@@ -473,8 +479,11 @@ export async function recordUnapplied(
           WHERE id = (SELECT id FROM shop_payment_transactions
                        WHERE order_id = ?1 AND provider = ?2
                          AND status IN ('pending', 'cancelled', 'failed')
-                         AND (provider_ref = ?3 OR provider_charge_id = ?3)
-                       ORDER BY created_at DESC LIMIT 1)
+                         AND (provider_ref = ?3 OR provider_charge_id = ?3
+                              OR (?8 IS NOT NULL AND provider_ref = ?8))
+                       ORDER BY (provider_ref = ?3 OR provider_charge_id = ?3) DESC,
+                                created_at DESC
+                       LIMIT 1)
             AND ${notYet}`,
       )
       .bind(
@@ -485,6 +494,7 @@ export async function recordUnapplied(
         reason,
         input.method ?? null,
         now,
+        input.attemptRef || null,
       ),
     // 2. Otherwise a new row.
     d1
@@ -554,6 +564,41 @@ export async function hasCapture(
     .bind(input.orderId, input.provider, input.captureId)
     .first();
   return Boolean(row);
+}
+
+/**
+ * Which provider took the payment an order was settled with (`ref` is
+ * the order's provider_charge_id): the succeeded ledger row holding that
+ * ref, else the order's own provider_name (orders paid before the
+ * ledger). Null when neither says.
+ *
+ * A gateway webhook uses this before asking its gateway whether a new
+ * capture is "the same payment": a ref another provider owns (a
+ * staff-recorded `manual:` payment, an approved slip, COD, the other
+ * gateway) can never be the same payment, and the gateway would only
+ * 404 it.
+ */
+export async function settledProvider(
+  d1: D1Database,
+  input: { orderId: string; ref: string },
+): Promise<string | null> {
+  if (input.ref) {
+    const row = await d1
+      .prepare(
+        `SELECT provider FROM shop_payment_transactions
+          WHERE order_id = ?1 AND status = 'succeeded'
+            AND (provider_charge_id = ?2 OR provider_ref = ?2)
+          ORDER BY processed_at DESC LIMIT 1`,
+      )
+      .bind(input.orderId, input.ref)
+      .first<{ provider: string }>();
+    if (row?.provider) return row.provider;
+  }
+  const order = await d1
+    .prepare(`SELECT provider_name FROM shop_orders WHERE id = ?1`)
+    .bind(input.orderId)
+    .first<{ provider_name: string | null }>();
+  return order?.provider_name ?? null;
 }
 
 /**

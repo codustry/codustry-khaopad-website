@@ -23,7 +23,7 @@ import { actions as queueActions } from "../../routes/(admin)/admin/shop/payment
 import { load as queueLoad } from "../../routes/(admin)/admin/shop/payments/slips/+page.server";
 import { GET as imageGET } from "../../routes/(admin)/admin/shop/payments/slips/[id]/image/+server";
 import { actions as orderActions } from "../../routes/(admin)/admin/shop/orders/[id]/+page.server";
-import { crc16 } from "./promptpay";
+import { crc16, parseSlipQr } from "./promptpay";
 import { PROMPTPAY_DIRECT_SETTINGS_KEY } from "./promptpay-direct";
 import { SLIP_SETTINGS_KEY } from "./slip-settings";
 import {
@@ -92,25 +92,39 @@ function slipQr(ref: string, bank = "014"): string {
   return body + crc16(body);
 }
 
-/** A mocked provider answering with fixed facts (or an outage). */
+/**
+ * A mocked provider answering with fixed facts (or an outage). Its
+ * transRef echoes the QR's unless `transRef` says otherwise; `during`
+ * runs inside the lookup (to simulate a concurrent submission).
+ */
 function provider(
   answer:
-    | Partial<{ amount: number; receiver: string | null; at: Date }>
+    | Partial<{
+        amount: number;
+        receiver: string | null;
+        at: Date;
+        transRef: string | null;
+        during: () => void;
+      }>
     | "down"
     | "not_found",
 ): SlipVerifier & { calls: number } {
   const v = {
     name: "easyslip" as const,
     calls: 0,
-    async lookup(): Promise<SlipLookup> {
+    async lookup(payload: string): Promise<SlipLookup> {
       v.calls++;
       if (answer === "down")
         return { status: "unavailable", detail: "easyslip timeout" };
       if (answer === "not_found") return { status: "not_found" };
+      answer.during?.();
       return {
         status: "found",
         facts: {
-          transRef: "x",
+          transRef:
+            answer.transRef === undefined
+              ? (parseSlipQr(payload)?.transRef ?? null)
+              : answer.transRef,
           amountSatang: answer.amount ?? 25000,
           at: answer.at ?? new Date(NOW.getTime() - 5 * 60_000),
           receiverProxy:
@@ -479,6 +493,70 @@ describe("reuse and duplicate uploads", () => {
     expect(checks("u5")).toHaveLength(1);
     expect(objects.size).toBe(1);
     expect(p.calls).toBe(0);
+  });
+
+  it("a re-cased ref in an edited QR is still the same slip (one transfer, one order)", async () => {
+    seedOrder("v1");
+    seedOrder("v2");
+    // The provider resolves both to the bank's canonical ref.
+    const canonical = { transRef: "REF000040" };
+    expect(
+      await submit("v1", slipQr("REF000040"), provider(canonical)),
+    ).toMatchObject({ status: "approved", paymentRecorded: true });
+    const p = provider(canonical);
+    const res = await submit("v2", slipQr("ref000040"), p);
+    expect(res).toMatchObject({ ok: true, status: "duplicate" });
+    expect(p.calls).toBe(0);
+    expect(orderRow("v2").financial_status).toBe("pending");
+    expect(moneyRows("v2")).toHaveLength(0);
+  });
+
+  it("another bank code in an edited QR is still the same slip", async () => {
+    seedOrder("v3");
+    seedOrder("v4");
+    await submit("v3", slipQr("REF000041", "014"), provider({}));
+    expect(orderRow("v3").financial_status).toBe("paid");
+    const res = await submit("v4", slipQr("REF000041", "002"), provider({}));
+    expect(res).toMatchObject({ ok: true, status: "duplicate" });
+    expect(orderRow("v4").financial_status).toBe("pending");
+  });
+
+  it("a provider confirmation of another ref than the QR's never auto-approves", async () => {
+    seedOrder("v5");
+    const res = await submit(
+      "v5",
+      slipQr("REF000042"),
+      provider({ transRef: "OTHER0000042" }),
+    );
+    expect(res).toMatchObject({ ok: true, status: "needs_review" });
+    expect(checks("v5")[0]).toMatchObject({ provider_note: "ref_mismatch" });
+    expect(orderRow("v5").financial_status).toBe("pending");
+    expect(moneyRows("v5")).toHaveLength(0);
+  });
+
+  it("two submissions of one transfer racing through the lookup: neither pays on its own", async () => {
+    seedOrder("v6");
+    seedOrder("v7");
+    // While v7's slip is at the provider, the same transfer (another bank
+    // code, so the unique index does not catch it) lands on v6.
+    const res = await submit(
+      "v7",
+      slipQr("REF000043", "014"),
+      provider({
+        during: () =>
+          sqlite
+            .prepare(
+              `INSERT INTO shop_slip_checks
+                 (id, order_id, source, trans_ref, expected_satang, provider_status, status, created_at, updated_at)
+               VALUES ('slp_race', 'v6', 'customer', '002:REF000043', 25000, 'not_configured', 'needs_review', 'now', 'now')`,
+            )
+            .run(),
+      }),
+    );
+    expect(res).toMatchObject({ ok: true, status: "needs_review" });
+    expect(checks("v7")[0]).toMatchObject({ provider_note: "possible_reuse" });
+    expect(orderRow("v7").financial_status).toBe("pending");
+    expect(moneyRows("v7")).toHaveLength(0);
   });
 
   it("the ledger refuses a second applied payment for the same slip ref", () => {

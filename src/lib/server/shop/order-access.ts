@@ -16,12 +16,13 @@
  *      lands on their own order without retyping their email. The HMAC
  *      (keyed by BETTER_AUTH_SECRET) stops anyone minting the cookie
  *      for an order number they guessed.
- *   5. A pay link staff sent (PR 8, "Copy pay link"): `?access=<the same
- *      HMAC>`. Not a new token scheme: it is exactly the proof the cookie
- *      carries, so holding the link is the same as having placed the
- *      order in that browser. It only works while the order is still
- *      awaiting payment; the order page then sets the cookie and drops
- *      the token from the URL (see `payLinkAccess`).
+ *   5. A pay link staff sent (PR 8, "Copy pay link"): `?access=<token>`.
+ *      The token is an HMAC of a DIFFERENT input than the cookie's
+ *      (`order-paylink:` vs `order-access:`), so a leaked link can never be
+ *      pasted in as the cookie. It only works while the order is still
+ *      awaiting payment; the order page then sets the normal cookie and
+ *      drops the token from the URL (see `payLinkAccess`). Once the order
+ *      is paid, an old link proves nothing.
  *
  * Callers answer "no" with the same 404 as a missing order, so a
  * refusal never confirms that an order number exists.
@@ -29,6 +30,7 @@
 import type { Cookies } from "@sveltejs/kit";
 import { hasRole } from "$lib/server/auth/permissions";
 import type { AuthUser } from "$lib/server/auth/types";
+import { COD_PROVIDER } from "$plugins/shop/cod";
 import {
   SHOP_RATE_LIMITS,
   hitRateLimit,
@@ -40,15 +42,20 @@ export const ORDER_ACCESS_COOKIE = "khaopad_order_access";
 const MAX_ORDERS = 10;
 const MAX_AGE_SECONDS = 60 * 60 * 24 * 90;
 
+/** HMAC inputs, one per purpose, so one proof never doubles as another. */
+const COOKIE_PURPOSE = "order-access";
+const PAY_LINK_PURPOSE = "order-paylink";
+
 /**
- * The order's access proof (HMAC of `order-access:<number>`): the value
- * inside the cookie, and the `access` parameter of a pay link.
+ * A pay link's `access` token (HMAC of `order-paylink:<number>`). Never
+ * equal to the cookie's proof, so it is useless outside `payLinkAccess`,
+ * which only honours it while the order awaits payment.
  */
-export async function orderAccessToken(
+export async function payLinkToken(
   secret: string,
   orderNumber: string,
 ): Promise<string> {
-  return sign(secret, orderNumber);
+  return sign(secret, PAY_LINK_PURPOSE, orderNumber);
 }
 
 /** Constant-time comparison of two short ASCII strings. */
@@ -59,14 +66,14 @@ function sameString(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** Is `token` this order's access proof? Never throws. */
-export async function verifyOrderAccessToken(
+/** Is `token` this order's pay-link token? Never throws. */
+export async function verifyPayLinkToken(
   secret: string | undefined,
   orderNumber: string,
   token: string | null | undefined,
 ): Promise<boolean> {
   if (!secret || !token || token.length > 64) return false;
-  return sameString(token, await sign(secret, orderNumber));
+  return sameString(token, await payLinkToken(secret, orderNumber));
 }
 
 /** Orders a pay link opens: still awaiting payment. */
@@ -75,8 +82,20 @@ export function payLinkUsable(order: { financialStatus: string }): boolean {
 }
 
 /**
- * The pay link for an order: its page with the access proof. Staff send
- * it (admin "Copy pay link"); the token is the cookie's HMAC.
+ * Orders staff are offered a pay link for: awaiting payment AND payable
+ * online. Cash on delivery is paid to the courier, so its order page has
+ * nothing to pay and a link would be a dead end.
+ */
+export function payLinkOffered(order: {
+  financialStatus: string;
+  providerName?: string | null;
+}): boolean {
+  return payLinkUsable(order) && order.providerName !== COD_PROVIDER;
+}
+
+/**
+ * The pay link for an order: its page with the pay-link token. Staff send
+ * it (admin "Copy pay link").
  */
 export async function payLinkUrl(input: {
   origin: string;
@@ -84,13 +103,17 @@ export async function payLinkUrl(input: {
   orderNumber: string;
   secret: string;
 }): Promise<string> {
-  const token = await sign(input.secret, input.orderNumber);
+  const token = await payLinkToken(input.secret, input.orderNumber);
   return `${input.origin}/${input.locale}/order/${encodeURIComponent(
     input.orderNumber,
   )}?access=${token}`;
 }
 
-async function sign(secret: string, orderNumber: string): Promise<string> {
+async function sign(
+  secret: string,
+  purpose: string,
+  orderNumber: string,
+): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(secret),
@@ -101,7 +124,7 @@ async function sign(secret: string, orderNumber: string): Promise<string> {
   const mac = await crypto.subtle.sign(
     "HMAC",
     key,
-    new TextEncoder().encode(`order-access:${orderNumber}`),
+    new TextEncoder().encode(`${purpose}:${orderNumber}`),
   );
   // 128 bits of the MAC is ample for a cookie-sized proof.
   return btoa(String.fromCharCode(...new Uint8Array(mac).slice(0, 16)))
@@ -121,7 +144,7 @@ export async function grantOrderAccess(
   orderNumber: string,
 ): Promise<void> {
   if (!secret) return;
-  const entry = `${orderNumber}.${await sign(secret, orderNumber)}`;
+  const entry = `${orderNumber}.${await sign(secret, COOKIE_PURPOSE, orderNumber)}`;
   const kept = readEntries(cookies).filter(
     (e) => !e.startsWith(`${orderNumber}.`),
   );
@@ -147,7 +170,7 @@ export async function browserPlacedOrder(
   orderNumber: string,
 ): Promise<boolean> {
   if (!secret) return false;
-  const expected = `${orderNumber}.${await sign(secret, orderNumber)}`;
+  const expected = `${orderNumber}.${await sign(secret, COOKIE_PURPOSE, orderNumber)}`;
   return readEntries(cookies).some((e) => e === expected);
 }
 
@@ -169,11 +192,7 @@ export async function payLinkAccess(input: {
   if (!token) return null;
   if (!payLinkUsable(input.order)) return null;
   if (
-    !(await verifyOrderAccessToken(
-      input.secret,
-      input.order.orderNumber,
-      token,
-    ))
+    !(await verifyPayLinkToken(input.secret, input.order.orderNumber, token))
   ) {
     return null;
   }
