@@ -295,3 +295,28 @@ registerDataSubjectHandler({
     };
   },
 });
+
+registerDataSubjectHandler({
+  id: "conversions",
+  async export(d1, s) {
+    const res = await d1
+      .prepare(
+        `SELECT c.event_id, c.status, c.results_json, c.created_at
+           FROM conversion_outbox c JOIN shop_orders o ON o.id = c.order_id
+          WHERE o.email = ?1`,
+      )
+      .bind(s.email)
+      .all();
+    return res.results ?? [];
+  },
+  async erase(d1, s) {
+    // Queued server-side conversions (and their IP / UA / cookies).
+    return {
+      erased: await changes(
+        d1,
+        "DELETE FROM conversion_outbox WHERE order_id IN (SELECT id FROM shop_orders WHERE email = ?1)",
+        s.email,
+      ),
+    };
+  },
+});

@@ -16,6 +16,13 @@
 	import CookieBanner from '$lib/components/consent/CookieBanner.svelte';
 	import { onMount } from 'svelte';
 	import { loadAnalyticsBeacon, readConsentCookie, type ConsentRecord } from '$lib/consent';
+	import { afterNavigate } from '$app/navigation';
+	import {
+		applyPixelConsent,
+		browserHost,
+		pixelConfigFromSettings,
+		trackPixel,
+	} from '$lib/marketing/pixels';
 	import SiteHeader from '$lib/components/www/SiteHeader.svelte';
 	import SiteFooter from '$lib/components/www/SiteFooter.svelte';
 	import { getChrome } from '$lib/components/www/chrome';
@@ -96,6 +103,26 @@
 	});
 	$effect(() => {
 		if (consent) loadAnalyticsBeacon(document, data.siteSettings?.cfaToken, consent);
+	});
+
+	// ─── Marketing pixels (consent-gated) ──────────────────────
+	// GA4 waits for analytics consent; Meta, TikTok and LINE Tag wait for
+	// marketing consent. Nothing loads, and no third-party request is
+	// made, before the visitor's own cookie says yes ($lib/marketing/pixels).
+	const pixelConfig = $derived(pixelConfigFromSettings(data.siteSettings));
+	let pixelsStarted = false;
+	$effect(() => {
+		if (!consent) return;
+		const host = browserHost();
+		if (!host) return;
+		const added = applyPixelConsent(host, pixelConfig, consent);
+		if (added.length > 0 && !pixelsStarted) {
+			pixelsStarted = true;
+			trackPixel('page_view', {});
+		}
+	});
+	afterNavigate((nav) => {
+		if (nav.type !== 'enter' && pixelsStarted) trackPixel('page_view', {});
 	});
 
 	// Read at render time so a deployment's startup registration is picked up

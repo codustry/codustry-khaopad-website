@@ -6,12 +6,12 @@
 
 Config lives in four different places depending on what it is. Know which goes where:
 
-| Layer                  | Where                                   | Scope       | Examples                                        |
-| ---------------------- | --------------------------------------- | ----------- | ----------------------------------------------- |
-| Bindings               | `wrangler.toml` `[[d1_databases]]` etc. | Per project | `DB`, `MEDIA_BUCKET`, `CONTENT_CACHE`           |
-| Plain vars             | `wrangler.toml` `[vars]`                | Per project | `CONTENT_MODE`, locales, URLs                   |
-| Cloudflare secrets     | `wrangler secret put`                   | Per project | `BETTER_AUTH_SECRET`, `CRON_SECRET`             |
-| GitHub Actions secrets | GitHub repo/org → Settings → Secrets    | CI only     | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
+| Layer                  | Where                                   | Scope       | Examples                                                                                                   |
+| ---------------------- | --------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
+| Bindings               | `wrangler.toml` `[[d1_databases]]` etc. | Per project | `DB`, `MEDIA_BUCKET`, `CONTENT_CACHE`                                                                      |
+| Plain vars             | `wrangler.toml` `[vars]`                | Per project | `CONTENT_MODE`, locales, URLs                                                                              |
+| Cloudflare secrets     | `wrangler secret put`                   | Per project | `BETTER_AUTH_SECRET`, `CRON_SECRET`, optional `META_CAPI_TOKEN` / `TIKTOK_EVENTS_TOKEN` / `GA4_API_SECRET` |
+| GitHub Actions secrets | GitHub repo/org → Settings → Secrets    | CI only     | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`                                                            |
 
 **Secrets are never committed.** They live either in Cloudflare's encrypted secret store (runtime) or in GitHub's (CI). Plain vars in `wrangler.toml [vars]` are considered public — treat them like anything else in the repo.
 
@@ -203,6 +203,30 @@ The Worker built by adapter-cloudflare has no `scheduled` handler, so a `[trigge
 ```bash
 curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" https://example.com/api/shop/cron/sweep
 ```
+
+### Marketing pixels and server-side conversions (optional)
+
+Pixel **ids** are site settings (`/admin/settings/pixels`): GA4 measurement id, Meta Pixel id, TikTok Pixel code, LINE Tag id. They load in the browser only after the visitor consents (GA4 after analytics consent, the ad tags after marketing consent); the CSP allows each origin only when its id is set.
+
+Paid orders are also sent server-side with the same event id as the browser pixel (`purchase-<order number>`), so platforms count them once. Each destination needs its API token as a **Worker secret** (never `[vars]`):
+
+| Secret                | Destination                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| `META_CAPI_TOKEN`     | Meta Conversions API (Events Manager → Settings → Generate access token)           |
+| `TIKTOK_EVENTS_TOKEN` | TikTok Events API (Events Manager → pixel → Settings → Generate access token)      |
+| `GA4_API_SECRET`      | GA4 Measurement Protocol (Admin → Data streams → Measurement Protocol API secrets) |
+
+```sh
+wrangler secret put META_CAPI_TOKEN --env production
+wrangler secret put TIKTOK_EVENTS_TOKEN --env production
+wrangler secret put GA4_API_SECRET --env production
+```
+
+Optional `[vars]`: `META_TEST_EVENT_CODE` (Meta "Test events" while setting up; remove afterwards) and `META_GRAPH_VERSION` (default `v27.0`). A destination without its secret sends nothing server-side.
+
+Consent rules: an order is queued (`conversion_outbox`, migration 0056) only when the buyer had analytics or marketing consent at checkout. GA4 needs analytics and receives no personal data; Meta and TikTok need marketing and then receive the SHA-256 of the normalised email and phone, the pixel cookies, IP and user agent. Sending never blocks payment confirmation: it runs in the background after a payment webhook settles the order, when the buyer opens the order page, and from `/api/shop/cron/sweep` (retries with backoff, up to 6 attempts). Delivery status is on the pixels settings page.
+
+LINE Tag is browser-only for now: the LINE Conversion API endpoint was not verified for this release. Verify the TikTok and Meta payloads in each platform's test tool before relying on them.
 
 ### Webhook delivery and retries
 

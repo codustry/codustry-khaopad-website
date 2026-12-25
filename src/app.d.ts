@@ -100,6 +100,18 @@ declare global {
          */
         CRON_SECRET?: string;
         /**
+         * Server-side conversions (consent-gated pixels). Worker
+         * secrets, never [vars]: see docs/DEPLOYMENT.md. Each is
+         * optional; a destination without its secret sends nothing.
+         */
+        META_CAPI_TOKEN?: string;
+        /** Optional: Meta "Test events" code while setting up. */
+        META_TEST_EVENT_CODE?: string;
+        /** Optional Graph API version override (default in conversions.ts). */
+        META_GRAPH_VERSION?: string;
+        TIKTOK_EVENTS_TOKEN?: string;
+        GA4_API_SECRET?: string;
+        /**
          * Resend API key + verified sender for order receipt emails.
          * Absent = checkout still succeeds, customer just doesn't
          * receive a receipt (they can lookup via /order/[number]).

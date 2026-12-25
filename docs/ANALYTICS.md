@@ -24,6 +24,8 @@ Consent has three optional purposes: `analytics`, `marketing` and `personalisati
 - **Retention:** rows older than the retention window (default 1095 days, 30 to 3650, set in `/admin/privacy`) are pruned at most once a day, except each identified subject's latest row. Anonymous rows past the window go entirely.
 - **Data-subject requests:** `/admin/privacy` exports (JSON) or erases what the site holds about one email through a handler registry (`$lib/server/consent/data-subject.ts`). Orders are kept for accounting and say so. Plugins and deployments that store more personal data call `registerDataSubjectHandler()` from server-only code.
 
+- **Marketing pixels:** GA4, Meta Pixel, TikTok Pixel and LINE Tag load through a first-party loader (`$lib/marketing/pixels.ts`, no tag manager) only after consent: GA4 after `analytics`, the ad tags after `marketing`. Before that, no third-party request is made. Standard events (`page_view`, `view_item`, `add_to_cart`, `begin_checkout`, `purchase`) carry an event id; the purchase id is shared with the server-side conversion. See docs/DEPLOYMENT.md for the server-side tokens.
+
 The banner and policy templates are templates, not legal advice; check them against your own obligations.
 
 ## What is captured

@@ -13,6 +13,7 @@ import {
   Settings,
   ScrollText,
   ShieldCheck,
+  Radar,
   Puzzle,
   Inbox,
   Mail,
@@ -626,6 +627,13 @@ registerNavGroup({
       href: "/admin/privacy",
       label: m.cms_privacy,
       icon: ShieldCheck,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // Consent-gated marketing pixels + server-side conversions.
+      href: "/admin/settings/pixels",
+      label: m.admin_pixels_title,
+      icon: Radar,
       roles: ["super_admin", "admin"],
     },
     // Pinned to the sidebar footer (isPinnedNavHref); listed for ⌘K.

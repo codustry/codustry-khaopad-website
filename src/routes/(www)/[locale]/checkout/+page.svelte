@@ -16,6 +16,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
 	import {
 		getCheckoutSlots,
@@ -107,6 +108,17 @@
 
 	onMount(() => {
 		if (shipToAddress) void refreshQuotes();
+		// Consent-gated pixels (no-op without consent).
+		trackPixel('begin_checkout', {
+			currency: 'THB',
+			value: satangToMajor(data.subtotalSatang),
+			items: data.items.map((i) => ({
+				id: i.variantId,
+				name: i.productTitle,
+				price: satangToMajor(i.priceSatangAtAdd),
+				quantity: i.quantity,
+			})),
+		});
 	});
 
 	/** Server refusal codes with a localized message (checkout/start). */
