@@ -20,6 +20,7 @@ import {
   updateBranchFor,
 } from "$lib/server/updater/version";
 import type { Actions, PageServerLoad, RequestEvent } from "./$types";
+import * as m from "$lib/paraglide/messages";
 
 /**
  * Engine updates (one-click update). **super_admin only**: Prepare and
@@ -137,7 +138,7 @@ async function runAction(event: RequestEvent, kind: Kind) {
   const config = readUpdaterConfig(env as Record<string, unknown> | undefined);
   if (!config.configured) {
     await audit(tag, "not_configured");
-    return fail(400, { kind, error: "One-click update is not configured." });
+    return fail(400, { kind, error: m.admin_updates_err_not_configured() });
   }
 
   const feed = await getReleaseFeed(env?.CONTENT_CACHE);
@@ -145,12 +146,12 @@ async function runAction(event: RequestEvent, kind: Kind) {
     await audit(tag.slice(0, 32), "invalid_tag");
     return fail(400, {
       kind,
-      error: "That is not a Khao Pad release newer than this site.",
+      error: m.admin_updates_err_bad_release(),
     });
   }
 
   if (kind === "publish" && form.get("confirm") !== "yes") {
-    return fail(400, { kind, error: "Confirm that you checked staging." });
+    return fail(400, { kind, error: m.admin_updates_err_confirm_staging() });
   }
 
   const client = createRepoClient(config.creds);

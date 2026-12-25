@@ -13,6 +13,7 @@ import {
 import { syncLog } from "$lib/server/sync/schema";
 import { getLocale } from "$lib/paraglide/runtime";
 import type { Actions, PageServerLoad } from "./$types";
+import * as m from "$lib/paraglide/messages";
 
 const PAGE = 50;
 
@@ -106,7 +107,7 @@ export const actions: Actions = {
     const { d1, install, userId } = await ctx(locals, platform, params.kind);
     const id = String((await request.formData()).get("jobId") ?? "");
     if (!(await retryJob(d1, install.id, id, userId))) {
-      return fail(400, { error: "That job can't be retried." });
+      return fail(400, { error: m.admin_apps_err_job_retry() });
     }
     return { ok: true };
   },
@@ -114,7 +115,7 @@ export const actions: Actions = {
     const { d1, install, userId } = await ctx(locals, platform, params.kind);
     const id = String((await request.formData()).get("jobId") ?? "");
     if (!(await cancelJob(d1, install.id, id, userId))) {
-      return fail(400, { error: "That job can't be dismissed." });
+      return fail(400, { error: m.admin_apps_err_job_dismiss() });
     }
     return { ok: true };
   },

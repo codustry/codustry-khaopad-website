@@ -19,6 +19,7 @@ import {
 } from "$lib/server/connectors";
 import { getLocale } from "$lib/paraglide/runtime";
 import type { Actions, PageServerLoad } from "./$types";
+import * as m from "$lib/paraglide/messages";
 
 /**
  * /admin/settings/apps/[kind] — one connector: status, capabilities,
@@ -108,12 +109,12 @@ export const actions: Actions = {
   pair: async ({ locals, platform, params, url }) => {
     if (!locals.user) throw redirect(302, "/admin/login");
     if (!hasRole(locals.user, "super_admin"))
-      return fail(403, { error: "Super admins only" });
+      return fail(403, { error: m.admin_err_super_admin_only() });
     const env = platform?.env;
     if (!env?.DB) throw error(503, "Platform not ready");
     const manifest = getConnectorManifest(params.kind);
     if (!manifest?.createPairing)
-      return fail(400, { error: "This connector doesn't pair with a code." });
+      return fail(400, { error: m.admin_apps_err_no_pairing() });
     const siteName = (await locals.content.getSettings().catch(() => null))
       ?.siteName;
     try {
@@ -134,7 +135,7 @@ export const actions: Actions = {
   },
 
   productSync: async ({ request, locals, platform, params }) => {
-    if (params.kind !== "tonbab") return fail(404, { error: "Not supported" });
+    if (params.kind !== "tonbab") return fail(404, { error: m.admin_apps_err_not_supported() });
     const { env, install, user } = await loadInstall(
       locals,
       platform,
@@ -174,9 +175,9 @@ export const actions: Actions = {
     const { env, install } = await loadInstall(locals, platform, params.kind);
     const manifest = getConnectorManifest(install.kind);
     if (!manifest?.syncNowJob)
-      return fail(400, { error: "This connector has no manual sync." });
+      return fail(400, { error: m.admin_apps_err_no_manual_sync() });
     if (install.status !== "active") {
-      return fail(400, { error: "Resume the connector before syncing." });
+      return fail(400, { error: m.admin_apps_err_resume_first() });
     }
     const r = await enqueueJob(env.DB, {
       connectorId: install.id,
@@ -214,7 +215,7 @@ export const actions: Actions = {
       params.kind,
     );
     if (!hasRole(user, "super_admin"))
-      return fail(403, { error: "Super admins only" });
+      return fail(403, { error: m.admin_err_super_admin_only() });
     await disconnectConnector(
       { env, content: locals.content },
       install,

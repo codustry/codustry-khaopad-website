@@ -537,8 +537,7 @@ export const actions: Actions = {
     });
     if (!fulfillment) {
       return fail(400, {
-        error:
-          "Order is not in a fulfillable state (must be paid, or cash on delivery).",
+        error: m.shop_admin_err_not_fulfillable(),
       });
     }
     await logAudit(env.DB, locals.user.id, "order.fulfilled", params.id, {
@@ -668,11 +667,10 @@ export const actions: Actions = {
     if (!env) return fail(503, { error: "Platform not ready" });
     const svc = orderServiceWithEvents(env.DB, locals.content, platform);
     const order = await svc.getOrder(params.id);
-    if (!order) return fail(404, { error: "Order not found" });
+    if (!order) return fail(404, { error: m.shop_admin_err_order_not_found() });
     if (order.financialStatus !== "pending") {
       return fail(400, {
-        error:
-          "Only unpaid orders can be cancelled here; refund a paid order instead.",
+        error: m.shop_admin_err_cancel_unpaid_only(),
       });
     }
     const cancelled = await svc.markCancelled({
@@ -681,7 +679,7 @@ export const actions: Actions = {
     });
     if (!cancelled) {
       return fail(409, {
-        error: "Order could not be cancelled (it changed state).",
+        error: m.shop_admin_err_cancel_changed(),
       });
     }
     await logAudit(env.DB, locals.user.id, "order.cancelled", params.id, {});
@@ -697,7 +695,7 @@ export const actions: Actions = {
     if (!env) return fail(503, { error: "Platform not ready" });
     const fd = await request.formData();
     const message = String(fd.get("message") ?? "").trim();
-    if (!message) return fail(400, { error: "Note cannot be empty" });
+    if (!message) return fail(400, { error: m.shop_admin_err_note_empty() });
     const svc = new OrderService(env.DB);
     try {
       await svc.addOrderNote({
@@ -731,7 +729,7 @@ export const actions: Actions = {
     const returnId = String(fd.get("returnId") ?? "").trim();
     const to = String(fd.get("to") ?? "").trim();
     if (!returnId || !["approved", "rejected", "received"].includes(to)) {
-      return fail(400, { error: "Invalid return transition" });
+      return fail(400, { error: m.shop_admin_err_return_transition() });
     }
     const svc = new OrderService(env.DB);
     try {
@@ -770,17 +768,17 @@ export const actions: Actions = {
 
     const svc = orderServiceWithEvents(env.DB, locals.content, platform);
     const order = await svc.getOrder(params.id);
-    if (!order) return fail(404, { error: "Order not found" });
+    if (!order) return fail(404, { error: m.shop_admin_err_order_not_found() });
     if (!orderHasBeenPaid(order)) {
       // Checked before the provider is called: an unpaid order may still
       // carry a charge id (QR charges store theirs at creation).
       return fail(400, {
-        error: "This order has not been paid — there is nothing to refund",
+        error: m.shop_admin_err_refund_unpaid(),
       });
     }
     if (!order.providerChargeId) {
       return fail(400, {
-        error: "Order has no provider charge id — cannot refund",
+        error: m.shop_admin_err_refund_no_charge(),
       });
     }
 
@@ -804,16 +802,23 @@ export const actions: Actions = {
     const amount =
       kind === "refund_full" ? refundable : parseBahtToSatang(amountStr);
     if (amount === null || amount <= 0) {
-      return fail(400, { error: "Enter a valid refund amount in baht" });
+      return fail(400, { error: m.shop_admin_err_refund_amount() });
     }
     if (refundable <= 0) {
       return fail(400, {
-        error: `Order already fully refunded (${priorRefundedSatang / 100}฿ of ${order.totalSatang / 100}฿)`,
+        error: m.shop_admin_err_refund_full({
+          refunded: String(priorRefundedSatang / 100),
+          total: String(order.totalSatang / 100),
+        }),
       });
     }
     if (amount > refundable) {
       return fail(400, {
-        error: `Refund amount exceeds remaining refundable (${refundable / 100}฿; ${priorRefundedSatang / 100}฿ already refunded of ${order.totalSatang / 100}฿ total)`,
+        error: m.shop_admin_err_refund_exceeds({
+          refundable: String(refundable / 100),
+          refunded: String(priorRefundedSatang / 100),
+          total: String(order.totalSatang / 100),
+        }),
       });
     }
 
@@ -824,7 +829,9 @@ export const actions: Actions = {
     );
     if (!provider) {
       return fail(503, {
-        error: `Payment provider '${order.providerName}' is not configured — cannot process refund`,
+        error: m.shop_admin_err_refund_provider_missing({
+          provider: String(order.providerName),
+        }),
       });
     }
     // Provider capability check (#160 E-3): a provider that declares
@@ -842,7 +849,10 @@ export const actions: Actions = {
       provider.capabilities?.partialRefunds === false
     ) {
       return fail(400, {
-        error: `Payment provider '${provider.name}' does not support partial refunds — refund the full remaining ${refundable / 100}฿ or handle the partial amount in the provider's dashboard`,
+        error: m.shop_admin_err_refund_no_partial({
+          provider: provider.name,
+          refundable: String(refundable / 100),
+        }),
       });
     }
     // The provider dedupes on the same key, which also covers two
@@ -856,7 +866,7 @@ export const actions: Actions = {
     });
     if (!refundResult.ok) {
       return fail(502, {
-        error: `Provider refund failed: ${refundResult.message}`,
+        error: m.shop_admin_err_refund_failed({ reason: refundResult.message }),
       });
     }
 
