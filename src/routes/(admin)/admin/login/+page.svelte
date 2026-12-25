@@ -5,7 +5,7 @@
 	import { Button, Input, Label, Card, CardContent } from '$lib/components/ui';
 	import { ArrowRight, Sparkles } from '@lucide/svelte';
 
-	let { data }: { data: { bootstrapNeeded?: boolean } } = $props();
+	let { data }: { data: { bootstrapNeeded?: boolean; next?: string | null } } = $props();
 
 	let email = $state('');
 	let password = $state('');
@@ -24,7 +24,7 @@
 				error = result.error;
 				return;
 			}
-			window.location.href = '/admin/dashboard';
+			window.location.href = data.next ?? '/admin/dashboard';
 		} catch {
 			error = 'Something went wrong';
 		} finally {

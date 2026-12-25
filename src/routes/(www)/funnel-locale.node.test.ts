@@ -82,14 +82,20 @@ describe("funnel pages are localized and unindexable (#144)", () => {
 
 describe("sitemap and robots (#144, #145)", () => {
   it("sitemap includes active products", () => {
-    const src = readFileSync(
-      new URL("../sitemap-[locale].xml/+server.ts", import.meta.url).pathname,
+    // Sitemap v2 builds entries in $lib/server/sitemap (behaviour is
+    // covered end to end by sitemap.integration.node.test.ts).
+    const data = readFileSync(
+      new URL("../../lib/server/sitemap/data.ts", import.meta.url).pathname,
       "utf8",
     );
-    expect(src).toContain("ShopService");
-    expect(src).toMatch(/status:\s*"active"/);
+    const build = readFileSync(
+      new URL("../../lib/server/sitemap/build.ts", import.meta.url).pathname,
+      "utf8",
+    );
+    expect(data).toContain("p.status = 'active'");
+    expect(build).toContain("listProducts(");
     // Best-effort: a site without shop tables still gets its sitemap.
-    expect(src).toMatch(/catch/);
+    expect(build).toMatch(/catch/);
   });
 
   it("robots.txt fails closed when WORKERS_ENV is unset", () => {
