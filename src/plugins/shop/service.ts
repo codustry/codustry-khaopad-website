@@ -11,6 +11,11 @@ import { dbErrorMessage } from "$lib/db-error";
  * modes are debuggable. Every write is a single db.batch() where
  * possible (single D1 round-trip + atomic).
  */
+import {
+  markProductChanged,
+  markProductSlugChanged,
+  markVariantChanged,
+} from "$lib/server/shop/cache-purge";
 import { drizzle } from "drizzle-orm/d1";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -52,6 +57,12 @@ import {
 export type LocalizedText = {
   title: string;
   descriptionMarkdown?: string | null;
+  /**
+   * Per-locale search-listing overrides (0051). On write, a key that is
+   * absent leaves the stored value alone; `null` or "" clears it.
+   */
+  seoTitle?: string | null;
+  seoDescription?: string | null;
 };
 
 export type ProductLocalizations = Record<string, LocalizedText>;
@@ -266,6 +277,8 @@ export class ShopService {
       map.set(l.locale, {
         title: l.title,
         descriptionMarkdown: l.descriptionMarkdown,
+        seoTitle: l.seoTitle,
+        seoDescription: l.seoDescription,
       });
       locsByProduct.set(l.productId, map);
     }
@@ -538,6 +551,8 @@ export class ShopService {
       localizations[l.locale] = {
         title: l.title,
         descriptionMarkdown: l.descriptionMarkdown,
+        seoTitle: l.seoTitle,
+        seoDescription: l.seoDescription,
       };
     }
 
@@ -740,6 +755,8 @@ export class ShopService {
         locale,
         title: loc.title,
         descriptionMarkdown: loc.descriptionMarkdown ?? null,
+        seoTitle: loc.seoTitle?.trim() || null,
+        seoDescription: loc.seoDescription?.trim() || null,
       })),
     );
     if (optionInserts.length) {
@@ -770,6 +787,7 @@ export class ShopService {
       console.error("products_fts refresh failed", err),
     );
 
+    markProductChanged(productId);
     return productId;
   }
 
@@ -793,8 +811,11 @@ export class ShopService {
       featuredMediaId?: string | null;
       /** #165 — marks this product's variants as fixed bundles. */
       isBundle?: boolean;
+      /** 0051 — hide the product page from search engines. */
+      noindex?: boolean;
     },
   ): Promise<void> {
+    markProductChanged(id);
     const existing = await this.db
       .select({ id: shopProducts.id })
       .from(shopProducts)
@@ -815,6 +836,7 @@ export class ShopService {
     if ("tags" in fields)
       set.tags = fields.tags?.length ? JSON.stringify(fields.tags) : null;
     if ("isBundle" in fields) set.isBundle = fields.isBundle ?? false;
+    if ("noindex" in fields) set.noindex = fields.noindex ?? false;
     if ("featuredMediaId" in fields)
       set.featuredMediaId = fields.featuredMediaId ?? null;
     await this.db.update(shopProducts).set(set).where(eq(shopProducts.id, id));
@@ -838,6 +860,7 @@ export class ShopService {
     bundleVariantId: string,
     components: readonly BundleComponentInput[],
   ): Promise<void> {
+    markVariantChanged(bundleVariantId);
     await setBundleComponents(this.d1, bundleVariantId, components);
   }
 
@@ -994,6 +1017,7 @@ export class ShopService {
     locale: string,
     loc: LocalizedText,
   ): Promise<void> {
+    markProductChanged(productId);
     const title = loc.title.trim();
     if (locale === "en" && !title) {
       throw new ShopValidationError(
@@ -1011,6 +1035,13 @@ export class ShopService {
           ),
         );
     } else {
+      // SEO overrides are written only when the caller sent the key, so
+      // a title-only upsert (Admin API, scripts) keeps them.
+      const seo: { seoTitle?: string | null; seoDescription?: string | null } =
+        {};
+      if ("seoTitle" in loc) seo.seoTitle = loc.seoTitle?.trim() || null;
+      if ("seoDescription" in loc)
+        seo.seoDescription = loc.seoDescription?.trim() || null;
       await this.db
         .insert(shopProductLocalizations)
         .values({
@@ -1018,6 +1049,7 @@ export class ShopService {
           locale,
           title,
           descriptionMarkdown: loc.descriptionMarkdown || null,
+          ...seo,
         })
         .onConflictDoUpdate({
           target: [
@@ -1027,6 +1059,7 @@ export class ShopService {
           set: {
             title,
             descriptionMarkdown: loc.descriptionMarkdown || null,
+            ...seo,
           },
         });
     }
@@ -1053,6 +1086,7 @@ export class ShopService {
       sku?: string | null;
     },
   ): Promise<void> {
+    markVariantChanged(variantId);
     const variant = await this.db
       .select({
         id: shopProductVariants.id,
@@ -1117,6 +1151,7 @@ export class ShopService {
     id: string,
     status: "draft" | "active" | "archived",
   ): Promise<void> {
+    markProductChanged(id);
     const now = nowIso();
     const publishedAt = status === "active" ? now : null;
     await this.db
@@ -1126,6 +1161,13 @@ export class ShopService {
   }
 
   async deleteProduct(id: string): Promise<void> {
+    // Capture the slug first: the purge runs after the row is gone.
+    const gone = await this.db
+      .select({ slug: shopProducts.slug })
+      .from(shopProducts)
+      .where(eq(shopProducts.id, id))
+      .get();
+    if (gone) markProductSlugChanged(gone.slug);
     // FK cascades handle everything downstream (localizations, options,
     // variants, variant_options, inventory items+levels).
     await this.db.delete(shopProducts).where(eq(shopProducts.id, id));
@@ -1149,6 +1191,7 @@ export class ShopService {
     variantId: string,
     delta: number,
   ): Promise<{ onHand: number; reserved: number }> {
+    markVariantChanged(variantId);
     const item = await this.db
       .select()
       .from(shopInventoryItems)

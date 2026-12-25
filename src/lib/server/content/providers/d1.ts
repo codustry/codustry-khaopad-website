@@ -403,31 +403,57 @@ export class D1ContentProvider implements ContentProvider {
   ): Promise<SearchHit[]> {
     const trimmed = query.trim();
     if (!trimmed) return [];
+    const codepoints = (s: string) => [...s].length;
     // Heuristic: if the user typed something that looks like an FTS5
     // expression (quotes, parens, asterisk, AND/OR), pass it through;
     // otherwise wrap as a phrase to defang punctuation.
     const looksAdvanced = /["()*]|\b(AND|OR|NOT|NEAR)\b/.test(trimmed);
-    const ftsQuery = looksAdvanced
-      ? trimmed
-      : `"${trimmed.replace(/"/g, '""')}"`;
-    if (!looksAdvanced) return this.runSearch(ftsQuery, opts, trimmed);
-    try {
-      return await this.runSearch(ftsQuery, opts, trimmed);
-    } catch {
-      const fallback = quoteFtsTerms(trimmed);
-      if (!fallback) return [];
+    if (looksAdvanced) {
+      // Raw syntax is the user's own expression: synonyms are not mixed
+      // into it. Below the trigram window it is a literal title scan.
+      if (codepoints(trimmed) < 3) return this.runSearch(null, [trimmed], opts);
       try {
-        return await this.runSearch(fallback, opts, trimmed);
+        return await this.runSearch(trimmed, [], opts);
       } catch {
-        return [];
+        const fallback = quoteFtsTerms(trimmed);
+        if (!fallback) return [];
+        try {
+          return await this.runSearch(fallback, [], opts);
+        } catch {
+          return [];
+        }
       }
     }
+
+    // Plain query plus any synonym phrasings. 3+ characters go to the
+    // trigram MATCH as OR'd phrases; shorter ones to the title LIKE scan.
+    const phrases: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of [trimmed, ...(opts.expansions ?? [])]) {
+      const p = raw.trim();
+      const key = p.toLowerCase();
+      if (!p || seen.has(key)) continue;
+      seen.add(key);
+      phrases.push(p);
+    }
+    const long = phrases.filter((p) => codepoints(p) >= 3);
+    const short = phrases.filter((p) => codepoints(p) < 3);
+    const ftsQuery = long.length
+      ? long.map((p) => `"${p.replace(/"/g, '""')}"`).join(" OR ")
+      : null;
+    return this.runSearch(ftsQuery, short, opts);
   }
 
+  /**
+   * Run one article search: `ftsQuery` (when set) against articles_fts,
+   * then `likeTerms` (when any) as a LIKE scan of titles. FTS hits keep
+   * their rank order and come first; LIKE-only hits follow, de-duplicated
+   * by (article, locale), up to the limit.
+   */
   private async runSearch(
-    ftsQuery: string,
+    ftsQuery: string | null,
+    likeTerms: string[],
     opts: SearchOptions,
-    trimmed: string,
   ): Promise<SearchHit[]> {
     const limit = Math.max(1, Math.min(opts.limit ?? 20, 100));
     const localeFilter = {
@@ -450,13 +476,46 @@ export class D1ContentProvider implements ContentProvider {
       title: string;
       snippet: string;
     };
+    const hits: SearchHit[] = [];
+
     // articles_fts uses the trigram tokenizer (migration 0041) so Thai,
     // which has no spaces between words, matches by substring. A MATCH
-    // needs at least 3 characters; shorter queries fall back to a LIKE
-    // scan of titles (with % and _ escaped).
-    if ([...trimmed].length < 3) {
-      const pattern = `%${escapeLike(trimmed)}%`;
-      const shortRows = (await this.db.all(sql`
+    // needs at least 3 characters; shorter phrasings use the LIKE scan.
+    if (ftsQuery) {
+      const rows = (await this.db.all(sql`
+          SELECT
+            fts.article_id,
+            fts.locale,
+            fts.title,
+            snippet(articles_fts, 2, '<mark>', '</mark>', '…', 24) AS snippet
+          FROM articles_fts AS fts
+          JOIN articles AS a ON a.id = fts.article_id
+          WHERE articles_fts MATCH ${ftsQuery}
+          ${localeFilter.fts}
+          ${statusFilter}
+          ${scheduleFilter}
+          ORDER BY rank
+          LIMIT ${limit}
+        `)) as unknown as Row[];
+      for (const r of rows) {
+        hits.push({
+          articleId: r.article_id,
+          locale: r.locale,
+          title: r.title,
+          snippet: r.snippet,
+        });
+      }
+    }
+
+    if (likeTerms.length > 0 && hits.length < limit) {
+      // Title-only LIKE scan with % and _ escaped.
+      const titleMatch = sql.join(
+        likeTerms.map(
+          (t) => sql`l.title LIKE ${`%${escapeLike(t)}%`} ESCAPE '\\'`,
+        ),
+        sql` OR `,
+      );
+      const rows = (await this.db.all(sql`
           SELECT
             l.article_id,
             l.locale,
@@ -464,43 +523,27 @@ export class D1ContentProvider implements ContentProvider {
             substr(COALESCE(NULLIF(l.excerpt, ''), l.body), 1, 160) AS snippet
           FROM article_localizations AS l
           JOIN articles AS a ON a.id = l.article_id
-          WHERE l.title LIKE ${pattern} ESCAPE '\\'
+          WHERE (${titleMatch})
           ${localeFilter.sqlLike}
           ${statusFilter}
           ${scheduleFilter}
           ORDER BY a.published_at DESC
           LIMIT ${limit}
         `)) as unknown as Row[];
-      return shortRows.map((r) => ({
-        articleId: r.article_id,
-        locale: r.locale,
-        title: r.title,
-        snippet: escapeHtmlText(r.snippet ?? ""),
-      }));
+      const have = new Set(hits.map((h) => `${h.articleId}:${h.locale}`));
+      for (const r of rows) {
+        if (hits.length >= limit) break;
+        if (have.has(`${r.article_id}:${r.locale}`)) continue;
+        hits.push({
+          articleId: r.article_id,
+          locale: r.locale,
+          title: r.title,
+          snippet: escapeHtmlText(r.snippet ?? ""),
+        });
+      }
     }
 
-    const rows = (await this.db.all(sql`
-        SELECT
-          fts.article_id,
-          fts.locale,
-          fts.title,
-          snippet(articles_fts, 2, '<mark>', '</mark>', '…', 24) AS snippet
-        FROM articles_fts AS fts
-        JOIN articles AS a ON a.id = fts.article_id
-        WHERE articles_fts MATCH ${ftsQuery}
-        ${localeFilter.fts}
-        ${statusFilter}
-        ${scheduleFilter}
-        ORDER BY rank
-        LIMIT ${limit}
-      `)) as unknown as Row[];
-
-    return rows.map((r) => ({
-      articleId: r.article_id,
-      locale: r.locale,
-      title: r.title,
-      snippet: r.snippet,
-    }));
+    return hits;
   }
 
   /**

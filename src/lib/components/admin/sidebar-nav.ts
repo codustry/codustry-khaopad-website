@@ -23,6 +23,7 @@ import {
   Blocks,
   UserCircle,
   TrendingUp,
+  Search,
   Package,
   Signpost,
 } from "@lucide/svelte";
@@ -593,6 +594,14 @@ registerNavGroup({
       href: "/admin/api-keys",
       label: m.cms_api_keys,
       icon: KeyRound,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // Search synonyms (0050): term groups that widen storefront
+      // product and article search. Same gate as site settings.
+      href: "/admin/settings/search",
+      label: m.admin_synonyms_title,
+      icon: Search,
       roles: ["super_admin", "admin"],
     },
     {

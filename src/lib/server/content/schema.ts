@@ -548,6 +548,26 @@ export const searchLog = sqliteTable("search_log", {
     .$defaultFn(() => new Date().toISOString()),
 });
 
+// ─── Search synonyms (0050) ──────────────────────────────
+// Admin-managed groups of interchangeable search terms ("น้ำหอม",
+// "perfume", "fragrance"). Storefront product and article search expand
+// a query with every other term of a matching group. Pure helpers in
+// $lib/search/synonyms; data access in $lib/server/search/synonyms.
+
+export const searchSynonyms = sqliteTable("search_synonyms", {
+  id: text("id").primaryKey(),
+  /** JSON array of terms, normalised by parseSynonymTerms(). */
+  terms: text("terms").notNull(),
+  createdAt: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+  updatedAt: text("updated_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
+export type SearchSynonymRow = typeof searchSynonyms.$inferSelect;
+
 // ─── Forms (v2.0a) ───────────────────────────────────────
 // Editor builds a small form (contact, lead capture, RSVP, etc.) by
 // declaring a list of fields as JSON. Public visitors submit; rows

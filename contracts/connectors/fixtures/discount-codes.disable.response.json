@@ -1,0 +1,25 @@
+{
+  "results": [
+    {
+      "external_ref": "pcd_1",
+      "code": "NY-7KQ2M9TA",
+      "result": "held_by_order",
+      "order_number": "KHP-2026-00123"
+    },
+    {
+      "external_ref": "pcd_2",
+      "code": "NY-XH3PRW8C",
+      "result": "disabled"
+    },
+    {
+      "external_ref": null,
+      "code": "NY-ZZZZ9999",
+      "result": "not_found"
+    },
+    {
+      "external_ref": "pcd_4",
+      "code": "NY-4M8RT2WQ",
+      "result": "already_disabled"
+    }
+  ]
+}

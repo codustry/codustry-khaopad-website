@@ -14,6 +14,7 @@
 		guardUnsavedChanges,
 		type Column
 	} from '$lib/components/admin';
+	import SeoPanel from '$lib/components/admin/SeoPanel.svelte';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -40,6 +41,15 @@
 		vendor: data.product.vendor ?? '',
 		productType: data.product.productType ?? '',
 		slug: data.product.slug,
+		// Search listing (0051). English also picks up the legacy
+		// product-level value it replaces; Thai never inherits it.
+		seoTitleEn:
+			data.product.localizations['en']?.seoTitle ?? data.product.seoTitle ?? '',
+		seoDescEn:
+			data.product.localizations['en']?.seoDescription ?? data.product.seoDescription ?? '',
+		seoTitleTh: data.product.localizations['th']?.seoTitle ?? '',
+		seoDescTh: data.product.localizations['th']?.seoDescription ?? '',
+		noindex: data.product.noindex,
 		// Per-variant editable fields, keyed by variant id. Money is
 		// edited as baht strings (what the input shows), converted
 		// server-side by parseBahtToSatang.
@@ -72,6 +82,11 @@
 	let vendor = $state(seed.vendor);
 	let productType = $state(seed.productType);
 	let slug = $state(seed.slug);
+	let seoTitleEn = $state(seed.seoTitleEn);
+	let seoDescEn = $state(seed.seoDescEn);
+	let seoTitleTh = $state(seed.seoTitleTh);
+	let seoDescTh = $state(seed.seoDescTh);
+	let noindex = $state(seed.noindex);
 	let variantFields = $state(seed.variantFields);
 	let isBundle = $state(seed.isBundle);
 	let bundleComponents = $state(seed.bundleComponents);
@@ -124,6 +139,11 @@
 			vendor,
 			productType,
 			slug,
+			seoTitleEn,
+			seoDescEn,
+			seoTitleTh,
+			seoDescTh,
+			noindex,
 			Object.entries(variantFields).map(([id, f]) => [id, f.price, f.compareAt, f.sku]),
 			isBundle,
 			bundleComponents.map((c) => [c.variantId, c.quantity])
@@ -141,6 +161,11 @@
 		vendor = fresh.vendor;
 		productType = fresh.productType;
 		slug = fresh.slug;
+		seoTitleEn = fresh.seoTitleEn;
+		seoDescEn = fresh.seoDescEn;
+		seoTitleTh = fresh.seoTitleTh;
+		seoDescTh = fresh.seoDescTh;
+		noindex = fresh.noindex;
 		variantFields = fresh.variantFields;
 		isBundle = fresh.isBundle;
 		bundleComponents = fresh.bundleComponents;
@@ -406,6 +431,70 @@
 						</p>
 					</div>
 				</div>
+			</section>
+
+			<!-- ─── Search engine listing (0051) ─────────────────────
+			     Per-locale title/description overrides with a result
+			     preview, and the per-product noindex switch. -->
+			<section class="space-y-4 rounded-lg border border-border p-4" aria-labelledby="seo-heading">
+				<div>
+					<h2
+						id="seo-heading"
+						class="text-sm font-semibold uppercase tracking-wider text-muted-foreground"
+					>
+						{m.shop_seo_section()}
+					</h2>
+					<p class="mt-1 text-sm text-muted-foreground">{m.shop_seo_section_help()}</p>
+				</div>
+				<div class="grid gap-6 lg:grid-cols-2">
+					<div class="space-y-2">
+						<h3 class="text-sm font-medium">{m.shop_admin_en_section()}</h3>
+						<SeoPanel
+							locale="en"
+							bind:title={seoTitleEn}
+							bind:description={seoDescEn}
+							fallbackTitle={titleEn}
+							fallbackDescriptionMarkdown={descEn}
+							url={`${data.seoContext.origin}/en/products/${product.slug}`}
+							siteName={data.seoContext.siteName}
+							titleTemplate={data.seoContext.titleTemplate}
+							disabled={saving}
+						/>
+					</div>
+					<div class="space-y-2">
+						<h3 class="text-sm font-medium">{m.shop_admin_th_section()}</h3>
+						<SeoPanel
+							locale="th"
+							bind:title={seoTitleTh}
+							bind:description={seoDescTh}
+							fallbackTitle={titleTh || titleEn}
+							fallbackDescriptionMarkdown={titleTh ? descTh : descEn}
+							url={`${data.seoContext.origin}/th/products/${product.slug}`}
+							siteName={data.seoContext.siteName}
+							titleTemplate={data.seoContext.titleTemplate}
+							disabled={saving || !titleTh}
+						/>
+						{#if !titleTh}
+							<p class="text-sm text-muted-foreground">{m.shop_seo_th_needs_title()}</p>
+						{/if}
+					</div>
+				</div>
+				<label class="flex items-start gap-2 text-sm">
+					<input
+						type="checkbox"
+						name="noindex"
+						bind:checked={noindex}
+						disabled={saving}
+						class="mt-0.5 h-4 w-4 rounded border-input"
+						aria-describedby="noindex-help"
+					/>
+					<span>
+						<span class="font-medium">{m.shop_seo_noindex()}</span>
+						<span id="noindex-help" class="block text-sm text-muted-foreground">
+							{m.shop_seo_noindex_help()}
+						</span>
+					</span>
+				</label>
 			</section>
 
 			<!-- ─── Bundle contents (#165) ─────────────────────────

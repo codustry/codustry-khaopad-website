@@ -1,0 +1,16 @@
+{
+  "discount_id": "dsc_9f2",
+  "external_id": "prm_01JGWP",
+  "reserved": 1,
+  "redeemed": 1,
+  "released_30d": 1,
+  "discount_satang": 35000,
+  "orders": 2,
+  "by_code_status": {
+    "active": 0,
+    "used": 1,
+    "disabled": 1,
+    "expired": 0
+  },
+  "as_of": "2026-12-26T02:00:00Z"
+}
