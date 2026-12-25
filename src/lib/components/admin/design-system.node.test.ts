@@ -84,9 +84,15 @@ describe("admin design system", () => {
 
   it("routes every page through PageShell (directly or via <Page>)", () => {
     // `Page` renders PageShell + PageHeader itself (admin redesign PR1);
-    // `TaxonomyIndex` renders `Page` for categories and tags (PR2).
+    // `TaxonomyIndex` renders `Page` for categories and tags (PR2);
+    // `ProductForm` renders it for the new and edit product pages.
     const missing = shelled
-      .filter((p) => !/PageShell|<Page[\s>]|<TaxonomyIndex[\s>]/.test(read(p)))
+      .filter(
+        (p) =>
+          !/PageShell|<Page[\s>]|<TaxonomyIndex[\s>]|<ProductForm[\s>]/.test(
+            read(p),
+          ),
+      )
       .map(rel);
     expect(missing).toEqual([]);
   });
@@ -268,8 +274,6 @@ const CONFIRM_ALLOWED = new Set([
   "/admin/forms/[id]/+page.svelte",
   "/admin/navigation/+page.svelte",
   "/admin/shop/collections/[id]/+page.svelte",
-  "/admin/shop/products/[id]/+page.svelte",
-  "/admin/shop/products/+page.svelte",
   "/admin/subscribers/+page.svelte",
   "/admin/users/+page.svelte",
   "/admin/webhooks/+page.svelte",

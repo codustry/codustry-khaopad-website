@@ -34,6 +34,7 @@ export { default as ResourcePicker } from "./ResourcePicker.svelte";
 export { default as SkeletonRows } from "./SkeletonRows.svelte";
 export { default as Thumbnail } from "./Thumbnail.svelte";
 export { default as FilterChips } from "./FilterChips.svelte";
+export { default as ChipInput } from "./ChipInput.svelte";
 export type { Filter, FilterOption } from "./TableToolbar.svelte";
 export type { IndexView, SavedIndexView } from "./IndexTable.svelte";
 export type { LocaleTab, LocaleTabState } from "./LocaleTabs.svelte";
