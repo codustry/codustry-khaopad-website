@@ -4,6 +4,7 @@
 	import SeoPanel from '$lib/components/admin/SeoPanel.svelte';
 	import { Input, Label } from '$lib/components/ui';
 	import ProductForm, { type ProductFormState } from '../ProductForm.svelte';
+	import ProductSyncCard from '../ProductSyncCard.svelte';
 	import type { PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ProductFormState } = $props();
@@ -46,12 +47,16 @@
 		productTypes={data.productTypes}
 		bundleCandidates={data.bundleCandidates}
 		stockOwner={data.stockOwner}
+		sync={data.sync.linked ? data.sync : null}
 		gallery={data.gallery}
 		variantExtras={data.variantExtras}
 		formState={form}
 		extraSnapshot={() => JSON.stringify(seoFields)}
 		onDiscard={() => (seoFields = seoSeed())}
 	>
+		{#snippet syncCard()}
+			{#if data.sync.linked}<ProductSyncCard sync={data.sync} />{/if}
+		{/snippet}
 		{#snippet seo(ctx)}
 			<Card title={m.shop_seo_section()} description={m.shop_seo_section_help()}>
 				<input type="hidden" name="seo_present" value="1" />

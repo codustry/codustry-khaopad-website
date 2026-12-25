@@ -1,4 +1,9 @@
 import { error, fail, redirect } from "@sveltejs/kit";
+import { logAudit } from "$lib/server/audit";
+import {
+  loadProductSyncSettings,
+  saveProductSyncSettings,
+} from "$lib/server/connectors/product-sync/engine";
 import { canManageSettings, hasRole } from "$lib/server/auth/permissions";
 import {
   ConnectorError,
@@ -72,6 +77,9 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
       lastError: j.lastError,
       updatedAt: j.updatedAt,
     })),
+    // Product sync settings (Tonbab only): who owns price and titles.
+    productSync:
+      manifest.id === "tonbab" && d1 ? await loadProductSyncSettings(d1) : null,
     canDisconnect: hasRole(locals.user, "super_admin"),
     canPair:
       Boolean(manifest.createPairing) && hasRole(locals.user, "super_admin"),
@@ -123,6 +131,27 @@ export const actions: Actions = {
         return fail(409, { error: err.message });
       throw err;
     }
+  },
+
+  productSync: async ({ request, locals, platform, params }) => {
+    if (params.kind !== "tonbab") return fail(404, { error: "Not supported" });
+    const { env, install, user } = await loadInstall(
+      locals,
+      platform,
+      params.kind,
+    );
+    const fd = await request.formData();
+    const saved = await saveProductSyncSettings(env.DB, {
+      priceOwner: fd.get("price_owner") === "khaopad" ? "khaopad" : "tonbab",
+      syncTitleDescription: fd.get("sync_title_description") === "on",
+      hideWhenArchivedInTonbab: fd.get("hide_when_archived") === "on",
+      autoCreateDrafts: fd.get("auto_create_drafts") === "on",
+    });
+    await logAudit(env.DB, user.id, "connector.update", install.id, {
+      kind: install.kind,
+      productSync: saved,
+    });
+    return { ok: true };
   },
 
   capabilities: async ({ request, locals, platform, params }) => {

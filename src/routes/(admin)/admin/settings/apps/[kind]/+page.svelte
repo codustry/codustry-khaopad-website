@@ -46,6 +46,12 @@
 			problems: Problem[];
 			canDisconnect: boolean;
 			canPair: boolean;
+			productSync: {
+				priceOwner: 'tonbab' | 'khaopad';
+				syncTitleDescription: boolean;
+				hideWhenArchivedInTonbab: boolean;
+				autoCreateDrafts: boolean;
+			} | null;
 		};
 	} = $props();
 
@@ -232,6 +238,46 @@
 					<Button type="submit" variant="outline" size="sm">{m.admin_apps_save()}</Button>
 				</form>
 			</Card>
+
+			{#if data.productSync}
+				{@const ps = data.productSync}
+				<Card title={m.psync_settings_title()} description={m.psync_settings_help()}>
+					{#if !data.install.capabilities.includes('products.sync')}
+						<p class="text-sm text-muted-foreground">{m.psync_sync_off()}</p>
+					{/if}
+					<form
+						method="POST"
+						action="?/productSync"
+						use:enhance={enhanceWithToast({ success: m.psync_settings_saved() })}
+						class="space-y-3"
+					>
+						<fieldset class="space-y-2">
+							<legend class="text-sm font-medium">{m.psync_setting_price_owner()}</legend>
+							<label class="flex items-center gap-2 text-sm">
+								<input type="radio" name="price_owner" value="tonbab" checked={ps.priceOwner === 'tonbab'} class="size-4" />
+								{m.psync_price_owner_tonbab()}
+							</label>
+							<label class="flex items-center gap-2 text-sm">
+								<input type="radio" name="price_owner" value="khaopad" checked={ps.priceOwner === 'khaopad'} class="size-4" />
+								{m.psync_price_owner_khaopad()}
+							</label>
+						</fieldset>
+						<label class="flex items-center gap-2 text-sm">
+							<input type="checkbox" name="sync_title_description" checked={ps.syncTitleDescription} class="size-4 rounded border-border" />
+							{m.psync_setting_title()}
+						</label>
+						<label class="flex items-center gap-2 text-sm">
+							<input type="checkbox" name="hide_when_archived" checked={ps.hideWhenArchivedInTonbab} class="size-4 rounded border-border" />
+							{m.psync_setting_hide()}
+						</label>
+						<label class="flex items-center gap-2 text-sm">
+							<input type="checkbox" name="auto_create_drafts" checked={ps.autoCreateDrafts} class="size-4 rounded border-border" />
+							{m.psync_setting_auto()}
+						</label>
+						<Button type="submit" variant="outline" size="sm">{m.admin_apps_save()}</Button>
+					</form>
+				</Card>
+			{/if}
 
 			<Card title={m.admin_apps_problems()}>
 				{#snippet action()}
