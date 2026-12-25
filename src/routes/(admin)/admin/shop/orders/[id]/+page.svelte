@@ -537,8 +537,12 @@
 				payments={data.payments}
 				events={data.paymentEvents}
 				unappliedSatang={data.unappliedSatang}
+				slipsWaiting={data.slipsWaiting}
 				error={form && 'paymentError' in form ? (form.paymentError as string) : null}
 			>
+				{#if form && 'paymentRecorded' in form && form.paymentRecorded}
+					<p role="status" class="text-xs text-muted-foreground">{m.shop_record_done()}</p>
+				{/if}
 				{#if order.financialStatus === 'pending' && order.status === 'pending'}
 					<RecordPaymentForm
 						orderNumber={order.orderNumber}

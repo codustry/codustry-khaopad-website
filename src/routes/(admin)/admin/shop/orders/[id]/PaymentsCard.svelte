@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { Card } from '$lib/components/admin';
 	/**
 	 * Payment ledger for one order (0058/0059): every attempt, the money
@@ -13,6 +14,7 @@
 	import type { StatusTone } from '$lib/components/admin';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import * as m from '$lib/paraglide/messages';
+	import { parseUnappliedNote } from '$plugins/shop/unapplied-reason';
 
 	type PaymentRow = {
 		id: string;
@@ -46,12 +48,15 @@
 		events,
 		unappliedSatang,
 		error = null,
+		slipsWaiting = 0,
 		children,
 	}: {
 		payments: PaymentRow[];
 		events: EventRow[];
 		unappliedSatang: number;
 		error?: string | null;
+		/** Transfer slips of this order waiting for staff (0060). */
+		slipsWaiting?: number;
 		/** Actions for the order's payment (PR 4: "Record payment"). */
 		children?: Snippet;
 	} = $props();
@@ -101,6 +106,37 @@
 			: (STATUS_TONE[row.status] ?? 'neutral');
 	const when = (iso: string | null) =>
 		iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+	const FINANCIAL_LABEL: Record<string, () => string> = {
+		pending: m.shop_status_pending,
+		paid: m.shop_status_paid,
+		refunded: m.shop_status_refunded,
+		cancelled: m.shop_status_cancelled,
+	};
+	const satang = (v: string | undefined) =>
+		v && /^\d+$/.test(v) ? formatSatang(Number(v) as Satang) : '?';
+	/**
+	 * Unapplied notes are stored as codes (unapplied-reason.ts) and worded
+	 * here, in the admin's language. Older rows hold English text: shown as is.
+	 */
+	function unappliedText(note: string): string {
+		const parsed = parseUnappliedNote(note);
+		if (!parsed) return note;
+		const status = parsed.params.status ?? '';
+		const statusLabel = FINANCIAL_LABEL[status]?.() ?? status;
+		switch (parsed.code) {
+			case 'amount_mismatch':
+				return m.shop_ux_amount_mismatch({
+					reported: satang(parsed.params.reported),
+					total: satang(parsed.params.total),
+				});
+			case 'not_payable':
+				return m.shop_ux_not_payable({ status: statusLabel });
+			case 'second_payment':
+				return m.shop_ux_second_payment();
+			case 'slip_not_payable':
+				return m.shop_ux_slip_not_payable({ status: statusLabel });
+		}
+	}
 	// Newest first: the row staff act on is usually the latest.
 	const rows = $derived([...payments].reverse());
 </script>
@@ -113,9 +149,9 @@
 			role="alert"
 			class="flex gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm"
 		>
-			<AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+			<AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--admin-critical-text)]" aria-hidden="true" />
 			<div class="space-y-1">
-				<p class="font-medium text-destructive">
+				<p class="font-medium text-[color:var(--admin-critical-text)]">
 					{m.shop_pay_refund_due_title({ amount: formatSatang(unappliedSatang as Satang) })}
 				</p>
 				<p class="text-xs text-muted-foreground">{m.shop_pay_refund_due_body()}</p>
@@ -124,7 +160,18 @@
 	{/if}
 
 	{#if error}
-		<p role="alert" class="text-xs text-destructive">{error}</p>
+		<p role="alert" class="text-xs text-[color:var(--admin-critical-text)]">{error}</p>
+	{/if}
+
+	{#if slipsWaiting > 0}
+		<p class="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+			{m.shop_slips_order_waiting({ count: slipsWaiting })}
+			<a
+				href={resolve('/(admin)/admin/shop/payments/slips')}
+				class="ml-1 rounded-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				>{m.shop_slips_review_link()}</a
+			>
+		</p>
 	{/if}
 
 	{#if rows.length === 0}
@@ -155,7 +202,7 @@
 								</div>
 							{/if}
 							{#if row.note && row.status === 'unapplied'}
-								<div class="text-xs text-destructive">{row.note}</div>
+								<div class="text-xs text-[color:var(--admin-critical-text)]">{unappliedText(row.note)}</div>
 							{:else if row.note && row.kind === 'manual'}
 								<div class="text-xs text-muted-foreground">{row.note}</div>
 							{/if}
@@ -169,7 +216,7 @@
 							class="tabular-nums {row.status === 'succeeded'
 								? 'font-medium'
 								: row.status === 'unapplied' && !row.resolvedAt
-									? 'font-medium text-destructive'
+									? 'font-medium text-[color:var(--admin-critical-text)]'
 									: 'text-muted-foreground'}"
 						>
 							{formatSatang(row.amountSatang as Satang)}

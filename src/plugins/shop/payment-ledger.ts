@@ -444,7 +444,7 @@ export async function recordUnapplied(
   const notYet = `NOT EXISTS (SELECT 1 FROM shop_payment_transactions
       WHERE provider = ?2 AND provider_charge_id = ?3
         AND status IN ('succeeded', 'unapplied'))`;
-  await d1.batch([
+  const results = await d1.batch([
     // 1. The attempt the money landed on becomes the unapplied row.
     d1
       .prepare(
@@ -503,13 +503,19 @@ export async function recordUnapplied(
       )
       .bind(orderId, captureId, now),
   ]);
+  // Did THIS call record it? Decided by the statements' own change
+  // counts, never by matching timestamps: a replay in the same
+  // millisecond would otherwise look like a fresh record.
+  const changed = (i: number) =>
+    ((results[i]?.meta as { changes?: number } | undefined)?.changes ?? 0) > 0;
+  if (!changed(0) && !changed(1)) return null;
   const row = await d1
     .prepare(
       `SELECT id FROM shop_payment_transactions
         WHERE order_id = ?1 AND provider = ?2 AND provider_charge_id = ?3
-          AND status = 'unapplied' AND processed_at = ?4`,
+          AND status = 'unapplied'`,
     )
-    .bind(orderId, provider, captureId, now)
+    .bind(orderId, provider, captureId)
     .first<{ id: string }>();
   return row?.id ?? null;
 }

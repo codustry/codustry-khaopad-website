@@ -86,6 +86,28 @@ export const MANAGED_SECRETS: readonly SecretDef[] = [
     group: "Payments — Stripe",
   },
   {
+    key: "SLIP_VERIFY_PROVIDER",
+    label: "Slip verification service",
+    help: "Which service checks customers' transfer slips with the bank: `easyslip`, `thunder` or `slipok`. Leave unset and every slip waits for staff review. Turn uploads on under Shop → Payments.",
+    // A service name, not a credential.
+    sensitive: false,
+    group: "Payments — Slip verification",
+  },
+  {
+    key: "SLIP_VERIFY_API_KEY",
+    label: "Slip verification API key",
+    help: "API key of the service above (EasySlip / Thunder: dashboard → API key; SlipOK: branch API key). Used server-side only, never sent to the browser. Each check may be billed by the service.",
+    sensitive: true,
+    group: "Payments — Slip verification",
+  },
+  {
+    key: "SLIP_VERIFY_BRANCH_ID",
+    label: "SlipOK branch ID",
+    help: "SlipOK only: the branch ID in the API URL. Not needed for EasySlip or Thunder.",
+    sensitive: false,
+    group: "Payments — Slip verification",
+  },
+  {
     key: "TONBAB_API_KEY",
     label: "Tonbab API key",
     help: "Minted by Tonbab during pairing (Tonbab → Settings → Khao Pad sync). Authenticates future Khao Pad → Tonbab calls (catalog push, stock levels). Store-only for now — nothing reads it yet.",

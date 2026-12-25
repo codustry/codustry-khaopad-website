@@ -33,6 +33,7 @@ import {
   Boxes,
   Ticket,
   Wallet,
+  ReceiptText,
   BarChart3,
   Megaphone,
 } from "@lucide/svelte";
@@ -107,6 +108,13 @@ registerNavGroup({
       href: "/admin/shop/payments",
       label: m.shop_admin_payments,
       icon: Wallet,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // PR 5: transfer slips waiting for staff review.
+      href: "/admin/shop/payments/slips",
+      label: m.shop_slips_nav,
+      icon: ReceiptText,
       roles: ["super_admin", "admin"],
     },
     {
