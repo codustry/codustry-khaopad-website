@@ -9,12 +9,22 @@
 	import { Button, Input } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
-	import { discountErrorMessage as errorMessage, type AppliedDiscount } from '$lib/shop/discount';
+	import {
+		discountErrorMessage as errorMessage,
+		type AppliedDiscount,
+		type AutomaticDiscount
+	} from '$lib/shop/discount';
 
 	let {
 		discount,
+		automatic = null,
 		locale
-	}: { discount: AppliedDiscount | null; locale: string } = $props();
+	}: {
+		discount: AppliedDiscount | null;
+		/** An automatic discount that beats the code; the order gets only one. */
+		automatic?: AutomaticDiscount | null;
+		locale: string;
+	} = $props();
 
 	let open = $state(false);
 	let code = $state('');
@@ -68,12 +78,22 @@
 </script>
 
 <div class="text-sm" data-testid="discount-code">
+	{#if automatic}
+		<div class="mb-1 flex items-baseline justify-between gap-2" data-testid="automatic-discount">
+			<span class="font-medium">{m.shop_discount_automatic()}</span>
+			{#if automatic.amountSatang > 0}
+				<span class="tabular-nums">−{formatSatang(automatic.amountSatang as Satang, locale === 'th' ? 'th' : 'en')}</span>
+			{:else if automatic.freeShipping}
+				<span>{m.shop_discount_type_free_shipping()}</span>
+			{/if}
+		</div>
+	{/if}
 	{#if discount}
 		<!-- Two rows so it fits the narrow checkout summary: label and amount
 		     line up with the other summary rows, the code and Remove sit below. -->
 		<div class="flex items-baseline justify-between gap-2">
 			<span class="font-medium">{m.shop_discount()}</span>
-			{#if discount.ok && discount.amountSatang > 0}
+			{#if discount.ok && !automatic && discount.amountSatang > 0}
 				<span class="tabular-nums">−{formatSatang(discount.amountSatang as Satang, locale === 'th' ? 'th' : 'en')}</span>
 			{/if}
 		</div>
@@ -90,6 +110,8 @@
 		</div>
 		{#if !discount.ok}
 			<p class="mt-1 text-xs text-destructive">{errorMessage(discount.reason)}</p>
+		{:else if automatic}
+			<p class="mt-1 text-xs text-muted-foreground">{m.shop_discount_superseded()}</p>
 		{/if}
 	{:else if !open}
 		<button

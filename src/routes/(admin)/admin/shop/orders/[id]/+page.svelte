@@ -53,6 +53,7 @@
 	import PaymentsCard from './PaymentsCard.svelte';
 	import RecordPaymentForm from './RecordPaymentForm.svelte';
 	import PayLinkForm from './PayLinkForm.svelte';
+	import { payLinkHelpKind, primaryActionKind } from './order-actions';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const locale = getLocale();
@@ -232,22 +233,24 @@
 	}
 
 	const primaryAction = $derived.by<(MenuAction & { loading?: boolean }) | undefined>(() => {
-		if (isPending && data.payLink) {
-			return {
-				label: m.shop_order_copy_pay_link(),
-				icon: Link2,
-				onSelect: createAndCopyPayLink
-			};
+		switch (primaryActionKind({ canFulfil, canDeliver, payLinkOffered: isPending && !!data.payLink })) {
+			case 'fulfil':
+				return { label: m.shop_order_fulfil_items(), icon: Truck, onSelect: () => (fulfilOpen = true) };
+			case 'deliver':
+				return {
+					label: m.shop_order_mark_delivered(),
+					loading: busy,
+					onSelect: () => run('?/deliver', m.shop_order_delivered_toast())
+				};
+			case 'payLink':
+				return {
+					label: m.shop_order_copy_pay_link(),
+					icon: Link2,
+					onSelect: createAndCopyPayLink
+				};
+			default:
+				return undefined;
 		}
-		if (canFulfil)
-			return { label: m.shop_order_fulfil_items(), icon: Truck, onSelect: () => (fulfilOpen = true) };
-		if (canDeliver)
-			return {
-				label: m.shop_order_mark_delivered(),
-				loading: busy,
-				onSelect: () => run('?/deliver', m.shop_order_delivered_toast())
-			};
-		return undefined;
 	});
 
 	const secondaryActions = $derived<MenuAction[]>(
@@ -554,7 +557,11 @@
 								<MessageCircle aria-hidden="true" />{m.shop_order_share_line()}
 							</Button>
 						{/if}
-						<p class="text-xs text-muted-foreground">{m.shop_order_pay_link_help()}</p>
+						<p class="text-xs text-muted-foreground">
+							{payLinkHelpKind(order.providerName) === 'slip'
+								? m.shop_order_pay_link_help_slip()
+								: m.shop_order_pay_link_help()}
+						</p>
 					</div>
 				{:else if canRefund}
 					<div class="flex justify-end border-t border-border pt-3">
