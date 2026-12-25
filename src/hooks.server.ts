@@ -21,6 +21,7 @@ import { localeFromPathname } from "$lib/i18n";
 import { R2MediaService } from "$lib/server/media";
 import { initPlugins } from "$lib/plugins";
 import { injectAppHead } from "$lib/server/app-head";
+import { discountLinkHook } from "$lib/server/shop/discount-link";
 import { cacheControlFor } from "$lib/server/http/cache-policy";
 import {
   TURNSTILE_CSP,
@@ -517,6 +518,7 @@ export const handle = sequence(
   configurationGuardHook,
   pluginInitHook,
   paraglideLocaleHook,
+  discountLinkHook,
   authHook,
   cacheHook,
   securityHeadersHook,

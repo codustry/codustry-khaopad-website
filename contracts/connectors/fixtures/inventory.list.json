@@ -1,0 +1,24 @@
+{
+  "data": [
+    {
+      "sku": "BT-TEE-M-BLK",
+      "variant_id": "var_a1",
+      "tracked": true,
+      "on_hand": 37,
+      "reserved": 2,
+      "available": 35,
+      "updated_at": "2026-12-25T04:12:09Z"
+    },
+    {
+      "sku": "BT-JKT-L",
+      "variant_id": "var_b7",
+      "tracked": true,
+      "on_hand": 4,
+      "reserved": 1,
+      "available": 3,
+      "updated_at": "2026-12-25T04:12:09Z"
+    }
+  ],
+  "has_more": false,
+  "next_cursor": null
+}

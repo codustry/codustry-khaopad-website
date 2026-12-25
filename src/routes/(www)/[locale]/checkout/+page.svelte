@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { invalidateAll } from '$app/navigation';
 	import { onMount } from 'svelte';
+	import { countryOptions, DEFAULT_COUNTRY } from '$lib/shop/countries';
 	// Side-effect import: runs slot registrations in the STOREFRONT CLIENT
 	// bundle, not just on the server. Without it a registered slot renders
 	// during SSR, then hydration finds an empty registry and the fields
@@ -15,6 +16,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
 	import {
 		getCheckoutSlots,
 		type CheckoutContribution,
@@ -66,10 +68,10 @@
 		city: savedAddr?.city ?? '',
 		region: savedAddr?.region ?? '',
 		postalCode: savedAddr?.postalCode ?? '',
-		countryCode:
-			savedAddr?.countryCode ?? (toLocale(page.params.locale ?? 'en') === 'th' ? 'TH' : ''),
+		countryCode: savedAddr?.countryCode?.trim().toUpperCase() || DEFAULT_COUNTRY,
 		phone: savedAddr?.phone ?? '',
 	});
+	const countries = $derived(countryOptions(toLocale(page.params.locale ?? 'en')));
 	let quotes = $state<Array<{ methodId: string; label: string; amountSatang: number }>>([]);
 	let quotesLoading = $state(false);
 	let shippingMethod = $state<string | null>(null);
@@ -126,8 +128,10 @@
 	const chosenQuote = $derived(quotes.find((q) => q.methodId === shippingMethod) ?? null);
 	// Display-only: the server recomputes the authoritative total in
 	// checkout/start from its own quote of the same method id.
+	const freeShipping = $derived(data.discount?.ok === true && data.discount.freeShipping);
 	const displayTotalSatang = $derived(
-		data.totalSatang + (shipToAddress && chosenQuote ? chosenQuote.amountSatang : 0),
+		data.totalSatang +
+			(shipToAddress && chosenQuote && !freeShipping ? chosenQuote.amountSatang : 0),
 	);
 
 	// Everything a slot component receives. Declared here rather than beside
@@ -436,6 +440,7 @@
 						id="email"
 						name="email"
 						type="email"
+						autocomplete="email"
 						bind:value={email}
 						required
 						disabled={submitting}
@@ -464,43 +469,90 @@
 					<div class="grid gap-3 sm:grid-cols-2">
 						<div class="space-y-1 sm:col-span-2">
 							<Label for="ship-name">{m.shop_addr_name()}</Label>
-							<Input id="ship-name" bind:value={addr.name} disabled={submitting} />
+							<Input
+								id="ship-name"
+								bind:value={addr.name}
+								autocomplete="shipping name"
+								required
+								disabled={submitting}
+							/>
 						</div>
 						<div class="space-y-1 sm:col-span-2">
 							<Label for="ship-line1">{m.shop_addr_line1()}</Label>
-							<Input id="ship-line1" bind:value={addr.line1} disabled={submitting} />
+							<Input
+								id="ship-line1"
+								bind:value={addr.line1}
+								autocomplete="shipping address-line1"
+								required
+								disabled={submitting}
+							/>
 						</div>
 						<div class="space-y-1 sm:col-span-2">
 							<Label for="ship-line2">{m.shop_addr_line2()}</Label>
-							<Input id="ship-line2" bind:value={addr.line2} disabled={submitting} />
-						</div>
-						<div class="space-y-1">
-							<Label for="ship-city">{m.shop_addr_city()}</Label>
-							<Input id="ship-city" bind:value={addr.city} disabled={submitting} />
-						</div>
-						<div class="space-y-1">
-							<Label for="ship-region">{m.shop_addr_region()}</Label>
-							<Input id="ship-region" bind:value={addr.region} disabled={submitting} />
-						</div>
-						<div class="space-y-1">
-							<Label for="ship-postal">{m.shop_addr_postal()}</Label>
-							<Input id="ship-postal" bind:value={addr.postalCode} disabled={submitting} />
-						</div>
-						<div class="space-y-1">
-							<Label for="ship-country">{m.shop_addr_country()}</Label>
 							<Input
-								id="ship-country"
-								bind:value={addr.countryCode}
-								maxlength={2}
-								placeholder="TH"
-								onblur={refreshQuotes}
+								id="ship-line2"
+								bind:value={addr.line2}
+								autocomplete="shipping address-line2"
 								disabled={submitting}
-								class="uppercase"
 							/>
 						</div>
 						<div class="space-y-1">
+							<Label for="ship-city">{m.shop_addr_city()}</Label>
+							<Input
+								id="ship-city"
+								bind:value={addr.city}
+								autocomplete="shipping address-level2"
+								required
+								disabled={submitting}
+							/>
+						</div>
+						<div class="space-y-1">
+							<Label for="ship-region">{m.shop_addr_region()}</Label>
+							<Input
+								id="ship-region"
+								bind:value={addr.region}
+								autocomplete="shipping address-level1"
+								disabled={submitting}
+							/>
+						</div>
+						<div class="space-y-1">
+							<Label for="ship-postal">{m.shop_addr_postal()}</Label>
+							<Input
+								id="ship-postal"
+								bind:value={addr.postalCode}
+								autocomplete="shipping postal-code"
+								inputmode={addr.countryCode === 'TH' ? 'numeric' : 'text'}
+								maxlength={addr.countryCode === 'TH' ? 5 : 16}
+								required
+								disabled={submitting}
+							/>
+						</div>
+						<div class="space-y-1">
+							<Label for="ship-country">{m.shop_addr_country()}</Label>
+							<select
+								id="ship-country"
+								bind:value={addr.countryCode}
+								autocomplete="shipping country"
+								onchange={refreshQuotes}
+								required
+								disabled={submitting}
+								class="flex h-11 w-full rounded-md border border-input bg-background px-3 py-1 text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:text-sm"
+							>
+								{#each countries as c (c.code)}
+									<option value={c.code}>{c.name}</option>
+								{/each}
+							</select>
+						</div>
+						<div class="space-y-1">
 							<Label for="ship-phone">{m.shop_addr_phone()}</Label>
-							<Input id="ship-phone" bind:value={addr.phone} disabled={submitting} />
+							<Input
+								id="ship-phone"
+								type="tel"
+								inputmode="tel"
+								autocomplete="shipping tel"
+								bind:value={addr.phone}
+								disabled={submitting}
+							/>
 						</div>
 					</div>
 
@@ -521,7 +573,7 @@
 										/>
 										{q.label}
 									</span>
-									<span class="tabular-nums">{formatSatang(q.amountSatang as Satang)}</span>
+									<span class="tabular-nums">{formatSatang(q.amountSatang as Satang, locale)}</span>
 								</label>
 							{/each}
 						</fieldset>
@@ -640,7 +692,7 @@
 				<Button type="submit" disabled={submitting} class="w-full">
 					{submitting
 						? m.shop_processing()
-						: m.shop_pay_amount({ amount: formatSatang(displayTotalSatang as Satang) })}
+						: m.shop_pay_amount({ amount: formatSatang(displayTotalSatang as Satang, locale) })}
 				</Button>
 			{/if}
 		</form>
@@ -664,7 +716,7 @@
 							</div>
 						</div>
 						<div class="text-right tabular-nums">
-							{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang)}
+							{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
 						</div>
 					</li>
 				{/each}
@@ -673,16 +725,17 @@
 				<div class="flex justify-between text-muted-foreground">
 					<span>{m.shop_subtotal()}</span>
 					<span class="tabular-nums">
-						{formatSatang(data.subtotalSatang as Satang)}
+						{formatSatang(data.subtotalSatang as Satang, locale)}
 					</span>
 				</div>
+				<DiscountCodeField discount={data.discount} {locale} />
 				<div class="flex justify-between text-muted-foreground">
 					<span>{m.shop_shipping()}</span>
 					<span class="tabular-nums">
 						{#if shipToAddress && chosenQuote}
-							{formatSatang(chosenQuote.amountSatang as Satang)}
+							{formatSatang(chosenQuote.amountSatang as Satang, locale)}
 						{:else if data.shippingSatang > 0}
-							{formatSatang(data.shippingSatang as Satang)}
+							{formatSatang(data.shippingSatang as Satang, locale)}
 						{:else}
 							{m.shop_shipping_calculated_next()}
 						{/if}
@@ -691,13 +744,13 @@
 				<div class="flex justify-between text-muted-foreground">
 					<span>{m.shop_tax()}</span>
 					<span class="tabular-nums">
-						{data.taxSatang > 0 ? formatSatang(data.taxSatang as Satang) : '—'}
+						{data.taxSatang > 0 ? formatSatang(data.taxSatang as Satang, locale) : '—'}
 					</span>
 				</div>
 				<div class="flex justify-between border-t border-border pt-2 font-semibold">
 					<span>{m.shop_total()}</span>
 					<span class="tabular-nums">
-						{formatSatang(displayTotalSatang as Satang)}
+						{formatSatang(displayTotalSatang as Satang, locale)}
 					</span>
 				</div>
 			</div>

@@ -1,0 +1,422 @@
+/**
+ * Tonbab connector, Khao Pad side (connector contract §1, §6, §8).
+ *
+ * Pairing: a super admin clicks Connect; Khao Pad creates a pending
+ * connector, a scoped API key that expires in 30 minutes unless
+ * activated, a disabled `event_v1` webhook subscription carrying the
+ * outbound signing secret, and the inbound secret Tonbab signs POS
+ * pushes with. All of it goes into ONE pairing code shown once:
+ * `KPPAIR1.<base64url(JSON)>`. Regenerating revokes the previous set.
+ *
+ * Handshake: Tonbab calls `POST /api/v1/admin/connectors/{id}/activate`
+ * with the key and its webhook URL. Khao Pad validates the URL, clears
+ * the key's expiry, enables the subscription, marks the connector active
+ * and sends a signed `ping`.
+ *
+ * Stock owner: while Tonbab is paired with `inventory.sync` on, it owns
+ * stock counts for every variant with a SKU. Admin stock edits and other
+ * keys' stock writes for those SKUs are refused (see `stockOwner`).
+ *
+ * No echo: events Tonbab caused carry `origin_connector` and are never
+ * delivered to its subscription (webhooks dispatcher).
+ */
+import { drizzle } from "drizzle-orm/d1";
+import { and, desc, eq } from "drizzle-orm";
+import { logAudit } from "$lib/server/audit";
+import { apiKeys, webhookDeliveries } from "$lib/server/content/schema";
+import type { ApiKeyScope } from "$lib/api-scopes";
+import type { ContentProvider, WebhookEvent } from "$lib/server/content/types";
+import { deleteSecret, setSecret } from "$lib/server/secrets/service";
+import { deliverToWebhook } from "$lib/server/webhooks";
+import { validateWebhookUrl } from "$lib/server/webhooks/url";
+import { AdminApiError } from "$lib/server/admin-api/errors";
+import {
+  ConnectorError,
+  connectorHealth,
+  createConnector,
+  getActiveConnectorByKind,
+  getConnector,
+  patchConnector,
+} from "./service";
+import type { ConnectorRecord } from "./types";
+
+export const TONBAB_KIND = "tonbab";
+export const API_VERSION = "2026-12-25";
+export const PAIRING_TTL_MS = 30 * 60_000;
+export const PAIRING_PREFIX = "KPPAIR1.";
+
+export const TONBAB_SCOPES: ApiKeyScope[] = [
+  "orders:read",
+  "products:read",
+  "inventory:read",
+  "inventory:write",
+  "customers:read",
+  "fulfillments:write",
+];
+
+export const TONBAB_EVENTS: WebhookEvent[] = [
+  "ping",
+  "order.created",
+  "order.paid",
+  "order.cancelled",
+  "order.refunded",
+  "order.fulfilled",
+  "order.delivered",
+  "order.tax_invoice_requested",
+  "inventory.adjusted",
+  "product.updated",
+] as WebhookEvent[];
+
+/** Placeholder until Tonbab registers its URL; the subscription is disabled. */
+const PENDING_WEBHOOK_URL = "https://pending.invalid/khaopad-pairing";
+
+type Deps = { env: App.Platform["env"]; content: ContentProvider };
+
+function randomToken(prefix: string): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return (
+    prefix +
+    btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  );
+}
+
+export function encodePairingCode(payload: Record<string, unknown>): string {
+  const json = new TextEncoder().encode(JSON.stringify(payload));
+  let bin = "";
+  for (const b of json) bin += String.fromCharCode(b);
+  return (
+    PAIRING_PREFIX +
+    btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  );
+}
+
+export function decodePairingCode(
+  code: string,
+): Record<string, unknown> | null {
+  if (!code.startsWith(PAIRING_PREFIX)) return null;
+  const b64 = code
+    .slice(PAIRING_PREFIX.length)
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+  try {
+    const bin = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+    return JSON.parse(
+      new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))),
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** Revoke the key, drop the subscription, wipe the inbound secret. */
+async function releaseCredentials(
+  deps: Deps,
+  connector: ConnectorRecord,
+  actorId: string | null,
+): Promise<void> {
+  if (connector.apiKeyId) await deps.content.revokeApiKey(connector.apiKeyId);
+  if (connector.webhookId)
+    await deps.content.deleteWebhook(connector.webhookId);
+  for (const ref of connector.secretRefs) {
+    await deleteSecret(deps.env, ref).catch(() => {});
+  }
+  await patchConnector(deps.env.DB, connector.id, {
+    secretRefs: [],
+    webhookId: null,
+  });
+  await logAudit(
+    deps.env.DB,
+    actorId,
+    "connector.secret_change",
+    connector.id,
+    {
+      kind: connector.kind,
+      change: "revoked",
+    },
+  );
+}
+
+export type PairingResult = {
+  code: string;
+  connectorId: string;
+  expiresAt: string;
+};
+
+/**
+ * Create (or regenerate) a pairing code. Refused while an active or
+ * paused Tonbab connection exists: disconnect it first.
+ */
+export async function createTonbabPairing(
+  deps: Deps,
+  input: { siteUrl: string; siteName: string; actorId: string },
+  now: Date = new Date(),
+): Promise<PairingResult> {
+  const d1 = deps.env.DB;
+  const existing = await getActiveConnectorByKind(d1, TONBAB_KIND);
+  if (existing && existing.status !== "pending") {
+    throw new ConnectorError(
+      "Tonbab is already connected. Disconnect it before pairing again.",
+      "already_installed",
+    );
+  }
+  if (existing) {
+    // Regenerating: the old code must stop working at once.
+    await releaseCredentials(deps, existing, input.actorId);
+    await patchConnector(d1, existing.id, { status: "disconnected" });
+    await logAudit(d1, input.actorId, "connector.disconnect", existing.id, {
+      kind: TONBAB_KIND,
+      reason: "pairing_regenerated",
+    });
+  }
+
+  const connector = await createConnector(
+    d1,
+    { kind: TONBAB_KIND, actorId: input.actorId, status: "pending" },
+    now,
+  );
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + PAIRING_TTL_MS).toISOString();
+  const { rawKey, record } = await deps.content.createApiKey({
+    label: "Tonbab connector",
+    scopes: TONBAB_SCOPES,
+    expiresAt,
+    createdBy: input.actorId,
+  });
+  const webhookSecret = randomToken("whsec_");
+  const inboundSecret = randomToken("insec_");
+  const webhook = await deps.content.createWebhook({
+    label: "Tonbab connector",
+    url: PENDING_WEBHOOK_URL,
+    events: TONBAB_EVENTS,
+    enabled: false,
+    secret: webhookSecret,
+    format: "event_v1",
+    connectorId: connector.id,
+    createdBy: input.actorId,
+  });
+  await setSecret(
+    deps.env,
+    "TONBAB_INBOUND_SECRET",
+    inboundSecret,
+    input.actorId,
+  );
+  await patchConnector(d1, connector.id, {
+    apiKeyId: record.id,
+    webhookId: webhook.id,
+    secretRefs: ["TONBAB_INBOUND_SECRET"],
+    config: { site_url: input.siteUrl },
+  });
+  await logAudit(d1, input.actorId, "connector.secret_change", connector.id, {
+    kind: TONBAB_KIND,
+    change: "pairing_code_created",
+    apiKeyPrefix: record.prefix,
+    expiresAt,
+  });
+
+  const code = encodePairingCode({
+    v: 1,
+    kind: "khaopad.pairing",
+    site_url: input.siteUrl,
+    site_name: input.siteName,
+    connector_id: connector.id,
+    api_key: rawKey,
+    scopes: TONBAB_SCOPES,
+    webhook_secret: webhookSecret,
+    inbound_secret: inboundSecret,
+    created_at: createdAt,
+    expires_at: expiresAt,
+  });
+  return { code, connectorId: connector.id, expiresAt };
+}
+
+/** The connector a self-scoped key acts on; 404 unless the key owns it. */
+async function ownConnector(
+  d1: D1Database,
+  connectorId: string,
+  keyId: string,
+) {
+  const connector = await getConnector(d1, connectorId);
+  if (!connector || connector.apiKeyId !== keyId) {
+    throw new AdminApiError(
+      404,
+      "not_found",
+      "Connector not found for this key.",
+    );
+  }
+  if (connector.status === "disconnected") {
+    throw new AdminApiError(
+      409,
+      "conflict",
+      "This connector was disconnected. Pair again.",
+    );
+  }
+  return connector;
+}
+
+function cleanString(v: unknown, max: number): string | null {
+  return typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
+}
+
+export async function activateConnector(
+  deps: Deps & { platform?: App.Platform },
+  connectorId: string,
+  key: { id: string },
+  body: unknown,
+  opts: {
+    allowHttp?: boolean;
+    background?: (p: Promise<unknown>) => void;
+  } = {},
+) {
+  const d1 = deps.env.DB;
+  const connector = await ownConnector(d1, connectorId, key.id);
+  const b = (body && typeof body === "object" ? body : {}) as Record<
+    string,
+    unknown
+  >;
+  const rawUrl = typeof b.webhook_url === "string" ? b.webhook_url : "";
+  if (rawUrl.length > 2048) {
+    throw new AdminApiError(
+      400,
+      "invalid_request",
+      "webhook_url is too long.",
+      { field: "webhook_url" },
+    );
+  }
+  const check = validateWebhookUrl(rawUrl, { allowHttp: opts.allowHttp });
+  if (!check.ok) {
+    throw new AdminApiError(
+      400,
+      "invalid_request",
+      `webhook_url: ${check.error}`,
+      { field: "webhook_url" },
+    );
+  }
+  const t = (
+    b.tonbab && typeof b.tonbab === "object" ? b.tonbab : {}
+  ) as Record<string, unknown>;
+  const tonbab = {
+    tenant_id: cleanString(t.tenant_id, 200),
+    company_name: cleanString(t.company_name, 200),
+    channel_store_id: cleanString(t.channel_store_id, 200),
+  };
+
+  await drizzle(d1)
+    .update(apiKeys)
+    .set({ expiresAt: null })
+    .where(eq(apiKeys.id, key.id))
+    .run();
+  if (connector.webhookId) {
+    await deps.content.updateWebhook(connector.webhookId, {
+      url: rawUrl.trim(),
+      enabled: true,
+    });
+  }
+  await patchConnector(d1, connector.id, {
+    status: "active",
+    config: { ...connector.config, webhook_url: rawUrl.trim(), tonbab },
+    lastError: null,
+  });
+  await logAudit(d1, null, "connector.activate", connector.id, {
+    kind: connector.kind,
+    via: "remote",
+    company: tonbab.company_name,
+  });
+
+  if (connector.webhookId) {
+    const webhook = await deps.content.getWebhook(connector.webhookId);
+    if (webhook) {
+      const ping = deliverToWebhook(
+        deps.content,
+        webhook,
+        "ping" as WebhookEvent,
+        {
+          connector_id: connector.id,
+        },
+      );
+      if (opts.background) opts.background(ping);
+      else await ping.catch(() => {});
+    }
+  }
+
+  return {
+    connector_id: connector.id,
+    status: "active",
+    api_version: API_VERSION,
+    scopes: TONBAB_SCOPES,
+    events: TONBAB_EVENTS,
+  };
+}
+
+/** Tonbab turned the connection off on its side: show it as paused. */
+export async function deactivateConnector(
+  d1: D1Database,
+  connectorId: string,
+  key: { id: string },
+) {
+  const connector = await ownConnector(d1, connectorId, key.id);
+  if (connector.status !== "paused") {
+    await patchConnector(d1, connector.id, { status: "paused" });
+    await logAudit(d1, null, "connector.pause", connector.id, {
+      kind: connector.kind,
+      via: "remote",
+    });
+  }
+  return { connector_id: connector.id, status: "paused" };
+}
+
+export async function connectorHealthReport(
+  d1: D1Database,
+  connectorId: string,
+  key: { id: string },
+) {
+  const connector = await ownConnector(d1, connectorId, key.id);
+  const health = await connectorHealth(d1, connector);
+  const lastOut = connector.webhookId
+    ? await drizzle(d1)
+        .select({ at: webhookDeliveries.updatedAt })
+        .from(webhookDeliveries)
+        .where(
+          and(
+            eq(webhookDeliveries.webhookId, connector.webhookId),
+            eq(webhookDeliveries.status, "succeeded"),
+          ),
+        )
+        .orderBy(desc(webhookDeliveries.updatedAt))
+        .limit(1)
+        .get()
+    : null;
+  return {
+    status: connector.status,
+    last_inbound_at: connector.lastInboundAt,
+    last_outbound_at: lastOut?.at ?? connector.lastOutboundAt,
+    errors_24h: health.errors24h,
+    api_version: API_VERSION,
+  };
+}
+
+/** Disconnect hook: everything the pairing created is revoked. */
+export async function tonbabOnDisconnect(
+  deps: Deps,
+  connector: ConnectorRecord,
+) {
+  await releaseCredentials(deps, connector, null);
+}
+
+/**
+ * Who owns stock counts. When Tonbab is paired (active or paused) with
+ * `inventory.sync` on, it owns every variant that has a SKU, and
+ * Khao Pad-side edits are refused; only the connector's own key may set
+ * them. Returns null when Khao Pad owns stock.
+ */
+export async function stockOwner(d1: D1Database): Promise<{
+  connectorId: string;
+  apiKeyId: string | null;
+  name: string;
+} | null> {
+  const c = await getActiveConnectorByKind(d1, TONBAB_KIND).catch(() => null);
+  if (!c || (c.status !== "active" && c.status !== "paused")) return null;
+  if (!c.capabilities.includes("inventory.sync")) return null;
+  return { connectorId: c.id, apiKeyId: c.apiKeyId, name: "Tonbab" };
+}

@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "insufficient_scope",
+    "message": "This key needs inventory:write.",
+    "request_id": "req_01HZX9",
+    "details": {
+      "required": "inventory:write"
+    }
+  }
+}

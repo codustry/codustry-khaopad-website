@@ -1,0 +1,54 @@
+{
+  "data": [
+    {
+      "id": "prd_tee",
+      "handle": "bactrack-tee",
+      "status": "active",
+      "title": {
+        "en": "Bactrack tee",
+        "th": "เสื้อยืด Bactrack"
+      },
+      "updated_at": "2026-12-20T02:00:00Z",
+      "variants": [
+        {
+          "id": "var_a1",
+          "sku": "BT-TEE-M-BLK",
+          "barcode": "8850000000011",
+          "title": "M / Black",
+          "price_satang": 45000,
+          "compare_at_satang": null,
+          "taxable": true,
+          "requires_shipping": true,
+          "weight_grams": 220,
+          "status": "active",
+          "inventory": {
+            "tracked": true,
+            "on_hand": 37,
+            "reserved": 2,
+            "available": 35
+          }
+        },
+        {
+          "id": "var_a2",
+          "sku": "BT-TEE-L-BLK",
+          "barcode": null,
+          "title": "L / Black",
+          "price_satang": 45000,
+          "compare_at_satang": null,
+          "taxable": true,
+          "requires_shipping": true,
+          "weight_grams": 240,
+          "status": "active",
+          "inventory": {
+            "tracked": true,
+            "on_hand": 0,
+            "reserved": 0,
+            "available": 0
+          }
+        }
+      ]
+    }
+  ],
+  "has_more": false,
+  "next_cursor": null
+}

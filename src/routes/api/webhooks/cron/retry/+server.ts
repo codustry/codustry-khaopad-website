@@ -14,11 +14,16 @@ import { dbErrorMessage } from "$lib/db-error";
  *
  * Auth: CRON_SECRET in the `X-Cron-Secret` header (see docs/DEPLOYMENT.md).
  *
- * Returns: { due, attempted, succeeded, retrying, failed, dead, pruned, ms }
+ * It also drains the connector sync-job queue (connectors phase 1):
+ * due jobs run on the same retry schedule as webhook deliveries.
+ *
+ * Returns: { due, attempted, succeeded, retrying, failed, dead, pruned,
+ *            jobs: { claimed, succeeded, retrying, failed, dead, pruned }, ms }
  */
 import { error, json } from "@sveltejs/kit";
 import { hasCronSecret } from "$lib/server/http/cron-secret";
 import { retryDueDeliveries } from "$lib/server/webhooks";
+import { drainSyncJobs, type DrainResult } from "$lib/server/connectors";
 import type { RequestHandler } from "./$types";
 
 /** Deliveries attempted per call; the rest wait for the next tick. */
@@ -52,7 +57,22 @@ async function run(
       err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
-  return json({ ok: true, ...result, pruned, ms: Date.now() - startedAt });
+  let jobs: DrainResult | { error: string };
+  try {
+    jobs = await drainSyncJobs({ env, content: locals.content });
+  } catch (err) {
+    // A connector failure must never stop webhook retries.
+    const message = err instanceof Error ? dbErrorMessage(err) : String(err);
+    console.warn("[webhooks.cron] sync jobs failed:", message);
+    jobs = { error: message };
+  }
+  return json({
+    ok: true,
+    ...result,
+    pruned,
+    jobs,
+    ms: Date.now() - startedAt,
+  });
 }
 
 export const POST: RequestHandler = ({ request, platform, locals }) =>
