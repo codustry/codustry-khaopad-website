@@ -2,7 +2,7 @@
 	/**
 	 * PR 8: "Copy pay link". The server makes the link on request (admin+,
 	 * audit-logged): the customer order page carrying the order's signed
-	 * access proof, usable while the order awaits payment.
+	 * pay-link token, usable while the order awaits payment.
 	 */
 	import { enhance } from '$app/forms';
 	import { Check, Copy, Link } from '@lucide/svelte';

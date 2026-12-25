@@ -1,7 +1,8 @@
 /**
  * "Copy pay link" (PR 8): staff send the customer their order page
- * carrying the order's signed access proof — the same HMAC the
- * "placed in this browser" cookie holds, no new token scheme.
+ * carrying a signed pay-link token. It is a different HMAC from the
+ * "placed in this browser" cookie's proof, so a leaked link cannot be
+ * pasted in as the cookie once the order is paid.
  *
  *  - only admins make one, only while the order awaits payment, and
  *    each one is audit-logged;
@@ -19,9 +20,9 @@ import { D1ContentProvider } from "$lib/server/content/providers/d1";
 import {
   ORDER_ACCESS_COOKIE,
   canViewOrder,
-  orderAccessToken,
+  payLinkToken,
   payLinkAccess,
-  verifyOrderAccessToken,
+  verifyPayLinkToken,
 } from "$lib/server/shop/order-access";
 import { handleMessage } from "$lib/server/mcp/protocol";
 import type { ToolContext } from "$lib/server/mcp/tools";
@@ -154,30 +155,30 @@ async function open(href: string, cookies = jar()) {
 
 describe("tokens", () => {
   it("verifies only this order's proof, in constant time, never throwing", async () => {
-    const t = await orderAccessToken(SECRET, "KP-2026-P1");
+    const t = await payLinkToken(SECRET, "KP-2026-P1");
     expect(t).toMatch(/^[A-Za-z0-9_-]{22}$/);
-    expect(await verifyOrderAccessToken(SECRET, "KP-2026-P1", t)).toBe(true);
-    expect(await verifyOrderAccessToken(SECRET, "KP-2026-P2", t)).toBe(false);
+    expect(await verifyPayLinkToken(SECRET, "KP-2026-P1", t)).toBe(true);
+    expect(await verifyPayLinkToken(SECRET, "KP-2026-P2", t)).toBe(false);
     const flipped = (t[0] === "A" ? "B" : "A") + t.slice(1);
-    expect(await verifyOrderAccessToken(SECRET, "KP-2026-P1", flipped)).toBe(
+    expect(await verifyPayLinkToken(SECRET, "KP-2026-P1", flipped)).toBe(
       false,
     );
-    expect(await verifyOrderAccessToken(SECRET, "KP-2026-P1", t + "x")).toBe(
+    expect(await verifyPayLinkToken(SECRET, "KP-2026-P1", t + "x")).toBe(
       false,
     );
     expect(
-      await verifyOrderAccessToken(SECRET, "KP-2026-P1", "x".repeat(65)),
+      await verifyPayLinkToken(SECRET, "KP-2026-P1", "x".repeat(65)),
     ).toBe(false);
-    expect(await verifyOrderAccessToken(SECRET, "KP-2026-P1", "")).toBe(false);
-    expect(await verifyOrderAccessToken(undefined, "KP-2026-P1", t)).toBe(
+    expect(await verifyPayLinkToken(SECRET, "KP-2026-P1", "")).toBe(false);
+    expect(await verifyPayLinkToken(undefined, "KP-2026-P1", t)).toBe(
       false,
     );
     expect(
-      await verifyOrderAccessToken("another-secret", "KP-2026-P1", t),
+      await verifyPayLinkToken("another-secret", "KP-2026-P1", t),
     ).toBe(false);
   });
 
-  it("the link's token is exactly the cookie's proof (no new scheme)", async () => {
+  it("the link's token is not the cookie's proof", async () => {
     const res = await makeLink("P1");
     const token = new URL(res.payLink!).searchParams.get("access")!;
     const cookies = jar();
@@ -187,7 +188,26 @@ describe("tokens", () => {
       cookies: cookies as never,
       secret: SECRET,
     });
-    expect(cookies.store.get(ORDER_ACCESS_COOKIE)).toBe(`KP-2026-P1.${token}`);
+    const granted = cookies.store.get(ORDER_ACCESS_COOKIE)!;
+    expect(granted).toMatch(/^KP-2026-P1\.[A-Za-z0-9_-]{22}$/);
+    expect(granted).not.toBe(`KP-2026-P1.${token}`);
+  });
+
+  it("a paid order's old link cannot be pasted in as the cookie", async () => {
+    // Regression: the pay-link token used to be the cookie's HMAC, so
+    // `khaopad_order_access=<number>.<token>` opened a paid order (PII).
+    const token = await payLinkToken(SECRET, "KP-2026-PD");
+    const forged = jar();
+    forged.store.set(ORDER_ACCESS_COOKIE, `KP-2026-PD.${token}`);
+    expect(
+      await canViewOrder({
+        order: { orderNumber: "KP-2026-PD", email: "b@x.com", userId: null },
+        user: null,
+        email: null,
+        cookies: forged as never,
+        secret: SECRET,
+      }),
+    ).toBe(false);
   });
 });
 
@@ -358,7 +378,7 @@ describe("MCP get_order", () => {
 
   it("returns the pay link for a pending order to an admin with customer access", async () => {
     const o = await getOrder(ctx(), "KP-2026-P1");
-    const expected = `${ORIGIN}/en/order/KP-2026-P1?access=${await orderAccessToken(SECRET, "KP-2026-P1")}`;
+    const expected = `${ORIGIN}/en/order/KP-2026-P1?access=${await payLinkToken(SECRET, "KP-2026-P1")}`;
     expect(o.pay_link).toBe(expected);
   });
 
