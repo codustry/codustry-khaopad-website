@@ -20,6 +20,7 @@ import {
   KeyRound,
   Ruler,
   Plug,
+  Blocks,
   UserCircle,
   TrendingUp,
 } from "@lucide/svelte";
@@ -478,6 +479,14 @@ registerNavGroup({
       label: m.admin_nav_credentials,
       icon: KeyRound,
       roles: ["super_admin"],
+    },
+    {
+      // Connectors phase 1: installed connections (Tonbab, imports) with
+      // status, activity and the error inbox.
+      href: "/admin/settings/apps",
+      label: m.admin_apps_title,
+      icon: Blocks,
+      roles: ["super_admin", "admin"],
     },
     {
       // #160 Phase E — commerce-network pairing (Tonbab sync). Guide +

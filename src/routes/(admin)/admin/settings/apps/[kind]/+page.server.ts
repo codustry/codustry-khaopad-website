@@ -1,0 +1,161 @@
+import { error, fail, redirect } from "@sveltejs/kit";
+import { canManageSettings, hasRole } from "$lib/server/auth/permissions";
+import {
+  connectorHealth,
+  disconnectConnector,
+  enqueueJob,
+  getActiveConnectorByKind,
+  getConnectorManifest,
+  listJobs,
+  localized,
+  setCapabilities,
+  setPaused,
+} from "$lib/server/connectors";
+import { getLocale } from "$lib/paraglide/runtime";
+import type { Actions, PageServerLoad } from "./$types";
+
+/**
+ * /admin/settings/apps/[kind] — one connector: status, capabilities,
+ * Sync now, pause/resume, disconnect, and a summary of problems.
+ * Admins view and run it; only a super admin can disconnect.
+ */
+export const load: PageServerLoad = async ({ locals, platform, params }) => {
+  if (!locals.user) throw redirect(302, "/admin/login");
+  if (!canManageSettings(locals.user)) throw error(403, "Admins only");
+  const manifest = getConnectorManifest(params.kind);
+  if (!manifest) throw error(404, "Unknown connector");
+  const d1 = platform?.env?.DB;
+  const locale = getLocale();
+  const install = d1 ? await getActiveConnectorByKind(d1, manifest.id) : null;
+  const health = d1
+    ? await connectorHealth(d1, { id: install?.id ?? "", kind: manifest.id })
+    : { errors24h: 0, lastActivityAt: null, queued: 0 };
+  const problems =
+    d1 && install
+      ? await listJobs(d1, install.id, {
+          statuses: ["failed", "dead"],
+          limit: 5,
+        })
+      : [];
+  return {
+    manifest: {
+      kind: manifest.id,
+      name: localized(manifest.name, locale),
+      description: localized(manifest.description, locale),
+      capabilities: [...manifest.capabilities],
+      auth: manifest.auth,
+      canSyncNow: Boolean(manifest.syncNowJob),
+      setupHref: manifest.setupHref ?? null,
+      config: (manifest.config ?? []).map((f) => ({
+        key: f.key,
+        label: localized(f.label, locale),
+      })),
+    },
+    install: install && {
+      id: install.id,
+      status: install.status,
+      capabilities: install.capabilities,
+      config: install.config,
+      lastRunAt: install.lastRunAt,
+      lastInboundAt: install.lastInboundAt,
+      lastOutboundAt: install.lastOutboundAt,
+      lastError: install.lastError,
+      lastErrorAt: install.lastErrorAt,
+      createdAt: install.createdAt,
+    },
+    health,
+    problems: problems.map((j) => ({
+      id: j.id,
+      kind: j.kind,
+      status: j.status,
+      lastError: j.lastError,
+      updatedAt: j.updatedAt,
+    })),
+    canDisconnect: hasRole(locals.user, "super_admin"),
+  };
+};
+
+async function loadInstall(
+  locals: App.Locals,
+  platform: App.Platform | undefined,
+  kind: string,
+) {
+  if (!locals.user) throw redirect(302, "/admin/login");
+  if (!canManageSettings(locals.user)) throw error(403, "Admins only");
+  const env = platform?.env;
+  if (!env?.DB) throw error(503, "Platform not ready");
+  const install = await getActiveConnectorByKind(env.DB, kind);
+  if (!install) throw error(404, "Not connected");
+  return { env, install, user: locals.user };
+}
+
+export const actions: Actions = {
+  capabilities: async ({ request, locals, platform, params }) => {
+    const { env, install, user } = await loadInstall(
+      locals,
+      platform,
+      params.kind,
+    );
+    const fd = await request.formData();
+    await setCapabilities(
+      env.DB,
+      install,
+      fd.getAll("capability").map(String),
+      user.id,
+    );
+    return { ok: true };
+  },
+
+  syncNow: async ({ locals, platform, params }) => {
+    const { env, install } = await loadInstall(locals, platform, params.kind);
+    const manifest = getConnectorManifest(install.kind);
+    if (!manifest?.syncNowJob)
+      return fail(400, { error: "This connector has no manual sync." });
+    if (install.status !== "active") {
+      return fail(400, { error: "Resume the connector before syncing." });
+    }
+    const r = await enqueueJob(env.DB, {
+      connectorId: install.id,
+      kind: manifest.syncNowJob,
+      payload: { trigger: "manual" },
+      dedupeKey: "sync-now",
+    });
+    return { ok: true, deduped: r.deduped };
+  },
+
+  pause: async ({ locals, platform, params }) => {
+    const { env, install, user } = await loadInstall(
+      locals,
+      platform,
+      params.kind,
+    );
+    await setPaused(env.DB, install, true, user.id);
+    return { ok: true };
+  },
+
+  resume: async ({ locals, platform, params }) => {
+    const { env, install, user } = await loadInstall(
+      locals,
+      platform,
+      params.kind,
+    );
+    await setPaused(env.DB, install, false, user.id);
+    return { ok: true };
+  },
+
+  disconnect: async ({ locals, platform, params }) => {
+    const { env, install, user } = await loadInstall(
+      locals,
+      platform,
+      params.kind,
+    );
+    if (!hasRole(user, "super_admin"))
+      return fail(403, { error: "Super admins only" });
+    await disconnectConnector(
+      { env, content: locals.content },
+      install,
+      user.id,
+    );
+    return { ok: true };
+  },
+};
