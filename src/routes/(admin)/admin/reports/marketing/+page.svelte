@@ -75,6 +75,10 @@
 			: '—';
 </script>
 
+<svelte:head>
+	<title>{m.shop_mkt_title()} — {m.cms_app_name()}</title>
+</svelte:head>
+
 {#snippet keyCell(r: Row)}
 	{#if r.key === null}
 		<span class="text-muted-foreground">
