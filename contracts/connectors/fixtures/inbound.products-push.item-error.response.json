@@ -4,5 +4,6 @@
   "result": "error",
   "code": "SKU_CONFLICT",
   "message": "SKUs EX-A and EX-B belong to different Khao Pad products.",
-  "product_id": null
+  "product_id": null,
+  "ignored_fields": []
 }

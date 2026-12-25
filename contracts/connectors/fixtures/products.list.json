@@ -8,7 +8,12 @@
         "en": "Bactrack tee",
         "th": "เสื้อยืด Bactrack"
       },
+      "vendor": null,
+      "product_type": null,
+      "is_bundle": false,
+      "created_at": "2026-12-01T03:00:00Z",
       "updated_at": "2026-12-20T02:00:00Z",
+      "published_at": "2026-12-01T03:00:00Z",
       "images": [
         {
           "media_id": "med_tee_front",

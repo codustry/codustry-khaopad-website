@@ -272,6 +272,40 @@ describe("flush", () => {
     expect(f).toHaveBeenCalledTimes(3);
   });
 
+  it("sends the feed's catalog item id (SKU when set, else variant id) to every platform", async () => {
+    await queue("o9", snapshot(true, true));
+    // A second line whose variant has a SKU: the product feeds list it
+    // as PEN-BRASS-M, so the events must say PEN-BRASS-M too.
+    sqlite
+      .prepare(
+        `INSERT INTO shop_order_items (id, order_id, variant_id, sku_snapshot, quantity, title_snapshot,
+           price_snapshot_satang, line_subtotal_satang)
+         VALUES ('li-o9-b', 'o9', 'var_pen', 'PEN-BRASS-M', 1, 'Brass pen', 50000, 50000)`,
+      )
+      .run();
+    const f = okFetch();
+    await flushConversions({ DB: db, ...SECRETS }, { now: NOW, fetch: f });
+    const calls = f.mock.calls as unknown as Array<[string, RequestInit]>;
+    const body = (h: string) =>
+      JSON.parse(String(calls.find(([u]) => u.includes(h))![1].body));
+    const meta = body("graph.facebook.com").data[0].custom_data;
+    expect([...meta.content_ids].sort()).toEqual(["PEN-BRASS-M", "var_1"]);
+    expect(meta.contents.map((c: { id: string }) => c.id).sort()).toEqual([
+      "PEN-BRASS-M",
+      "var_1",
+    ]);
+    const ga = body("google-analytics.com").events[0].params.items;
+    expect(ga.map((i: { item_id: string }) => i.item_id).sort()).toEqual([
+      "PEN-BRASS-M",
+      "var_1",
+    ]);
+    const tt = body("business-api.tiktok.com").data[0].properties.contents;
+    expect(tt.map((c: { content_id: string }) => c.content_id).sort()).toEqual([
+      "PEN-BRASS-M",
+      "var_1",
+    ]);
+  });
+
   it("analytics-only consent: GA4 only, no hashed identifiers anywhere", async () => {
     await queue("o2", snapshot(true, false));
     const f = okFetch();

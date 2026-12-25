@@ -31,6 +31,7 @@ import {
   type OrderConsentSnapshot,
 } from "$lib/server/consent/order";
 import {
+  catalogItemId,
   pixelConfigFromSettings,
   purchaseEventId,
   satangToMajor,
@@ -164,6 +165,11 @@ export async function enqueuePurchaseConversion(
 
 // ─── Payload building (pure) ────────────────────────────────
 
+/** Catalog item id of an order line: same rule as the product feeds. */
+function itemIdOf(i: { variantId: string; sku?: string | null }): string {
+  return catalogItemId({ sku: i.sku, id: i.variantId });
+}
+
 export interface ConversionOrder {
   id: string;
   orderNumber: string;
@@ -174,6 +180,8 @@ export interface ConversionOrder {
   paidAt: string;
   items: Array<{
     variantId: string;
+    /** SKU at order time; with the variant id it gives the catalog id. */
+    sku?: string | null;
     title: string;
     priceSatang: number;
     quantity: number;
@@ -249,7 +257,7 @@ export async function buildPurchaseRequests(input: {
                 currency: order.currency,
                 value,
                 items: order.items.map((i) => ({
-                  item_id: i.variantId,
+                  item_id: itemIdOf(i),
                   item_name: i.title,
                   price: satangToMajor(i.priceSatang),
                   quantity: i.quantity,
@@ -290,9 +298,9 @@ export async function buildPurchaseRequests(input: {
             value,
             order_id: order.orderNumber,
             content_type: "product",
-            content_ids: order.items.map((i) => i.variantId),
+            content_ids: order.items.map(itemIdOf),
             contents: order.items.map((i) => ({
-              id: i.variantId,
+              id: itemIdOf(i),
               quantity: i.quantity,
               item_price: satangToMajor(i.priceSatang),
             })),
@@ -348,7 +356,7 @@ export async function buildPurchaseRequests(input: {
                 order_id: order.orderNumber,
                 content_type: "product",
                 contents: order.items.map((i) => ({
-                  content_id: i.variantId,
+                  content_id: itemIdOf(i),
                   content_name: i.title,
                   price: satangToMajor(i.priceSatang),
                   quantity: i.quantity,
@@ -429,7 +437,7 @@ async function loadOrder(
   if (!o) return null;
   const items = await d1
     .prepare(
-      `SELECT variant_id, title_snapshot, price_snapshot_satang, quantity
+      `SELECT variant_id, sku_snapshot, title_snapshot, price_snapshot_satang, quantity
          FROM shop_order_items WHERE order_id = ?1`,
     )
     .bind(orderId)
@@ -457,6 +465,7 @@ async function loadOrder(
       paidAt: String(o.paid_at ?? new Date().toISOString()),
       items: (items.results ?? []).map((i) => ({
         variantId: String(i.variant_id),
+        sku: (i.sku_snapshot as string | null) ?? null,
         title: String(i.title_snapshot ?? ""),
         priceSatang: Number(i.price_snapshot_satang),
         quantity: Number(i.quantity),

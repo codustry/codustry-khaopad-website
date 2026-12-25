@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyPixelConsent,
+  catalogItemId,
   pixelConfigFromSettings,
   pixelEvent,
   purchaseEventId,
@@ -222,5 +223,17 @@ describe("ids and CSP", () => {
     expect(meta["script-src"]).not.toContain(
       "https://www.googletagmanager.com",
     );
+  });
+});
+
+describe("catalog item id", () => {
+  it("is the SKU when set, else the variant id (the product feeds' rule)", () => {
+    expect(catalogItemId({ id: "var_pen", sku: "PEN-BRASS-M" })).toBe(
+      "PEN-BRASS-M",
+    );
+    expect(catalogItemId({ id: "var_pen", sku: null })).toBe("var_pen");
+    expect(catalogItemId({ id: "var_pen", sku: "" })).toBe("var_pen");
+    expect(catalogItemId({ id: "var_pen", sku: "  " })).toBe("var_pen");
+    expect(catalogItemId({ id: "var_pen" })).toBe("var_pen");
   });
 });

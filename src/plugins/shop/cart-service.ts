@@ -307,6 +307,7 @@ export class CartService {
       return {
         ...ci,
         variantTitle: v?.titleCached ?? "",
+        variantSku: v?.sku ?? null,
         productSlug: p?.slug ?? "",
         productTitle: p ? (enTitleByProduct.get(p.id) ?? p.slug) : "",
         currentPriceSatang: v?.priceSatang ?? ci.priceSatangAtAdd,
