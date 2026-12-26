@@ -1,6 +1,6 @@
 {
   "name": "khaopad",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "description": "Khao Pad (ข้าวผัด) — Modular CMS for Cloudflare",
   "private": true,
   "type": "module",
