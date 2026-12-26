@@ -37,6 +37,7 @@ import {
   type BrowseCollection,
 } from "$lib/server/shop/browse";
 import type { PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 const CACHE_KEY = "shop:browse:catalog:v1";
 const CACHE_TTL_SECONDS = 60;
@@ -70,6 +71,7 @@ export const load: PageServerLoad = async ({
   url,
   platform,
 }) => {
+  await requireShopEnabled(locals);
   const locale = toLocale(params.locale);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");

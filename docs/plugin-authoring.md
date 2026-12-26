@@ -190,6 +190,30 @@ Three things follow automatically once the flag is set:
    `+server.ts` endpoints do **not** run layout loads — repeat the call
    inline there.
 
+4. **Storefront routes: gate inside the file, never by URL.** The admin
+   subtree above is engine-only, so a layout guard is safe there. Public
+   routes are different: sites replace engine routes with their own
+   files (a company catalogue at `/[locale]/products` that reads its own
+   tables), and a `products/+layout.server.ts` or a hooks prefix check
+   would 404 those pages too. The engine's shop storefront therefore
+   calls the gate at the top of each load, form action and endpoint:
+
+   ```ts
+   import { requireShopEnabled } from "$lib/server/plugins/enabled";
+
+   export const load: PageServerLoad = async ({ locals, platform }) => {
+     await requireShopEnabled(locals); // 404 while the shop is off
+     // ...
+   };
+   ```
+
+   A site that replaced the file has no such line, so its page keeps
+   working with the shop off. `requireShopEnabled` reads settings through
+   `requestSettings(locals)`, which the storefront layout shares, so the
+   gate adds no settings query to a page view. `isShopEnabled(locals)`
+   is the non-throwing form for pages that only hide a shop section
+   (search, blog product cards, the sitemap).
+
 Registration itself still happens at **module load**, unchanged: it
 cannot await a D1 read, and the sidebar must not render before plugin
 groups exist. The enabled set is applied when the nav snapshot is taken

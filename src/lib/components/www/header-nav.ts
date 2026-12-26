@@ -30,3 +30,39 @@ export function headerNavItems(
     ...builtIns.filter((b) => !taken.has(sectionPath(b.href, locales))),
   ];
 }
+
+/**
+ * The built-in links the default header offers after the CMS menu.
+ * Shop only while the optional shop plugin is on (its routes 404 when
+ * off); Careers only when a feed is configured. The CMS menu itself is
+ * never filtered here: it is the operator's, and a site may have its
+ * own non-shop page at /products.
+ */
+export function builtInHeaderLinks(opts: {
+  href: (path: string) => string;
+  labels: { blog: string; shop: string; careers: string };
+  hasShop: boolean;
+  hasCareers: boolean;
+}): HeaderNavItem[] {
+  return [
+    { id: "kp-blog", href: opts.href("/blog"), label: opts.labels.blog },
+    ...(opts.hasShop
+      ? [
+          {
+            id: "kp-shop",
+            href: opts.href("/products"),
+            label: opts.labels.shop,
+          },
+        ]
+      : []),
+    ...(opts.hasCareers
+      ? [
+          {
+            id: "kp-careers",
+            href: opts.href("/careers"),
+            label: opts.labels.careers,
+          },
+        ]
+      : []),
+  ];
+}

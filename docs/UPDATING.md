@@ -418,6 +418,49 @@ ADMIN_DEFAULT_LOCALE = "en"
 Each admin can also pick a language once in Admin → Profile; that choice
 is saved on their account and wins over everything else.
 
+**Stores: check that Shop is switched on before you upgrade.** The shop is
+an optional plugin, off unless it is switched on under **Admin → Settings
+→ Features → Shop** (the `enabledPlugins` site setting). Before 5.1 only the admin
+side obeyed that switch; the storefront shop answered whether it was on or
+not. From 5.1, while Shop is off the storefront has no shop at all:
+
+- `/{locale}/products`, `/products/{slug}`, `/collections`, `/cart`,
+  `/checkout`, `/order/…`, `/lookup` and `/account`, the bare redirects
+  (`/cart`, `/checkout`, `/lookup`, `/order/…`, `/discount/{code}`), every
+  `/api/shop/*` and `/api/public/shop/*` endpoint (webhooks and the cron
+  sweep included), `/api/reviews` and the product feeds (`/feeds/…`)
+  answer **404**;
+- the default header shows no Shop link, cart or account icon, header
+  search makes no product suggestions, and search, the sitemap, IndexNow,
+  `/agents.md`, `/llms.txt`, the home page and blog product cards list no
+  products or collections;
+- no cart cookie or cart row is created.
+
+Switching Shop on brings all of it back on the next request; settings are
+read per request, so no redeploy is needed. Links you added yourself in
+Admin → Navigation are never hidden.
+
+**How to tell which kind of site you have:**
+
+- **Before upgrading (5.0):** Admin → Settings → Features. If the site
+  sells online, Shop must be on. A store whose admin sidebar has no Shop
+  group has it off and will lose its storefront shop on upgrade.
+- **After upgrading, staging or production:** `GET /api/health` now
+  reports the site type, e.g.
+  `"plugins":["shop"],"features":{"shop":true}`. The one-click updater's
+  staging health check prints this as **Site type** in the run log and
+  summary. For a store it must read `"shop":true` before you press
+  **Publish**. The staging Worker has its own database, so switch Shop on
+  in the staging admin too, then open `/en/products` and `/en/cart` on
+  staging: both must answer 200.
+
+Sites that replaced an engine shop route with their own file (a company
+catalogue at `/{locale}/products`, say) are not affected on that route:
+the check is one `await requireShopEnabled(locals)` line at the top of
+each engine shop file, never a URL rule, so a file you wrote yourself has
+no such line. If your file started as a copy of the engine's, the merge
+may add that line to it; delete it if the page must work with Shop off.
+
 ## When something goes wrong
 
 **Prepare says "Needs a developer" with conflicted files.** Check out the

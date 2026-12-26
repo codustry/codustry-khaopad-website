@@ -254,7 +254,7 @@ On an order still awaiting payment, **Copy pay link** (admin) copies the custome
 
 ## Monitoring
 
-- **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails.
+- **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails. The body also names the site type for fleet monitoring: `plugins` lists the optional plugins switched on in Settings → Features (slugs only, e.g. `["shop"]`) and `features.shop` is `true` on a site whose storefront shop is on. Both are additive; existing fields are unchanged.
 - **Logs:** `wrangler.toml` enables Workers Logs (`[observability]`), so request logs and `console` output are searchable in the Cloudflare dashboard under Workers → Logs. Lower `head_sampling_rate` to keep a fraction of requests on busy sites.
 
 ## Environments (prod/staging/dev)

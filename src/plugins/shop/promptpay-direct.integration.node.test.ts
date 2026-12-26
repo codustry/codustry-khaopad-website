@@ -29,7 +29,7 @@ const NOW = new Date().toISOString();
 
 const contentStub = {
   listWebhooksByEvent: async () => [],
-  getSettings: async () => null,
+  getSettings: async () => ({ enabledPlugins: ["shop"] }),
 } as unknown as import("$lib/server/content/types").ContentProvider;
 
 const env = () =>

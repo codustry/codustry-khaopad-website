@@ -13,6 +13,7 @@ import { loadActiveCollections } from "$lib/server/shop/browse";
 import * as m from "$lib/paraglide/messages";
 import { listingPageTitle } from "$lib/seo/title-template";
 import type { PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const load: PageServerLoad = async ({
   locals,
@@ -20,6 +21,7 @@ export const load: PageServerLoad = async ({
   url,
   platform,
 }) => {
+  await requireShopEnabled(locals);
   const locale = toLocale(params.locale);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");

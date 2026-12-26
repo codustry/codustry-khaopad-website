@@ -92,6 +92,7 @@ import {
   enqueuePurchaseConversion,
 } from "$lib/server/marketing/conversions";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 /** The checkout page (same-origin Referer, no query) for conversion APIs. */
 function checkoutPageUrl(request: Request, url: URL): string {
@@ -152,6 +153,7 @@ export const POST: RequestHandler = async ({
   locals,
   url,
 }) => {
+  await requireShopEnabled(locals);
   // Checkout creates orders and initiates charges — the highest-value
   // state change in the app, and it had no provenance check at all
   // while the lower-stakes cart routes did.

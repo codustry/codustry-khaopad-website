@@ -647,7 +647,10 @@ describe("abandoned-checkout recovery", () => {
       return cartLoad({
         platform: { env: env() },
         cookies,
-        locals: { user: null },
+        locals: {
+          user: null,
+          content: { getSettings: async () => ({ enabledPlugins: ["shop"] }) },
+        },
         depends: () => {},
         url,
       } as unknown as LoadEvent) as Promise<{
@@ -667,7 +670,12 @@ describe("abandoned-checkout recovery", () => {
           }),
           platform: { env: env() },
           cookies,
-          locals: { user: null },
+          locals: {
+            user: null,
+            content: {
+              getSettings: async () => ({ enabledPlugins: ["shop"] }),
+            },
+          },
           url: new URL("https://shop.example.com/en/cart?/restore"),
         } as unknown as RestoreEvent);
         return { result };

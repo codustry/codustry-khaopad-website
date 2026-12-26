@@ -22,8 +22,15 @@
   let {
     locale,
     variant = "inline",
+    suggest = true,
   }: {
     locale: Locale;
+    /**
+     * Product suggestions as you type (/api/public/shop/search). Off
+     * while the shop plugin is off: that endpoint 404s then, and the
+     * form still submits to the full results page.
+     */
+    suggest?: boolean;
     /**
      * `inline` sits in the desktop header row; `block` fills the phone
      * menu at 44px / 16px, so iOS does not zoom on focus (v5.1 SF-11).
@@ -49,7 +56,7 @@
     clearTimeout(debounceTimer);
     // MIN_QUERY_LENGTH server-side is 2; mirror it here to skip
     // pointless round-trips.
-    if (q.length < 2) {
+    if (!suggest || q.length < 2) {
       results = [];
       return;
     }
@@ -122,7 +129,7 @@
       ? optionId(activeIndex)
       : undefined}
     autocomplete="off"
-    placeholder={m.shop_search_placeholder()}
+    placeholder={suggest ? m.shop_search_placeholder() : m.blog_search_placeholder()}
     value={query}
     oninput={onInput}
     onkeydown={onKeydown}

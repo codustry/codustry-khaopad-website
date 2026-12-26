@@ -21,6 +21,7 @@ import { readPromptpayDirectSettings } from "$plugins/shop/promptpay-direct.serv
 import { readCodSettings } from "$plugins/shop/cod.server";
 import { availableGatewayMethods } from "$plugins/shop/beam-config.server";
 import type { PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const load: PageServerLoad = async ({
   platform,
@@ -29,6 +30,7 @@ export const load: PageServerLoad = async ({
   params,
   request,
 }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   // Read-only: a page view never creates a cart row. No cart (or one

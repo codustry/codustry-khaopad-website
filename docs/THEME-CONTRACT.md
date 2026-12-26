@@ -62,6 +62,10 @@ The layout resolves the CMS `primary` and `footer` menus (`/admin/navigation`) i
 
 To hand the menu to editors without a visible change on the day it lands, seed the CMS menu with exactly the fallback links (bare paths for custom items) so the first edit is a real edit.
 
+#### Shop switch — `hasShop` (engine 5.1, additive)
+
+`SiteHeaderProps.hasShop` is `false` while the optional shop plugin is switched off (Admin → Settings → Features). The engine's shop routes then answer 404, so a header should render no Shop link, cart or account icon. Optional: absent means `true`, so headers written before it keep working (they just keep showing their shop links). Never hide an operator's CMS menu items on this flag: a site may have its own, non-shop page at `/products`.
+
 #### Home data loader — `$lib/server/home-loader.ts` (since 1.1.0)
 
 `setChrome({ home })` replaces the homepage _markup_; `setHomeLoader(fn)` supplies its _data_, so a CMS-driven home (hero slides, logo walls, sections from a registry `single`) is server-rendered without editing the engine route.
@@ -208,6 +212,8 @@ Deployment components call `m.key_name()` like engine code does. Policy: **a key
 The engine owns every route it ships and reserves the right to add routes in future releases under its existing top-level namespaces: `/[locale]/…` public pages (`blog`, `products`, `collections`, `cart`, `checkout`, `account`, `search`, `careers`, `privacy-policy`), `/admin/*`, and `/api/*`.
 
 A deployment adding its own routes must place them where upstream will not land: pick a distinct prefix (e.g. `/[locale]/x/…` or a brand-specific path). If an add/add collision still happens — the deployment created a route and a later engine release ships the same path — **the engine's route wins** and the deployment renames its own. That rule is what keeps `git merge upstream/main` mechanical; the alternative (deployment wins) would silently mask new engine features.
+
+Optional-plugin gates follow the same file boundary. The shop storefront is switched off by a call at the top of each engine shop file (`await requireShopEnabled(locals)`, engine 5.1), never by a URL prefix or a layout above `/[locale]/products`, so a deployment that has already replaced one of those files with its own page keeps that page whether the shop plugin is on or off.
 
 ## Enforcement
 

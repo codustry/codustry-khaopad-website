@@ -18,7 +18,7 @@ let d1: D1Database;
 const NOW = "2026-12-26T10:00:00.000Z";
 
 const contentStub = {
-  getSettings: async () => ({}),
+  getSettings: async () => ({ enabledPlugins: ["shop"] }),
 } as unknown as import("$lib/server/content/types").ContentProvider;
 
 beforeEach(() => {

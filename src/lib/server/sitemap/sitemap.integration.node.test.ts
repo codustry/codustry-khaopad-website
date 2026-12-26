@@ -101,6 +101,11 @@ beforeEach(() => {
     `INSERT INTO categories (id, slug, created_at) VALUES ('c1', 'news', 'n'), ('c2', 'empty', 'n')`,
   );
   run(`INSERT INTO tags (id, slug, created_at) VALUES ('t1', 'tips', 'n')`);
+  // The shop plugin is opt-in (off by default); most of these tests
+  // describe a store, so switch it on. See "shop plugin off" below.
+  run(
+    `INSERT INTO site_settings (key, value, updated_at) VALUES ('enabledPlugins', '["shop"]', 'n')`,
+  );
 });
 
 function event(path: string, params: Record<string, string> = {}) {
@@ -229,6 +234,83 @@ describe("child sitemap", () => {
   it("unknown locale or page 404s", async () => {
     await expect(child("fr")).rejects.toMatchObject({ status: 404 });
     await expect(child("en-1")).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("shop plugin off", () => {
+  const shopOff = () =>
+    run(`DELETE FROM site_settings WHERE key = 'enabledPlugins'`);
+  const seedShop = () => {
+    product("tee", ["en", "th"], { media: "m1", updatedAt: T_NEW });
+    run(
+      `INSERT INTO shop_collections (id, slug, status, created_at, updated_at) VALUES ('k1', 'summer', 'active', ?, ?)`,
+      T_OLD,
+      T_OLD,
+    );
+    run(
+      `INSERT INTO shop_collection_localizations (collection_id, locale, title) VALUES ('k1', 'en', 'Summer')`,
+    );
+  };
+
+  it("lists no product or collection URL, and lists them again once switched on", async () => {
+    article("hello", { locales: ["en"] });
+    seedShop();
+    shopOff();
+    const off = (await child("en")).xml;
+    expect(off).toContain("/en/blog/hello");
+    expect(off).not.toContain("/products");
+    expect(off).not.toContain("/collections");
+    // The home lastmod no longer follows a (hidden) product update.
+    expect(entry(off, "https://site.example/en")).not.toContain(T_NEW);
+
+    // Switched on in Settings: next request, no redeploy.
+    run(
+      `INSERT INTO site_settings (key, value, updated_at) VALUES ('enabledPlugins', '["shop"]', 'n')`,
+    );
+    const on = (await child("en")).xml;
+    expect(on).toContain("/en/products/tee");
+    expect(on).toContain("/en/collections/summer");
+  });
+
+  it("does not page the sitemap index by a catalogue it does not list", async () => {
+    const insert = sqlite.prepare(
+      `INSERT INTO shop_products (id, slug, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?)`,
+    );
+    const loc = sqlite.prepare(
+      `INSERT INTO shop_product_localizations (product_id, locale, title) VALUES (?, 'en', 'x')`,
+    );
+    sqlite.transaction(() => {
+      for (let i = 0; i < PAGE_SIZE + 3; i++) {
+        insert.run(`p${i}`, `p${i}`, T_OLD, T_OLD);
+        loc.run(`p${i}`);
+      }
+    })();
+    shopOff();
+    const res = await (
+      indexGET as unknown as (e: unknown) => Promise<Response>
+    )(event("/sitemap.xml"));
+    expect(await res.text()).not.toContain("sitemap-en-2.xml");
+    await expect(child("en-2")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("IndexNow submits no product or collection URL", async () => {
+    article("fresh", { updatedAt: "2026-05-01T10:00:00.000Z" });
+    product("tee", ["en"], { updatedAt: "2026-05-01T10:00:00.000Z" });
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 202 }));
+    await runIndexNowSweep({
+      d1,
+      origin: "https://s.example",
+      key: "0123456789abcdef",
+      locales: ["en"],
+      shop: false,
+      fetchImpl,
+      now: new Date("2026-05-02T00:00:00.000Z"),
+    });
+    const body = JSON.parse(
+      (fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1]
+        .body as string,
+    );
+    expect(body.urlList).toEqual(["https://s.example/en/blog/fresh"]);
   });
 });
 
