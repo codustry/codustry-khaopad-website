@@ -4,9 +4,10 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { getLocale } from '$lib/paraglide/runtime';
-	import { formatDate } from '$lib/utils';
+	import { formatDate } from '$lib/i18n/format';
 	import { Avatar, Badge, Button, Card, Input, Label } from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
+	import { confirmSubmit, PageShell, PageHeader } from '$lib/components/admin';
+	import { Select, TextInput } from '$lib/components/admin/kit';
 	import { Users } from '@lucide/svelte';
 	import type { UserRole } from '$lib/server/auth/types';
 	import type { PageData } from './$types';
@@ -157,34 +158,27 @@
 				</div>
 				<div class="space-y-1.5">
 					<Label for="invite_role">{m.cms_invite_role()}</Label>
-					<select
-						id="invite_role"
-						name="role"
-						bind:value={inviteRole}
-						class="flex h-9 w-full rounded-md border border-input bg-background px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
-					>
+					<Select id="invite_role" name="role" bind:value={inviteRole}>
 						{#each INVITE_ROLES as r (r)}
 							<option value={r}>{roleLabel(r)}</option>
 						{/each}
-					</select>
+					</Select>
 				</div>
 				<Button type="submit">{m.cms_invite_generate()}</Button>
 			</form>
 
 			{#if lastInviteUrl}
-				<div class="rounded-md border border-primary/30 bg-primary/5 p-3">
-					<div class="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-						{m.cms_invite_link_ready()}
-					</div>
-					<div class="mt-2 flex items-center gap-2">
-						<input
-							type="text"
+				<div class="flex flex-col gap-[var(--admin-space-field)]">
+					<label for="invite_link" class="type-label">{m.cms_invite_link_ready()}</label>
+					<div class="flex items-center gap-2">
+						<TextInput
+							id="invite_link"
 							readonly
 							value={lastInviteUrl}
-							class="flex h-8 flex-1 rounded-md border border-input bg-background px-2 text-xs font-mono"
-							onclick={(e) => (e.currentTarget as HTMLInputElement).select()}
+							class="min-w-0 flex-1 font-mono"
+							onclick={(e: MouseEvent) => (e.currentTarget as HTMLInputElement).select()}
 						/>
-						<Button type="button" size="sm" onclick={() => copyInvite(lastInviteUrl!)}>
+						<Button type="button" variant="outline" onclick={() => copyInvite(lastInviteUrl!)}>
 							{inviteCopied ? m.cms_invite_copied() : m.cms_invite_copy()}
 						</Button>
 					</div>
@@ -192,22 +186,19 @@
 			{/if}
 
 			{#if data.invites.length > 0}
-				<div class="rounded-md border border-border">
-					<div
-						class="border-b border-border px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground"
-					>
-						{m.cms_invite_pending()}
-					</div>
+				<div class="flex flex-col gap-[var(--admin-space-field)] border-t border-border pt-4">
+					<h3 class="type-subheading">{m.cms_invite_pending()}</h3>
 					<ul class="divide-y divide-border">
 						{#each data.invites as inv (inv.id)}
 							{@const url = inv.token ? buildInviteUrl(inv.token) : null}
-							<li class="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
-								<span class="min-w-0 flex-1 truncate">
-									<span class="font-medium">{inv.email}</span>
-									<span class="ml-2 text-xs text-muted-foreground">
+							<li class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+								<!-- Wraps rather than truncating: on a phone the role and expiry were cut off. -->
+								<div class="min-w-[12rem] flex-1">
+									<div class="type-label break-all">{inv.email}</div>
+									<div class="type-help ink-subdued">
 										{roleLabel(inv.role as UserRole)} · {m.admin_users_invite_expires({ date: formatDate(inv.expiresAt, getLocale()) })}
-									</span>
-								</span>
+									</div>
+								</div>
 								<!-- The link is only shown to its creator or a super admin. -->
 								{#if url}
 									<Button
@@ -222,13 +213,7 @@
 								<form
 									method="POST"
 									action="?/revokeInvite"
-									use:enhance={({ cancel }) => {
-										if (!confirm(m.cms_invite_revoke_confirm())) {
-											cancel();
-											return;
-										}
-										return async ({ update }) => update();
-									}}
+									use:enhance={confirmSubmit({ title: m.cms_invite_revoke_confirm(), tone: 'critical' })}
 								>
 									<input type="hidden" name="id" value={inv.id} />
 									<Button type="submit" size="sm" variant="ghost" class="text-destructive">
@@ -264,9 +249,9 @@
 									<Badge variant="outline">{m.cms_user_self()}</Badge>
 								{/if}
 							</div>
-							<div class="truncate text-xs text-muted-foreground">{item.email}</div>
-							<div class="mt-1 text-xs uppercase tracking-wider text-muted-foreground">
-								{m.cms_user_joined()} <span class="normal-case">{formatDate(item.createdAt, getLocale())}</span>
+							<div class="type-help ink-subdued truncate">{item.email}</div>
+							<div class="type-help ink-subdued">
+								{m.cms_user_joined()} {formatDate(item.createdAt, getLocale())}
 							</div>
 						</div>
 
@@ -284,10 +269,11 @@
 								}}
 							>
 								<input type="hidden" name="id" value={item.id} />
-								<select
+								<Select
 									name="role"
 									bind:value={pendingRole}
-									class="h-8 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+									width="short"
+									aria-label={m.cms_invite_role()}
 								>
 									{#each ROLES as role (role)}
 										<!-- Only roles below your own can be granted (any for a super admin). -->
@@ -295,7 +281,7 @@
 											<option value={role}>{roleLabel(role)}</option>
 										{/if}
 									{/each}
-								</select>
+								</Select>
 								<Button type="submit" size="sm">{m.cms_user_role_save()}</Button>
 								<Button type="button" size="sm" variant="ghost" onclick={cancelEdit}>
 									{m.cms_cancel()}
@@ -319,13 +305,7 @@
 								<form
 									method="POST"
 									action="?/delete"
-									use:enhance={({ cancel }) => {
-										if (!confirm(m.cms_user_delete_confirm())) {
-											cancel();
-											return;
-										}
-										return async ({ update }) => update();
-									}}
+									use:enhance={confirmSubmit({ title: m.admin_delete_named_confirm({ name: item.name }), body: m.cms_user_delete_confirm(), confirmLabel: m.cms_delete(), tone: 'critical' })}
 								>
 									<input type="hidden" name="id" value={item.id} />
 									<Button type="submit" size="sm" variant="ghost" class="text-destructive">

@@ -42,6 +42,8 @@ export interface MediaService {
   delete(id: string): Promise<void>;
   /** Move a media record to a different folder, or to the root (null). */
   move(id: string, folderId: string | null): Promise<MediaRecord>;
+  /** Replace a record's alt text (null clears it). */
+  updateAltText(id: string, altText: string | null): Promise<MediaRecord>;
   getPublicUrl(r2Key: string): string;
   /**
    * Direct CDN URL for a STORED key (`MEDIA_PUBLIC_BASE_URL`), or null

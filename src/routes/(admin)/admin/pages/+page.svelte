@@ -2,6 +2,8 @@
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { localizedTitle } from '$lib/i18n/localized-title';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Button } from '$lib/components/ui';
 	import {
@@ -39,8 +41,7 @@
 			| null;
 	} = $props();
 
-	const titleOf = (p: PageRecord) =>
-		p.localizations.en?.title ?? p.localizations.th?.title ?? '(untitled)';
+	const titleOf = (p: PageRecord) => localizedTitle(p.localizations, getLocale(), p.slug);
 
 	const views = $derived<IndexView[]>([
 		{ label: m.admin_view_all(), value: '', count: data.counts.all },

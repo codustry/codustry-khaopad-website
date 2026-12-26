@@ -216,8 +216,15 @@ export function mediaSecurityHeaders(
     const safeName = (filename ?? "")
       .replace(/[^\w.\-+]/g, "_")
       .replace(/^\.+/, "");
+    // Non-ASCII names (Thai) also get the RFC 6266 `filename*` form, so
+    // the download keeps its real name; `filename` stays as the fallback.
+    const name = filename ?? "";
+    const unicode =
+      name && /[\u0080-\uffff]/.test(name)
+        ? `; filename*=UTF-8''${encodeURIComponent(name)}`
+        : "";
     headers["Content-Disposition"] = safeName
-      ? `attachment; filename="${safeName}"`
+      ? `attachment; filename="${safeName}"${unicode}`
       : "attachment";
   }
   return headers;

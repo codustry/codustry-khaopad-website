@@ -97,7 +97,7 @@
 						type="button"
 						onclick={() => remove(i)}
 						aria-label={m.admin_chip_remove({ label: tag })}
-						class="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						class="-my-2.5 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground md:my-0 md:mr-0 md:h-6 md:w-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					>
 						<X class="h-3.5 w-3.5" aria-hidden="true" />
 					</button>

@@ -18,6 +18,8 @@ deploy around it.
 - [Which runs start which](#which-runs-start-which)
 - [Updating by hand](#updating-by-hand)
 - [Migration rule for releases (expand/contract)](#migration-rule-for-releases-expandcontract)
+- [Release notes for upgraders](#release-notes-for-upgraders)
+  - [5.1](#51)
 - [When something goes wrong](#when-something-goes-wrong)
 - [Security notes](#security-notes)
 
@@ -374,6 +376,47 @@ updated by hand with a planned database restore window, not with Publish.
 
 Reviewers: a pull request that adds a file under `drizzle/` must state in
 its description which phase each statement belongs to.
+
+## Release notes for upgraders
+
+The GitHub release notes list what is new. This section lists only what
+you must do, or must know, when you move a site up to that release.
+
+### 5.1
+
+**Migration `0074_admin_locale`** adds a nullable `users.admin_locale`
+column (additive, so it follows the expand/contract rule). Apply it to the
+remote D1 **before** the new code serves traffic. One-click **Publish**
+does this for you. By hand, run `pnpm run db:migrate:remote` before
+`wrangler deploy`.
+
+**The admin now has its own language, separate from the storefront.** It
+is chosen in this order: the user's saved choice (Admin → Profile), the
+`KP_ADMIN_LOCALE` cookie (set by the admin's language toggle, scoped to
+`/admin`), the browser's `Accept-Language`, then the new optional
+`ADMIN_DEFAULT_LOCALE` var, which defaults to `th`. See
+[I18N.md](I18N.md) and [DEPLOYMENT.md](DEPLOYMENT.md).
+
+This changes what existing admins see after the upgrade:
+
+- The admin no longer reads the storefront's `PARAGLIDE_LOCALE` cookie, so
+  a language picked in the 5.0 admin is not carried over. Nobody has a
+  saved choice or a `KP_ADMIN_LOCALE` cookie yet.
+- In 5.0 the admin fell back to `DEFAULT_LOCALE` (usually `en`). In 5.1 it
+  falls back to `ADMIN_DEFAULT_LOCALE`, which is `th` when unset. An admin
+  whose browser does not ask for English or Thai first will now see Thai,
+  even on a site whose `DEFAULT_LOCALE` is `en`.
+
+**To keep the 5.0 behaviour** on an English-first site, set the fallback
+in `wrangler.toml`:
+
+```toml
+[vars]
+ADMIN_DEFAULT_LOCALE = "en"
+```
+
+Each admin can also pick a language once in Admin → Profile; that choice
+is saved on their account and wins over everything else.
 
 ## When something goes wrong
 

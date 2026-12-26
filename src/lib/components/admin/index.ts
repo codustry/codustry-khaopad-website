@@ -69,7 +69,11 @@ export type { PickerItem } from "./resource-picker";
 // from ever forming.
 
 export { DirtyState, guardUnsavedChanges } from "./dirty-state.svelte";
-export { confirmAction, type ConfirmOptions } from "./confirm.svelte";
+export {
+  confirmAction,
+  confirmSubmit,
+  type ConfirmOptions,
+} from "./confirm.svelte";
 export {
   toast,
   enhanceWithToast,

@@ -7,7 +7,17 @@
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { CheckCircle2, CircleAlert, LoaderCircle, Upload } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
-	import { Page, Card, EmptyState, FormField, TextInput, confirmAction } from '$lib/components/admin';
+	import {
+		Page,
+		Card,
+		EmptyState,
+		FormField,
+		TextInput,
+		Select,
+		confirmAction,
+		toast
+	} from '$lib/components/admin';
+	import Modal from '$lib/components/admin/Modal.svelte';
 	import type { MediaFolderRecord, MediaRecord } from '$lib/server/media/types';
 	import {
 		checkUpload,
@@ -87,6 +97,39 @@
 		return map;
 	});
 	const folderById = $derived(new Map(data.folders.map((f) => [f.id, f])));
+
+	/** Folders in tree order, indented by depth, for the move picker. */
+	const folderOptions = $derived.by(() => {
+		const out: { id: string; label: string }[] = [];
+		const walk = (parent: string | null, depth: number) => {
+			for (const f of childrenByParent.get(parent) ?? []) {
+				out.push({ id: f.id, label: `${'\u2014 '.repeat(depth)}${f.name}` });
+				walk(f.id, depth + 1);
+			}
+		};
+		walk(null, 0);
+		return out;
+	});
+
+	// Details sheet: alt text, folder (the touch alternative to drag and
+	// drop), copy ID and delete for one file.
+	let detailsOpen = $state(false);
+	let detailsItem = $state<MediaRecord | null>(null);
+	let detailsDeleteForm = $state<HTMLFormElement | null>(null);
+	function openDetails(item: MediaRecord) {
+		detailsItem = item;
+		detailsOpen = true;
+	}
+	async function deleteFromDetails() {
+		if (!detailsItem) return;
+		const ok = await confirmAction({
+			title: m.admin_delete_named_confirm({ name: detailsItem.filename }),
+			body: m.cms_media_delete_confirm(),
+			confirmLabel: m.cms_delete(),
+			tone: 'critical'
+		});
+		if (ok) detailsDeleteForm?.requestSubmit();
+	}
 
 	/** Per-file progress for the current batch. */
 	type UploadRow = { id: number; name: string; state: 'queued' | 'uploading' | 'done' | 'error'; message?: string };
@@ -525,7 +568,13 @@
 							draggable={canManage}
 							ondragstart={(e) => onDragStart(e, item.id)}
 						>
-							<div class="aspect-square bg-muted flex items-center justify-center">
+							<button
+								type="button"
+								class="aspect-square w-full bg-muted flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+								onclick={() => openDetails(item)}
+								tabindex="-1"
+								aria-hidden="true"
+							>
 								{#if isImage(item.mimeType)}
 									<img
 										src={`/api/media/${item.id}`}
@@ -536,44 +585,20 @@
 								{:else}
 									<span class="type-help text-muted-foreground p-2 text-center">{item.mimeType}</span>
 								{/if}
-							</div>
+							</button>
 							<div class="p-2 space-y-1">
 								<p class="type-caption type-medium truncate" title={item.filename}>{item.filename}</p>
 								<p class="type-help text-muted-foreground">{fmtBytes(item.size)}</p>
-								<div class="flex items-center justify-between gap-1">
-									<Button
-										type="button"
-										variant="ghost"
-										size="sm"
-										class="type-help h-11 px-2 text-muted-foreground md:h-7 md:px-1.5"
-										onclick={() => copyId(item.id)}
-										title={item.id}
-									>
-										{m.cms_media_copy_id()}
-									</Button>
-									{#if data.user?.role === 'super_admin' || data.user?.role === 'admin'}
-										<form
-											method="POST"
-											action="?/delete"
-											onsubmit={(e) => confirmDelete(e, m.cms_media_delete_confirm())}
-											use:enhance={() =>
-												async ({ result, update }) => {
-													await update();
-													if (result.type === 'success') announce(m.cms_media_deleted());
-												}}
-										>
-											<input type="hidden" name="id" value={item.id} />
-											<Button
-												type="submit"
-												variant="ghost"
-												size="sm"
-												class="type-caption h-11 px-3 text-destructive hover:text-destructive md:h-7 md:px-1.5"
-											>
-												{m.cms_delete()}
-											</Button>
-										</form>
-									{/if}
-								</div>
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									class="w-full"
+									onclick={() => openDetails(item)}
+									aria-label={m.admin_media_details_for({ name: item.filename })}
+								>
+									{m.admin_media_details()}
+								</Button>
 							</div>
 						</li>
 					{/each}
@@ -583,3 +608,96 @@
 	</div>
 	</div>
 </Page>
+
+{#if detailsItem}
+	{@const item = detailsItem}
+	<Modal bind:open={detailsOpen} title={item.filename} description={fmtBytes(item.size)}>
+		<div class="flex flex-col gap-[var(--admin-space-stack)]">
+			{#if isImage(item.mimeType)}
+				<img
+					src={`/api/media/${item.id}`}
+					alt={item.altText ?? ''}
+					class="max-h-48 w-full rounded-[var(--admin-radius-control)] bg-muted object-contain"
+				/>
+			{/if}
+			{#if canManage}
+				<form
+					id="media-details-form"
+					method="POST"
+					action="?/updateMedia"
+					class="flex flex-col gap-[var(--admin-space-stack)]"
+					use:enhance={() =>
+						async ({ result, update }) => {
+							await update();
+							if (result.type === 'success') {
+								detailsOpen = false;
+								toast.success(m.admin_media_details_saved());
+							}
+						}}
+				>
+					<input type="hidden" name="id" value={item.id} />
+					<FormField label={m.admin_media_alt_label()} help={m.admin_media_alt_help()}>
+						{#snippet control(a)}
+							<TextInput
+								id={a.id}
+								aria-describedby={a.describedBy}
+								name="alt_text"
+								value={item.altText ?? ''}
+							/>
+						{/snippet}
+					</FormField>
+					<FormField label={m.admin_media_folder_label()}>
+						{#snippet control(a)}
+							<Select id={a.id} name="folder_id" value={item.folderId ?? ''}>
+								<option value="">{m.cms_media_folder_root()}</option>
+								{#each folderOptions as opt (opt.id)}
+									<option value={opt.id}>{opt.label}</option>
+								{/each}
+							</Select>
+						{/snippet}
+					</FormField>
+				</form>
+			{:else if item.altText}
+				<p class="type-body">{item.altText}</p>
+			{/if}
+		</div>
+		{#snippet footer()}
+			<div class="flex w-full flex-wrap items-center justify-between gap-2">
+				<div class="flex flex-wrap gap-2">
+					<Button type="button" variant="ghost" onclick={() => copyId(item.id)} title={item.id}>
+						{m.cms_media_copy_id()}
+					</Button>
+					{#if data.user?.role === 'super_admin' || data.user?.role === 'admin'}
+						<Button
+							type="button"
+							variant="ghost"
+							class="text-destructive hover:text-destructive"
+							onclick={deleteFromDetails}
+						>
+							{m.cms_delete()}
+						</Button>
+					{/if}
+				</div>
+				{#if canManage}
+					<Button type="submit" form="media-details-form">{m.cms_save()}</Button>
+				{/if}
+			</div>
+		{/snippet}
+	</Modal>
+	<form
+		bind:this={detailsDeleteForm}
+		method="POST"
+		action="?/delete"
+		class="hidden"
+		use:enhance={() =>
+			async ({ result, update }) => {
+				await update();
+				if (result.type === 'success') {
+					detailsOpen = false;
+					announce(m.cms_media_deleted());
+				}
+			}}
+	>
+		<input type="hidden" name="id" value={item.id} />
+	</form>
+{/if}

@@ -6,7 +6,8 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { getLocale } from '$lib/paraglide/runtime';
-	import { formatDate } from '$lib/utils';
+	import { localizedTitle } from '$lib/i18n/localized-title';
+	import { formatDate, formatDateTime } from '$lib/i18n/format';
 	import { Button } from '$lib/components/ui';
 	import {
 		Page,
@@ -23,6 +24,7 @@
 	} from '$lib/components/admin';
 	import { BarChart3, ExternalLink, Pencil, Trash2 } from '@lucide/svelte';
 	import type { ArticleRecord } from '$lib/server/content/types';
+	import { displayStatus } from './article-status';
 
 	type Data = {
 		articles: { items: ArticleRecord[] };
@@ -54,8 +56,7 @@
 		{ label: m.status_archived(), value: 'archived', count: data.counts.archived }
 	]);
 
-	const titleOf = (a: ArticleRecord) =>
-		a.localizations.en?.title ?? a.localizations.th?.title ?? a.slug;
+	const titleOf = (a: ArticleRecord) => localizedTitle(a.localizations, getLocale(), a.slug);
 
 	// One hidden delete form per row, outside the table: the table renders
 	// twice (desktop table, phone list), and a form id must be unique.
@@ -118,7 +119,11 @@
 {/snippet}
 
 {#snippet statusCell(article: ArticleRecord)}
-	<StatusBadge domain="content" status={article.status} />
+	{@const shown = displayStatus(article)}
+	<StatusBadge domain="content" status={shown} />
+	{#if shown === 'scheduled' && article.publishedAt}
+		<span class="type-help ink-subdued block">{formatDateTime(article.publishedAt, getLocale())}</span>
+	{/if}
 {/snippet}
 
 {#snippet languagesCell(article: ArticleRecord)}

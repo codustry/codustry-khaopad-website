@@ -9,8 +9,11 @@
 	 * section shows a friendly disabled state.
 	 */
 	import { enhance } from '$app/forms';
-	import { Package, Save } from '@lucide/svelte';
+	import { Save } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
+	import Card from './Card.svelte';
+	import Section from './CardSection.svelte';
+	import Select from './Select.svelte';
 	import * as m from '$lib/paraglide/messages';
 
 	type RefKind = 'featured' | 'mentioned' | 'promoted';
@@ -55,18 +58,16 @@
 	}
 </script>
 
-<section class="space-y-4 rounded-lg border border-border p-4">
-	<div class="flex items-center gap-3">
-		<Package class="h-5 w-5 text-muted-foreground" />
-		<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-			{m.admin_related_products()}
-		</h2>
-	</div>
-
+<!--
+	A kit Card with a divided list: one row per product, the kind picker a
+	kit Select (16px text on phones, so iOS does not zoom). Save is an
+	outline button: the editor's own Save stays the page's one primary.
+-->
+<Card title={m.admin_related_products()} flush>
 	{#if productChoices.length === 0}
-		<p class="text-sm text-muted-foreground">
-			{m.admin_related_products_empty()}
-		</p>
+		<Section>
+			<p class="type-body ink-subdued">{m.admin_related_products_empty()}</p>
+		</Section>
 	{:else}
 		<form
 			method="POST"
@@ -78,7 +79,6 @@
 					submitting = false;
 				};
 			}}
-			class="space-y-3"
 		>
 			<!-- Submit one hidden input per non-'none' selection -->
 			{#each Array.from(selection.entries()) as [productId, kind] (productId)}
@@ -87,51 +87,56 @@
 				{/if}
 			{/each}
 
-			<div class="space-y-1 max-h-72 overflow-y-auto rounded border border-input p-2">
+			<ul class="divide-y divide-border border-b border-border">
 				{#each productChoices as product (product.id)}
 					{@const currentKind = selection.get(product.id) ?? 'none'}
-					<label class="flex items-center gap-3 rounded px-2 py-1.5 hover:bg-muted">
-						<span class="flex-1 truncate text-sm">
-							{product.title}
-							<code class="ml-1 text-xs text-muted-foreground">{product.slug}</code>
-						</span>
-						<select
+					{@const selectId = `related-${product.id}`}
+					<li
+						class="flex min-h-[var(--admin-row-h)] flex-wrap items-center gap-x-3 gap-y-1 px-[var(--admin-space-card)] py-2"
+					>
+						<label for={selectId} class="min-w-0 flex-1">
+							<span class="type-label block truncate">{product.title}</span>
+							<span class="type-help ink-subdued block truncate font-mono">{product.slug}</span>
+						</label>
+						<Select
+							id={selectId}
 							value={currentKind}
-							onchange={(e) =>
-								setKind(product.id, (e.target as HTMLSelectElement).value as Selection)}
-							class="rounded border border-input bg-transparent px-2 py-1 text-xs"
+							onchange={(e: Event) =>
+								setKind(product.id, (e.currentTarget as HTMLSelectElement).value as Selection)}
 							disabled={submitting}
+							class="w-40 shrink-0"
 						>
 							<option value="none">—</option>
 							<option value="featured">{m.admin_related_kind_featured()}</option>
 							<option value="mentioned">{m.admin_related_kind_mentioned()}</option>
 							<option value="promoted">{m.admin_related_kind_promoted()}</option>
-						</select>
-					</label>
+						</Select>
+					</li>
 				{/each}
-			</div>
+			</ul>
 
-			<div class="flex justify-end">
-				<Button type="submit" size="sm" disabled={submitting}>
-					<Save class="mr-2 h-3.5 w-3.5" />
-					{submitting ? m.admin_related_saving() : m.admin_related_save()}
-				</Button>
-			</div>
-
-			<p class="text-xs text-muted-foreground">
-				<strong>{m.admin_related_kind_featured()}</strong> = {m.admin_related_featured_help()} ·
-				<strong>{m.admin_related_kind_mentioned()}</strong> = {m.admin_related_mentioned_help()} ·
-				<strong>{m.admin_related_kind_promoted()}</strong> = {m.admin_related_promoted_help()}
-				{m.admin_related_cards_note()}
-			</p>
-			<p class="text-xs text-muted-foreground">
-				<!-- &lbrace;/&rbrace; entities rather than {'{'} mustaches: Svelte
-				     treats a bare { as an expression delimiter, and the entity
-				     form renders identically without a useless interpolation. -->
-				{m.admin_related_tip_before()}
-				<code>:::product&lbrace;slug=your-product&rbrace;</code>
-				{m.admin_related_tip_after()}
-			</p>
+			<Section>
+				<p class="type-help ink-subdued">
+					<strong>{m.admin_related_kind_featured()}</strong> = {m.admin_related_featured_help()} ·
+					<strong>{m.admin_related_kind_mentioned()}</strong> = {m.admin_related_mentioned_help()} ·
+					<strong>{m.admin_related_kind_promoted()}</strong> = {m.admin_related_promoted_help()}
+					{m.admin_related_cards_note()}
+				</p>
+				<p class="type-help ink-subdued">
+					<!-- &lbrace;/&rbrace; entities rather than {'{'} mustaches: Svelte
+					     treats a bare { as an expression delimiter, and the entity
+					     form renders identically without a useless interpolation. -->
+					{m.admin_related_tip_before()}
+					<code>:::product&lbrace;slug=your-product&rbrace;</code>
+					{m.admin_related_tip_after()}
+				</p>
+				<div class="flex justify-end">
+					<Button type="submit" variant="outline" disabled={submitting}>
+						<Save aria-hidden="true" />
+						{submitting ? m.admin_related_saving() : m.admin_related_save()}
+					</Button>
+				</div>
+			</Section>
 		</form>
 	{/if}
-</section>
+</Card>

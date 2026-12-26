@@ -41,7 +41,7 @@ export const GET: RequestHandler = async ({ url, locals, platform }) => {
     hasRole(locals.user, "admin")
       ? searchAdminOrders(db, q, GROUP_LIMIT)
       : Promise.resolve([]),
-    searchAdminProducts(db, q, GROUP_LIMIT),
+    searchAdminProducts(db, q, GROUP_LIMIT, locals.locale ?? "en"),
     // Best-effort: searchArticles passes advanced-looking queries
     // (quotes, parens) straight to FTS5, whose parser throws on
     // malformed syntax — a typo in the palette must not 500.

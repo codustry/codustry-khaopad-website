@@ -7,11 +7,18 @@
  * (AUDIT X9). This returns a promise instead, resolved by the
  * `ConfirmHost` the admin layout mounts once:
  *
- *   if (!(await confirmAction({ title: m.cms_delete_confirm(), tone: "critical" }))) return;
+ *   if (!(await confirmAction({ title: m.admin_delete_named_confirm({ name }), tone: "critical" }))) return;
+ *
+ * For a `<form use:enhance>`, `confirmSubmit()` wraps the same dialog as
+ * a SubmitFunction:
+ *
+ *   <form method="POST" action="?/delete" use:enhance={confirmSubmit({ title, tone: "critical" })}>
  *
  * Without a mounted host (a page rendered outside the admin layout, or a
  * unit test) it falls back to `window.confirm`, so a caller never hangs.
  */
+
+import type { SubmitFunction } from "@sveltejs/kit";
 
 export type ConfirmOptions = {
   title: string;
@@ -51,4 +58,15 @@ export function confirmAction(options: ConfirmOptions): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     confirmState.current = { ...options, resolve };
   });
+}
+
+/**
+ * A `use:enhance` submit function that asks first and cancels the submit
+ * when the dialog is dismissed. The default enhance callback (update the
+ * page, apply the result) runs after a confirmed submit.
+ */
+export function confirmSubmit(options: ConfirmOptions): SubmitFunction {
+  return async ({ cancel }) => {
+    if (!(await confirmAction(options))) cancel();
+  };
 }

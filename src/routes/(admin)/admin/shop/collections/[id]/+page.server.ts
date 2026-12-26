@@ -72,7 +72,7 @@ export const load: PageServerLoad = async ({
       .all(),
     // Same cap the index uses — the membership picker is a checkbox
     // list, not a paginated search.
-    svc.listProducts({ limit: 200 }),
+    svc.listProducts({ limit: 200, locale: locals.locale ?? "en" }),
   ]);
 
   const byLocale: Record<
@@ -114,8 +114,10 @@ export const load: PageServerLoad = async ({
   const titleById = new Map<string, string>(
     allProducts.map((p) => [p.id, p.title || p.slug]),
   );
+  const adminLocale = locals.locale ?? "en";
   for (const t of extraTitles) {
-    if (t.locale === "en" || !titleById.has(t.productId)) {
+    const current = titleById.get(t.productId);
+    if (t.locale === adminLocale || current === undefined) {
       titleById.set(t.productId, t.title);
     }
   }

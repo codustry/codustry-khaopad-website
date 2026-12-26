@@ -1,4 +1,36 @@
-export type LoginSubmitResult = { ok: true } | { ok: false; error: string };
+/**
+ * Why a sign-in failed, as a reason the page turns into a translated
+ * message. Better Auth's own `message` is English only ("Invalid email or
+ * password"), so it is never shown as is.
+ */
+export type LoginFailure =
+  "invalid" | "rate_limited" | "unverified" | "unknown";
+
+export type LoginSubmitResult =
+  { ok: true } | { ok: false; reason: LoginFailure };
+
+/** Maps a failed sign-in response (status and JSON body) to a reason. */
+export function loginFailureReason(
+  status: number,
+  body: unknown,
+): LoginFailure {
+  if (status === 429) return "rate_limited";
+  const code =
+    body && typeof body === "object" && "code" in body
+      ? Reflect.get(body, "code")
+      : undefined;
+  if (code === "EMAIL_NOT_VERIFIED") return "unverified";
+  if (
+    code === "INVALID_EMAIL_OR_PASSWORD" ||
+    code === "INVALID_EMAIL" ||
+    code === "INVALID_PASSWORD" ||
+    code === "USER_NOT_FOUND" ||
+    status === 401
+  ) {
+    return "invalid";
+  }
+  return "unknown";
+}
 
 export const submitEmailLogin = async (
   e: SubmitEvent,
@@ -13,15 +45,8 @@ export const submitEmailLogin = async (
   });
 
   if (!res.ok) {
-    const raw = await res.json();
-    const msg =
-      raw && typeof raw === "object" && "message" in raw
-        ? Reflect.get(raw, "message")
-        : undefined;
-    return {
-      ok: false,
-      error: typeof msg === "string" ? msg : "Login failed",
-    };
+    const body: unknown = await res.json().catch(() => null);
+    return { ok: false, reason: loginFailureReason(res.status, body) };
   }
 
   return { ok: true };

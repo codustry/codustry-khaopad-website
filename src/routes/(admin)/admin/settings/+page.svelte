@@ -429,7 +429,7 @@
 								? themePrimaryColor
 								: '#1f1f24'}
 							oninput={(e) => (themePrimaryColor = e.currentTarget.value)}
-							class="h-9 w-12 cursor-pointer rounded-md border border-input bg-transparent p-1"
+							class="h-11 w-12 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-1 md:h-9"
 						/>
 						<Input
 							id="theme_primary_color"
@@ -457,7 +457,7 @@
 									? themeBackgroundColor
 									: '#ffffff'}
 								oninput={(e) => (themeBackgroundColor = e.currentTarget.value)}
-								class="h-9 w-12 cursor-pointer rounded-md border border-input bg-transparent p-1"
+								class="h-11 w-12 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-1 md:h-9"
 							/>
 							<Input
 								id="theme_background_color"
@@ -478,7 +478,7 @@
 									? themeForegroundColor
 									: '#252525'}
 								oninput={(e) => (themeForegroundColor = e.currentTarget.value)}
-								class="h-9 w-12 cursor-pointer rounded-md border border-input bg-transparent p-1"
+								class="h-11 w-12 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-1 md:h-9"
 							/>
 							<Input
 								id="theme_foreground_color"
@@ -499,7 +499,7 @@
 									? themeAccentColor
 									: '#f7f7f7'}
 								oninput={(e) => (themeAccentColor = e.currentTarget.value)}
-								class="h-9 w-12 cursor-pointer rounded-md border border-input bg-transparent p-1"
+								class="h-11 w-12 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-1 md:h-9"
 							/>
 							<Input
 								id="theme_accent_color"
@@ -523,7 +523,7 @@
 							id="theme_radius"
 							name="theme_radius"
 							bind:value={themeRadius}
-							placeholder="0.625rem"
+							placeholder="10px"
 							class="font-mono"
 						/>
 						<p class="type-help text-muted-foreground">

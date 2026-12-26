@@ -2,46 +2,43 @@
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
-	import { FileText } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
-	import { PageShell, PageHeader, DataTable, StatusBadge } from '$lib/components/admin';
+	import { Page, IndexTable, Badge, EmptyState } from '$lib/components/admin/kit';
 	import type { Column } from '$lib/components/admin';
 	import type { FormRecord } from '$lib/server/content/types';
 
 	let { data }: { data: { forms: FormRecord[] } } = $props();
 
+	const fieldCount = (n: number) =>
+		n === 1
+			? m.admin_forms_field_count_one({ count: String(n) })
+			: m.admin_forms_field_count_other({ count: String(n) });
+
 	const columns: Column<FormRecord>[] = [
 		{ key: 'label', header: m.cms_forms_col_label(), cell: labelCell },
-		{ key: 'endpoint', header: m.cms_forms_col_endpoint(), cell: endpointCell },
-		{ key: 'fields', header: m.cms_forms_col_fields(), cell: fieldsCell },
 		{ key: 'status', header: m.col_status(), cell: statusCell },
+		{ key: 'fields', header: m.cms_forms_col_fields(), cell: fieldsCell },
+		{ key: 'endpoint', header: m.cms_forms_col_endpoint(), cell: endpointCell, mobile: 'hidden' }
 	];
 </script>
 
 {#snippet labelCell(f: FormRecord)}
-	<a
-		href={resolve('/(admin)/admin/forms/[id]', { id: f.id })}
-		class="rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-	>
-		{f.label}
-	</a>
+	<span class="block">{f.label}</span>
 {/snippet}
 
 {#snippet endpointCell(f: FormRecord)}
-	<span class="font-mono text-xs text-muted-foreground">/api/forms/{f.key}</span>
+	<span class="type-help ink-subdued font-mono">/api/forms/{f.key}</span>
 {/snippet}
 
 {#snippet fieldsCell(f: FormRecord)}
-	<span class="text-xs text-muted-foreground">
-		{f.fields.length}
-		{f.fields.length === 1 ? 'field' : 'fields'}
-	</span>
+	<span class="type-help ink-subdued">{fieldCount(f.fields.length)}</span>
 {/snippet}
 
 {#snippet statusCell(f: FormRecord)}
-	<StatusBadge
+	<Badge
 		status={f.enabled ? 'active' : 'archived'}
 		label={f.enabled ? m.cms_forms_enabled() : m.cms_forms_disabled()}
+		tone={f.enabled ? 'success' : 'neutral'}
 	/>
 {/snippet}
 
@@ -49,23 +46,26 @@
 	<title>{m.cms_forms()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader title={m.cms_forms()} description={m.cms_forms_help()} icon={FileText}>
-		{#snippet actions()}
-			<Button href={resolve('/(admin)/admin/forms/new')}>
-				{m.cms_forms_new()}
-			</Button>
-		{/snippet}
-	</PageHeader>
-
-	<DataTable
-		columns={columns}
+<Page
+	width="wide"
+	title={m.cms_forms()}
+	description={m.cms_forms_help()}
+	primaryAction={{ label: m.cms_forms_new(), href: resolve('/(admin)/admin/forms/new') }}
+>
+	<IndexTable
+		caption={m.cms_forms()}
+		{columns}
 		rows={data.forms}
 		getKey={(f) => f.id}
-		caption={m.cms_forms()}
+		rowHref={(f) => resolve('/(admin)/admin/forms/[id]', { id: f.id })}
+		search={false}
 	>
 		{#snippet empty()}
-			<p class="text-sm text-muted-foreground">{m.cms_forms_empty()}</p>
+			<EmptyState class="border-0" title={m.cms_forms()} description={m.cms_forms_empty()}>
+				{#snippet action()}
+					<Button href={resolve('/(admin)/admin/forms/new')}>{m.cms_forms_new()}</Button>
+				{/snippet}
+			</EmptyState>
 		{/snippet}
-	</DataTable>
-</PageShell>
+	</IndexTable>
+</Page>

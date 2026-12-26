@@ -48,7 +48,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
   if (!env) throw error(503, "Platform not ready");
   const db = drizzle(env.DB);
   const [collections, facets] = await Promise.all([
-    listCollectionOptions(db),
+    listCollectionOptions(db, locals.locale ?? "en"),
     db
       .select({
         vendor: shopProducts.vendor,

@@ -86,7 +86,7 @@
 		<p class="text-[13px] leading-[18px] text-muted-foreground">{help}</p>
 	{/if}
 	<details class="text-[13px]">
-		<summary class="cursor-pointer text-muted-foreground hover:text-foreground">
+		<summary class="flex min-h-11 cursor-pointer items-center text-muted-foreground hover:text-foreground md:min-h-0">
 			{m.admin_media_field_id()}
 		</summary>
 		<input

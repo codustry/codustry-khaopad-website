@@ -4,7 +4,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Badge, Button } from '$lib/components/ui';
-	import { PageShell, PageHeader, StatusBadge, type StatusTone } from '$lib/components/admin';
+	import { confirmSubmit, PageShell, PageHeader, StatusBadge, type StatusTone } from '$lib/components/admin';
 	import { MessageSquare } from '@lucide/svelte';
 	import { maskEmail } from '$lib/comments/mask';
 	import type { CommentRecord, CommentStatus } from '$lib/server/content/types';
@@ -144,13 +144,7 @@
 								<form
 									method="POST"
 									action="?/delete"
-									use:enhance={({ cancel }) => {
-										if (!confirm(m.cms_delete_confirm())) {
-											cancel();
-											return;
-										}
-										return async ({ update }) => update();
-									}}
+									use:enhance={confirmSubmit({ title: m.admin_delete_comment_confirm(), body: m.admin_delete_cannot_undo(), confirmLabel: m.cms_delete(), tone: 'critical' })}
 								>
 									<input type="hidden" name="id" value={c.id} />
 									<Button type="submit" variant="destructive" size="sm">

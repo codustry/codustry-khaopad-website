@@ -13,9 +13,19 @@
  *    Auth would need a live D1 and a real mail round-trip, so what is
  *    checked is that the option is set and not silently dropped.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+
+// The mail itself is the observable difference between the two paths:
+// a known address gets one, an unknown one does not. Stand in for the
+// Resend call and count.
+const sendResetPasswordEmail = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("$lib/server/auth/reset-email", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  sendResetPasswordEmail,
+}));
+
 import { actions } from "./+page.server";
 
 const repoRoot = join(import.meta.dirname, "../../../../..");
@@ -36,20 +46,48 @@ const resetRouteSource = readFileSync(
   "utf8",
 );
 
+const KNOWN_EMAIL = "local@dev.test";
+
 /**
- * Drive the action with a platform whose D1 answers as if the email were
- * known or unknown. The distinction lives inside Better Auth's endpoint,
- * which we stand in for by making the whole handler call a no-op — what
- * is under test is whether the ACTION's own reply varies.
+ * Drive the action, and Better Auth behind it, with a fake D1 that knows
+ * one account: KNOWN_EMAIL. Drizzle reads rows through `raw()` (arrays
+ * in column order), so the user lookup answers with that account's row
+ * for KNOWN_EMAIL and with no rows for anything else; an
+ * `insert … returning` echoes its values back. Writes (the reset
+ * throttles) report one changed row, or none when `ipAllowed` is false.
  */
 async function runAction(email: string, opts: { ipAllowed?: boolean } = {}) {
+  const userRow = [
+    "user_known",
+    "Local Admin",
+    KNOWN_EMAIL,
+    1,
+    null,
+    "admin",
+    null,
+    "2026-01-01T00:00:00.000Z",
+    "2026-01-01T00:00:00.000Z",
+  ];
   const db = {
-    prepare() {
+    prepare(sql: string) {
       return {
-        bind() {
+        bind(...args: unknown[]) {
           return {
             async run() {
               return { meta: { changes: opts.ipAllowed === false ? 0 : 1 } };
+            },
+            async raw() {
+              if (/from "users"/.test(sql))
+                return args.includes(KNOWN_EMAIL) ? [userRow] : [];
+              if (/^insert\b/i.test(sql) && /\breturning\b/i.test(sql))
+                return [args];
+              return [];
+            },
+            async all() {
+              return { results: [] };
+            },
+            async first() {
+              return null;
             },
           };
         },
@@ -79,21 +117,38 @@ async function runAction(email: string, opts: { ipAllowed?: boolean } = {}) {
 }
 
 describe("forgot-password — no account enumeration", () => {
+  let errors: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    sendResetPasswordEmail.mockClear();
+    errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("answers identically for a known and an unknown address", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const known = await runAction("local@dev.test");
+    const known = await runAction(KNOWN_EMAIL);
+    // The known path really ran: Better Auth found the account and the
+    // reset mail went out. Without this, two crashed lookups would also
+    // compare equal.
+    expect(sendResetPasswordEmail).toHaveBeenCalledTimes(1);
     const unknown = await runAction("definitely-not-a-user@example.com");
+    expect(sendResetPasswordEmail).toHaveBeenCalledTimes(1);
+    // Neither lookup failed inside Better Auth.
+    expect(errors).not.toHaveBeenCalled();
     // Byte-identical replies: any difference is a membership oracle for
     // the admin panel.
     expect(known).toEqual(unknown);
     expect(JSON.stringify(known)).toBe(JSON.stringify(unknown));
-    vi.restoreAllMocks();
   });
 
   it("answers the same when the per-IP throttle refuses", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const allowed = await runAction("local@dev.test");
-    const throttled = await runAction("local@dev.test", { ipAllowed: false });
+    const allowed = await runAction(KNOWN_EMAIL);
+    const throttled = await runAction(KNOWN_EMAIL, { ipAllowed: false });
+    // The throttled call stopped before Better Auth: only the first sent.
+    expect(sendResetPasswordEmail).toHaveBeenCalledTimes(1);
     // A throttled reply must not reveal that this address is real and
     // was reset today — worse than the plain existence leak.
     expect(throttled).toEqual(allowed);

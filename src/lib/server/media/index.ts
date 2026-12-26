@@ -10,6 +10,7 @@ import type {
   MediaFolderRecord,
 } from "./types";
 import { buildMediaKey, cdnUrlForKey } from "./keys";
+import { asciiFilename } from "./filename";
 
 export interface R2MediaServiceOptions {
   /** `MEDIA_KEY_PREFIX` — prepended to NEW object keys only. */
@@ -68,7 +69,12 @@ export class R2MediaService implements MediaService {
 
   async upload(input: MediaUploadInput): Promise<MediaRecord> {
     const id = nanoid();
-    const r2Key = buildMediaKey(this.options.keyPrefix, id, input.filename);
+    // The key uses an ASCII name; the row keeps the readable one.
+    const r2Key = buildMediaKey(
+      this.options.keyPrefix,
+      id,
+      asciiFilename(input.filename),
+    );
 
     // Upload to R2
     await this.bucket.put(r2Key, input.data, {
@@ -107,6 +113,18 @@ export class R2MediaService implements MediaService {
     await this.db
       .update(schema.media)
       .set({ folderId })
+      .where(eq(schema.media.id, id));
+    this.onMediaChanged?.();
+    return (await this.get(id))!;
+  }
+
+  async updateAltText(
+    id: string,
+    altText: string | null,
+  ): Promise<MediaRecord> {
+    await this.db
+      .update(schema.media)
+      .set({ altText })
       .where(eq(schema.media.id, id));
     this.onMediaChanged?.();
     return (await this.get(id))!;

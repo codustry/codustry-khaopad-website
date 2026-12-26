@@ -8,6 +8,8 @@
 
 	const FORM_ID = 'article-form';
 	let saving = $state(false);
+	// Follows the status select: Save draft / Publish / Schedule.
+	let submitLabel = $state(m.cms_save_draft());
 </script>
 
 <svelte:head>
@@ -23,7 +25,7 @@
 	backHref={resolve('/(admin)/admin/articles')}
 	backLabel={m.cms_articles()}
 	primaryAction={{
-		label: m.cms_save_draft(),
+		label: submitLabel,
 		form: FORM_ID,
 		loading: saving,
 		loadingLabel: m.admin_saving(),
@@ -32,8 +34,8 @@
 	<ArticleForm
 		id={FORM_ID}
 		bind:saving
+		bind:resolvedSubmitLabel={submitLabel}
 		formState={form}
-		submitLabel={m.cms_save_draft()}
 		categories={data.categories}
 		tags={data.tags}
 	/>

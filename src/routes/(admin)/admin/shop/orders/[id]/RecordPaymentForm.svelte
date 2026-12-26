@@ -9,7 +9,9 @@
 	import { invalidateAll } from '$app/navigation';
 	import { Banknote } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { parseBahtToSatang } from '$plugins/shop/money';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatMoney } from '$lib/i18n/format';
 	import * as m from '$lib/paraglide/messages';
 	import { confirmAction } from '$lib/components/admin/confirm.svelte';
 
@@ -37,13 +39,19 @@
 		['cash', m.shop_pay_method_cash],
 		['other', m.shop_pay_method_other],
 	]);
-	const totalLabel = $derived(formatSatang(totalSatang as Satang, 'th'));
+	const totalLabel = $derived(formatMoney(totalSatang, getLocale()));
 
 	let formEl = $state<HTMLFormElement | null>(null);
 	let confirmed = false;
 	async function askThenSubmit() {
+		// Confirm the amount the admin typed, not the order total: if they
+		// differ the server refuses, and the dialog must not claim otherwise.
+		const typed = String(new FormData(formEl ?? undefined).get('amount') ?? '').trim();
+		const typedSatang = parseBahtToSatang(typed.replace(/,/g, ''));
+		const amount =
+			typedSatang !== null ? formatMoney(typedSatang, getLocale()) : typed || totalLabel;
 		const ok = await confirmAction({
-			title: m.shop_record_confirm({ amount: totalLabel, number: orderNumber }),
+			title: m.shop_record_confirm({ amount, number: orderNumber }),
 			body: m.shop_record_help(),
 			confirmLabel: m.shop_record_submit(),
 		});
@@ -84,7 +92,7 @@
 				}
 			};
 		}}
-		class="mt-3 space-y-3 rounded-md border border-input bg-muted/30 p-3"
+		class="mt-3 space-y-3 border-t border-border pt-3"
 	>
 		<input type="hidden" name="nonce" value={nonce} />
 		<p class="type-help text-muted-foreground">{m.shop_record_help()}</p>

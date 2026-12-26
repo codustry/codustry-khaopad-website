@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
-	import { submitEmailLogin } from './login-submit';
+	import { submitEmailLogin, type LoginFailure } from './login-submit';
 	import { Button, Input, Label, Card, CardContent } from '$lib/components/ui';
 	import { ArrowRight, Sparkles } from '@lucide/svelte';
 
@@ -13,6 +13,13 @@
 	let error = $state('');
 	let loading = $state(false);
 
+	const FAILURE_MESSAGE: Record<LoginFailure, () => string> = {
+		invalid: m.admin_login_error_invalid,
+		rate_limited: m.cms_rate_limited,
+		unverified: m.admin_login_error_unverified,
+		unknown: m.admin_login_error_unknown
+	};
+
 	// @ts-expect-error Svelte parser rejects `e: SubmitEvent`; `e` is the form submit event
 	async function handleLogin(e) {
 		if (!(e instanceof SubmitEvent)) return;
@@ -22,12 +29,12 @@
 		try {
 			const result = await submitEmailLogin(e, { email, password });
 			if (!result.ok) {
-				error = result.error;
+				error = FAILURE_MESSAGE[result.reason]();
 				return;
 			}
 			window.location.href = data.next ?? '/admin/dashboard';
 		} catch {
-			error = 'Something went wrong';
+			error = m.admin_login_error_unknown();
 		} finally {
 			loading = false;
 		}
@@ -137,7 +144,7 @@
 						<Label for="password">{m.cms_password()}</Label>
 						<a
 							href={resolve('/(admin)/admin/forgot-password')}
-							class="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+							class="type-help ink-subdued -my-3 inline-flex min-h-11 items-center underline-offset-4 hover:text-foreground hover:underline md:my-0 md:min-h-0"
 						>
 							{m.cms_forgot_password_link()}
 						</a>

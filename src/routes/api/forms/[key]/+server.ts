@@ -5,6 +5,8 @@ import {
   RATE_LIMIT_MAX_PER_WINDOW,
   RATE_LIMIT_WINDOW_SECONDS,
   requestIpHash,
+  submissionLocale,
+  successMessageFor,
   validateSubmission,
 } from "$lib/server/forms";
 import { TURNSTILE_FIELD, verifyTurnstile } from "$lib/server/turnstile";
@@ -148,7 +150,14 @@ export const POST: RequestHandler = async ({
     {
       ok: true,
       id: submission.id,
-      message: form.successMessages.en ?? "Thanks — we'll be in touch.",
+      message: successMessageFor(
+        form.successMessages,
+        submissionLocale(
+          payload,
+          request.headers.get("referer"),
+          locals.locale,
+        ),
+      ),
     },
     { status: 201 },
   );
