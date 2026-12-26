@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
-	import { PageShell, PageHeader } from '$lib/components/admin';
+	import { Page } from '$lib/components/admin/kit';
 	import FormEditor from '../FormEditor.svelte';
 
 	let { form } = $props();
@@ -12,13 +12,11 @@
 	<title>{m.cms_forms_new()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="form">
-	<PageHeader
-		title={m.cms_forms_new()}
-		breadcrumbs={[
-			{ label: m.cms_forms(), href: resolve('/(admin)/admin/forms') },
-			{ label: m.cms_forms_new() },
-		]}
-	/>
-	<FormEditor formState={form} action="" submitLabel={m.cms_forms_create()} />
-</PageShell>
+<Page
+	title={m.cms_forms_new()}
+	width="form"
+	backHref={resolve('/(admin)/admin/forms')}
+	backLabel={m.cms_back_to_forms()}
+>
+	<FormEditor id="form-editor" formState={form} action="" saveLabel={m.cms_forms_create()} />
+</Page>

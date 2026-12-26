@@ -8,6 +8,7 @@
   import { getLocale } from "$lib/paraglide/runtime";
   import { Button } from "$lib/components/ui";
   import { PageShell, PageHeader, StatusBadge } from "$lib/components/admin";
+  import { TextInput } from "$lib/components/admin/kit";
   import { secretGroup, secretHelp, secretLabel } from "./secret-text";
   import type { ActionData, PageData } from "./$types";
 
@@ -163,10 +164,10 @@
             <div class="rounded-lg border border-border p-4">
               <div class="flex items-start justify-between gap-4">
                 <div>
-                  <label for={def.key} class="text-sm font-medium">
+                  <label for={def.key} class="type-label">
                     {secretLabel(def)}
                   </label>
-                  <p class="mt-0.5 font-mono text-xs text-muted-foreground">
+                  <p class="type-help ink-subdued font-mono">
                     {def.key}
                   </p>
                 </div>
@@ -202,7 +203,7 @@
                 {/if}
               </div>
 
-              <p class="mt-2 text-xs text-muted-foreground">{secretHelp(def)}</p>
+              <p class="type-help ink-subdued mt-2">{secretHelp(def)}</p>
 
               {#if status?.preview}
                 <p class="mt-2 font-mono text-xs">
@@ -230,7 +231,9 @@
                   class="mt-3 flex gap-2"
                 >
                   <input type="hidden" name="key" value={def.key} />
-                  <input
+                  <!-- Kit field: 16px text on phones (no iOS zoom). Each row
+                       saves on its own, so its button is secondary. -->
+                  <TextInput
                     id={def.key}
                     name="value"
                     type={def.sensitive ? "password" : "text"}
@@ -238,10 +241,10 @@
                     placeholder={status?.configured
                       ? m.admin_secrets_placeholder_replace()
                       : m.admin_secrets_placeholder_paste()}
-                    class="flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+                    class="min-w-0 flex-1"
                     disabled={!data.hasMasterSecret}
                   />
-                  <Button type="submit" size="sm" disabled={!data.hasMasterSecret}>
+                  <Button type="submit" variant="outline" disabled={!data.hasMasterSecret}>
                     {m.cms_save()}
                   </Button>
                 </form>
@@ -253,7 +256,7 @@
                       type="submit"
                       variant="ghost"
                       size="sm"
-                      class="h-auto px-0 text-xs text-destructive hover:bg-transparent hover:underline"
+                      class="-ml-3 text-destructive hover:text-destructive"
                     >
                       {m.admin_secrets_remove()}
                     </Button>

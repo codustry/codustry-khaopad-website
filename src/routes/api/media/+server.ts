@@ -5,6 +5,7 @@ import {
   EXTENSION_FOR_TYPE,
   sniffMediaType,
 } from "$lib/server/media/content-type";
+import { displayFilename } from "$lib/server/media/filename";
 import type { RequestHandler } from "./$types";
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -59,7 +60,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     );
   }
   const filename = withExtension(
-    sanitizeFilename(file.name || "upload"),
+    displayFilename(file.name || "upload"),
     EXTENSION_FOR_TYPE[mime],
   );
 
@@ -88,15 +89,6 @@ export const GET: RequestHandler = async ({ locals }) => {
   const items = await locals.media.list();
   return json({ items });
 };
-
-/** Strip path separators and control chars; keep extension. */
-function sanitizeFilename(name: string): string {
-  const base = name
-    .replace(/[\\/]/g, "_")
-    .replace(/[^\w.\-+ ]/g, "_")
-    .trim();
-  return base || "upload.bin";
-}
 
 /** Make the stored name's extension match the sniffed type. */
 function withExtension(name: string, ext: string): string {

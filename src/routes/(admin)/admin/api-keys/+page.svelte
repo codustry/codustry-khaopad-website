@@ -3,7 +3,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Button } from '$lib/components/ui';
-	import { PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
+	import { confirmSubmit, PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
 	import { KeyRound } from '@lucide/svelte';
 	import type { ApiKeyRecord } from '$lib/server/content/types';
 	import { isAdminScope, isContentWriteScope, type ApiKeyScope } from '$lib/api-scopes';
@@ -118,13 +118,7 @@
 			<form
 				method="POST"
 				action="?/revoke"
-				use:enhance={({ cancel }) => {
-					if (!confirm(m.cms_api_keys_revoke_confirm())) {
-						cancel();
-						return;
-					}
-					return async ({ update }) => update();
-				}}
+				use:enhance={confirmSubmit({ title: m.cms_api_keys_revoke_confirm(), confirmLabel: m.cms_api_keys_revoke(), tone: 'critical' })}
 				class="inline"
 			>
 				<input type="hidden" name="id" value={k.id} />
@@ -134,13 +128,7 @@
 		<form
 			method="POST"
 			action="?/delete"
-			use:enhance={({ cancel }) => {
-				if (!confirm(m.cms_delete_confirm())) {
-					cancel();
-					return;
-				}
-				return async ({ update }) => update();
-			}}
+			use:enhance={confirmSubmit({ title: m.admin_delete_named_confirm({ name: k.label }), body: m.admin_delete_cannot_undo(), confirmLabel: m.cms_delete(), tone: 'critical' })}
 			class="inline"
 		>
 			<input type="hidden" name="id" value={k.id} />

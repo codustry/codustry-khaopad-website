@@ -4,7 +4,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Button } from '$lib/components/ui';
-	import { PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
+	import { confirmSubmit, PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
 	import { Webhook } from '@lucide/svelte';
 	import type {
 		WebhookDeliveryRecord,
@@ -180,13 +180,7 @@
 								<form
 									method="POST"
 									action="?/delete"
-									use:enhance={({ cancel }) => {
-										if (!confirm(m.cms_delete_confirm())) {
-											cancel();
-											return;
-										}
-										return async ({ update }) => update();
-									}}
+									use:enhance={confirmSubmit({ title: m.admin_delete_named_confirm({ name: wh.url }), body: m.admin_delete_cannot_undo(), confirmLabel: m.cms_delete(), tone: 'critical' })}
 								>
 									<input type="hidden" name="id" value={wh.id} />
 									<Button type="submit" variant="destructive" size="sm">
@@ -267,13 +261,7 @@
 							<form
 								method="POST"
 								action="?/rotate"
-								use:enhance={({ cancel }) => {
-									if (!confirm(m.cms_webhooks_rotate_confirm())) {
-										cancel();
-										return;
-									}
-									return async ({ update }) => update();
-								}}
+								use:enhance={confirmSubmit({ title: m.cms_webhooks_rotate_confirm(), tone: 'critical' })}
 								class="px-4 pb-4"
 							>
 								<input type="hidden" name="id" value={wh.id} />
@@ -294,19 +282,29 @@
 		{/if}
 
 		<section class="space-y-3">
-			<div class="flex flex-wrap items-baseline gap-3">
+			<div class="flex flex-wrap items-center gap-3">
 				<h2 class="font-semibold">{m.cms_webhooks_deliveries()}</h2>
-				<nav class="flex gap-2 text-xs">
+				<!-- Segmented filter: 44px tap targets on phones. -->
+				<nav
+					aria-label={m.cms_webhooks_deliveries()}
+					class="inline-flex overflow-hidden rounded-[var(--admin-radius-control)] border border-input"
+				>
 					<a
 						href={resolve('/(admin)/admin/webhooks')}
-						class={['underline-offset-2 hover:underline', !data.problemsOnly && 'font-semibold']}
+						class={[
+							'type-body inline-flex min-h-11 items-center px-3 md:min-h-8',
+							!data.problemsOnly ? 'bg-foreground text-background type-medium' : 'bg-card hover:bg-muted'
+						]}
 						aria-current={!data.problemsOnly ? 'page' : undefined}
 					>
 						{m.cms_webhooks_deliveries_all()}
 					</a>
 					<a
 						href={resolve('/(admin)/admin/webhooks?deliveries=problems')}
-						class={['underline-offset-2 hover:underline', data.problemsOnly && 'font-semibold']}
+						class={[
+							'type-body inline-flex min-h-11 items-center border-l border-input px-3 md:min-h-8',
+							data.problemsOnly ? 'bg-foreground text-background type-medium' : 'bg-card hover:bg-muted'
+						]}
 						aria-current={data.problemsOnly ? 'page' : undefined}
 					>
 						{m.cms_webhooks_deliveries_problems()}

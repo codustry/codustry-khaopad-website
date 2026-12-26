@@ -71,6 +71,12 @@ const ROUTES = [
   { name: "media", path: "/admin/media" },
   { name: "articles", path: "/admin/articles" },
   { name: "reviews", path: "/admin/reviews" },
+  { name: "article-new", path: "/admin/articles/new" },
+  { name: "navigation", path: "/admin/navigation" },
+  { name: "forms", path: "/admin/forms" },
+  { name: "form-new", path: "/admin/forms/new" },
+  { name: "subscribers", path: "/admin/subscribers" },
+  { name: "webhooks", path: "/admin/webhooks" },
   // The account menu, opened: its rows are controls too.
   { name: "account-menu", path: "/admin/dashboard", open: "account" },
 ];

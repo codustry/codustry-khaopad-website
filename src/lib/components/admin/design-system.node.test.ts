@@ -237,11 +237,8 @@ const RAW_STATUS_ALLOWED = new Set([
   "/admin/comments/+page.svelte",
   "/admin/content/[collection]/[id]/+page.svelte",
   "/admin/content/[collection]/+page.svelte",
-  "/admin/forms/[id]/+page.svelte",
-  "/admin/forms/+page.svelte",
   "/admin/settings/connections/+page.svelte",
   "/admin/settings/secrets/+page.svelte",
-  "/admin/subscribers/+page.svelte",
   "/admin/webhooks/+page.svelte",
 ]);
 
@@ -267,16 +264,8 @@ describe("status labels", () => {
  * per-screen PRs move each onto confirmAction() / ConfirmDialog.
  */
 const CONFIRM_ALLOWED = new Set([
-  "/admin/api-keys/+page.svelte",
   "/admin/articles/[id]/history/[versionId]/+page.svelte",
-  "/admin/blocks/+page.svelte",
-  "/admin/comments/+page.svelte",
-  "/admin/forms/[id]/+page.svelte",
-  "/admin/navigation/+page.svelte",
   "/admin/shop/collections/[id]/+page.svelte",
-  "/admin/subscribers/+page.svelte",
-  "/admin/users/+page.svelte",
-  "/admin/webhooks/+page.svelte",
 ]);
 
 describe("confirmations", () => {

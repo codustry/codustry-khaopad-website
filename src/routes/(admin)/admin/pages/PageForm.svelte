@@ -177,7 +177,7 @@
 	{/if}
 	<details class="rounded-[var(--admin-radius-control)] border border-border" open={en}>
 		<summary
-			class="cursor-pointer rounded-[var(--admin-radius-control)] px-3 py-2 text-sm font-medium hover:bg-muted"
+			class="type-label flex min-h-11 cursor-pointer items-center rounded-[var(--admin-radius-control)] px-3 hover:bg-muted md:min-h-9"
 		>
 			{m.cms_seo_section()}
 		</summary>

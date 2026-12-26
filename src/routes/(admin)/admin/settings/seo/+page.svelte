@@ -159,17 +159,17 @@
 						spellcheck="false"
 						placeholder={ROBOTS_PLACEHOLDER}
 						bind:value={custom}
-						class="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm shadow-xs focus:outline-none focus:ring-2 focus:ring-ring"
+						class="w-full rounded-md border border-input bg-transparent px-3 py-2 type-control font-mono shadow-xs focus:outline-none focus:ring-2 focus:ring-ring"
 					></textarea>
 				</div>
 				<details class="rounded-md border border-border">
-					<summary class="cursor-pointer px-3 py-2 text-sm font-medium">
+					<summary class="type-label flex min-h-11 cursor-pointer items-center px-3 md:min-h-9">
 						{m.seo_robots_preview()}
 					</summary>
 					<pre
 						class="overflow-x-auto border-t border-border bg-muted/40 px-3 py-2 text-xs">{data.robotsPreview}</pre>
 				</details>
-				<p class="text-xs text-muted-foreground">{m.seo_cache_note()}</p>
+				<p class="type-help ink-subdued">{m.seo_cache_note()}</p>
 			</div>
 		</Card>
 
@@ -184,7 +184,7 @@
 					</Button>
 				</div>
 				<details class="rounded-md border border-border">
-					<summary class="cursor-pointer px-3 py-2 text-sm font-medium">
+					<summary class="type-label flex min-h-11 cursor-pointer items-center px-3 md:min-h-9">
 						{m.seo_agents_generated()}
 					</summary>
 					<pre
@@ -204,9 +204,9 @@
 						maxlength={data.maxAgentsLength}
 						bind:value={agentsOverride}
 						aria-describedby="agents-md-help"
-						class="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-sm shadow-xs focus:outline-none focus:ring-2 focus:ring-ring"
+						class="w-full rounded-md border border-input bg-transparent px-3 py-2 type-control font-mono shadow-xs focus:outline-none focus:ring-2 focus:ring-ring"
 					></textarea>
-					<p id="agents-md-help" class="text-xs text-muted-foreground">
+					<p id="agents-md-help" class="type-help ink-subdued">
 						{m.seo_agents_override_help()}
 					</p>
 				</div>

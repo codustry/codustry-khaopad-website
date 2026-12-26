@@ -19,6 +19,7 @@
 	import { toast } from '$lib/components/admin/toast.svelte';
 	import { DirtyState, guardUnsavedChanges } from '$lib/components/admin/dirty-state.svelte';
 	import type { Snippet } from 'svelte';
+	import { newArticleSubmitLabel } from './article-status';
 
 	type Values = {
 		titleEn: string;
@@ -55,11 +56,13 @@
 		// bind:saving; the rule cannot see a bindable prop's reader.
 		// eslint-disable-next-line no-useless-assignment
 		saving = $bindable(false),
+		resolvedSubmitLabel = $bindable(''),
 	}: {
 		existing?: ArticleRecord | null;
 		formState?: { error?: string; values?: Partial<Values> } | null;
 		action?: string;
-		submitLabel: string;
+		/** Omit on a new article: the label then follows the status (Save draft / Publish / Schedule). */
+		submitLabel?: string;
 		categories?: CategoryRecord[];
 		tags?: TagRecord[];
 		/** Form id, so the page header's Save button can submit it. */
@@ -68,6 +71,8 @@
 		asideExtra?: Snippet;
 		/** True while a save is in flight; the header button reads it. */
 		saving?: boolean;
+		/** The save label in use, for the page header's button. */
+		resolvedSubmitLabel?: string;
 	} = $props();
 
 	// Seed initial values once from (in priority): failed-submit echo → existing record → blanks.
@@ -137,6 +142,13 @@
 		const t = new Date(publishedAtLocal).getTime();
 		if (Number.isNaN(t) || t <= Date.now()) return null;
 		return new Date(publishedAtLocal).toLocaleString();
+	});
+
+	const effectiveSubmitLabel = $derived(
+		submitLabel ?? newArticleSubmitLabel(status, scheduledNotice !== null)
+	);
+	$effect(() => {
+		resolvedSubmitLabel = effectiveSubmitLabel;
 	});
 
 	// Auto-derive slug preview from English title until the user types their own.
@@ -223,22 +235,22 @@
 
 {#snippet localeFields(locale: 'en' | 'th')}
 	{@const en = locale === 'en'}
-	<p class="text-[13px] leading-[18px] text-muted-foreground">
+	<p class="type-help ink-subdued">
 		{en ? m.cms_article_en_required_help() : m.cms_article_th_optional_help()}
 	</p>
 		{#if en}
 			<label class="block">
-				<span class="text-sm font-medium">
+				<span class="type-label">
 					{m.cms_title_en()}<span class="text-destructive" aria-hidden="true">*</span>
 				</span>
 				<input name="title_en" bind:value={titleEn} required class={inputClass} />
 			</label>
 			<label class="block">
-				<span class="text-sm font-medium">{m.cms_excerpt()}</span>
+				<span class="type-label">{m.cms_excerpt()}</span>
 				<input name="excerpt_en" bind:value={excerptEn} class={inputClass} />
 			</label>
 			<div class="block">
-				<label for="body_en" class="text-sm font-medium">{m.cms_body()}</label>
+				<label for="body_en" class="type-label">{m.cms_body()}</label>
 				<div class="mt-1">
 					<MarkdownEditor
 						bind:this={editorEn}
@@ -252,15 +264,15 @@
 			</div>
 		{:else}
 			<label class="block">
-				<span class="text-sm font-medium">{m.cms_title_th()}</span>
+				<span class="type-label">{m.cms_title_th()}</span>
 				<input name="title_th" bind:value={titleTh} class={inputClass} />
 			</label>
 			<label class="block">
-				<span class="text-sm font-medium">{m.cms_excerpt()}</span>
+				<span class="type-label">{m.cms_excerpt()}</span>
 				<input name="excerpt_th" bind:value={excerptTh} class={inputClass} />
 			</label>
 			<div class="block">
-				<label for="body_th" class="text-sm font-medium">{m.cms_body()}</label>
+				<label for="body_th" class="type-label">{m.cms_body()}</label>
 				<div class="mt-1">
 					<MarkdownEditor
 						bind:this={editorTh}
@@ -274,18 +286,18 @@
 		{/if}
 
 		<details class="rounded-[var(--admin-radius-control)] border border-border" open={en}>
-			<summary class="cursor-pointer rounded-[var(--admin-radius-control)] px-3 py-2 text-sm font-medium hover:bg-muted">
+			<summary class="type-label flex min-h-11 cursor-pointer items-center rounded-[var(--admin-radius-control)] px-3 hover:bg-muted md:min-h-9">
 				{m.cms_seo_section()}
 			</summary>
 			<div class="space-y-3 border-t border-border p-3">
 				{#if en}
 					<label class="block">
-						<span class="text-sm font-medium">{m.cms_seo_title_label()}</span>
+						<span class="type-label">{m.cms_seo_title_label()}</span>
 						<input name="seo_title_en" bind:value={seoTitleEn} placeholder={titleEn} class={inputClass} />
-						<span class="mt-1 block text-[13px] {verdictClass(seoTitleEnScore)}">{seoTitleEnScore.message}</span>
+						<span class="mt-1 type-help block {verdictClass(seoTitleEnScore)}">{seoTitleEnScore.message}</span>
 					</label>
 					<label class="block">
-						<span class="text-sm font-medium">{m.cms_seo_description_label()}</span>
+						<span class="type-label">{m.cms_seo_description_label()}</span>
 						<textarea
 							name="seo_description_en"
 							bind:value={seoDescriptionEn}
@@ -293,16 +305,16 @@
 							placeholder={excerptEn}
 							class={inputClass}
 						></textarea>
-						<span class="mt-1 block text-[13px] {verdictClass(seoDescEnScore)}">{seoDescEnScore.message}</span>
+						<span class="mt-1 type-help block {verdictClass(seoDescEnScore)}">{seoDescEnScore.message}</span>
 					</label>
 				{:else}
 					<label class="block">
-						<span class="text-sm font-medium">{m.cms_seo_title_label()}</span>
+						<span class="type-label">{m.cms_seo_title_label()}</span>
 						<input name="seo_title_th" bind:value={seoTitleTh} placeholder={titleTh} class={inputClass} />
-						<span class="mt-1 block text-[13px] {verdictClass(seoTitleThScore)}">{seoTitleThScore.message}</span>
+						<span class="mt-1 type-help block {verdictClass(seoTitleThScore)}">{seoTitleThScore.message}</span>
 					</label>
 					<label class="block">
-						<span class="text-sm font-medium">{m.cms_seo_description_label()}</span>
+						<span class="type-label">{m.cms_seo_description_label()}</span>
 						<textarea
 							name="seo_description_th"
 							bind:value={seoDescriptionTh}
@@ -310,7 +322,7 @@
 							placeholder={excerptTh}
 							class={inputClass}
 						></textarea>
-						<span class="mt-1 block text-[13px] {verdictClass(seoDescThScore)}">{seoDescThScore.message}</span>
+						<span class="mt-1 type-help block {verdictClass(seoDescThScore)}">{seoDescThScore.message}</span>
 					</label>
 				{/if}
 			</div>
@@ -352,7 +364,7 @@
 	}}
 >
 	{#if formState?.error}
-		<div role="alert" class="mb-4 rounded-[var(--admin-radius-card)] border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+		<div role="alert" class="mb-4 rounded-[var(--admin-radius-card)] border border-destructive/30 bg-destructive/10 p-3 type-body text-destructive">
 			{formState.error}
 		</div>
 	{/if}
@@ -393,7 +405,7 @@
 				</label>
 
 				<label class="block">
-					<span class="text-sm font-medium">{m.cms_published_at()}</span>
+					<span class="type-label">{m.cms_published_at()}</span>
 					<input
 						type="datetime-local"
 						name="published_at_local"
@@ -403,12 +415,12 @@
 					<!-- The browser's UTC offset for this instant, so the server reads the
 						zone-less value in the editor's zone rather than its own. -->
 					<input type="hidden" name={TZ_OFFSET_FIELD} value={localInputOffset(publishedAtLocal)} />
-					<span class="mt-1.5 block text-[13px] leading-[18px] text-muted-foreground">
+					<span class="mt-1.5 block type-help ink-subdued">
 						{m.cms_published_at_help()}
 					</span>
 					{#if scheduledNotice}
 						<span
-							class="mt-1.5 inline-flex items-center gap-1.5 text-[13px] font-medium text-[color:var(--admin-info-text)]"
+							class="mt-1.5 inline-flex items-center gap-1.5 type-help type-medium text-[color:var(--admin-info-text)]"
 						>
 							{m.cms_scheduled_for({ when: scheduledNotice })}
 						</span>
@@ -418,10 +430,10 @@
 				<!-- v2.0c — per-article comments policy. Inherit defers to the
 					site-wide setting in /admin/settings (defaults off). -->
 				<fieldset>
-					<legend class="text-sm font-medium">{m.cms_article_comments_mode()}</legend>
-					<div class="mt-1.5 flex flex-wrap gap-x-4 gap-y-2 text-sm">
+					<legend class="type-label">{m.cms_article_comments_mode()}</legend>
+					<div class="type-body mt-1.5 flex flex-wrap gap-x-4">
 						{#each COMMENT_MODES as mode (mode.value)}
-							<label class="inline-flex items-center gap-2">
+							<label class="inline-flex min-h-11 cursor-pointer items-center gap-2 md:min-h-8">
 								<input
 									type="radio"
 									name="comments_mode"
@@ -434,7 +446,7 @@
 							</label>
 						{/each}
 					</div>
-					<span class="mt-1.5 block text-[13px] leading-[18px] text-muted-foreground">
+					<span class="mt-1.5 block type-help ink-subdued">
 						{m.cms_article_comments_mode_help()}
 					</span>
 				</fieldset>
@@ -453,7 +465,7 @@
 
 			<Card title={m.admin_article_organisation()}>
 				<label class="block">
-					<span class="text-sm font-medium">{m.cms_article_category()}</span>
+					<span class="type-label">{m.cms_article_category()}</span>
 					<Select name="category_id" bind:value={categoryId} class="mt-1">
 						<option value="">{m.cms_article_category_none()}</option>
 						{#each categories as cat (cat.id)}
@@ -465,14 +477,14 @@
 				</label>
 
 				<fieldset>
-					<legend class="text-sm font-medium">{m.cms_article_tags()}</legend>
+					<legend class="type-label">{m.cms_article_tags()}</legend>
 					{#if tags.length === 0}
-						<p class="mt-1 text-[13px] text-muted-foreground">{m.cms_article_tags_none()}</p>
+						<p class="type-help ink-subdued mt-1">{m.cms_article_tags_none()}</p>
 					{:else}
 						<div class="mt-1.5 flex flex-wrap gap-2">
 							{#each tags as tag (tag.id)}
 								<label
-									class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-sm hover:bg-muted has-[:checked]:border-primary/40 has-[:checked]:bg-muted"
+									class="inline-flex cursor-pointer items-center gap-1.5 type-body min-h-11 rounded-full border border-border bg-card px-3 hover:bg-muted md:min-h-8 has-[:checked]:border-primary/40 has-[:checked]:bg-muted"
 								>
 									<input
 										type="checkbox"
@@ -491,7 +503,7 @@
 
 			<Card title={m.admin_article_url()}>
 				<label class="block">
-					<span class="text-sm font-medium">{m.cms_slug()}</span>
+					<span class="type-label">{m.cms_slug()}</span>
 					<input
 						name="slug"
 						value={displayedSlug}
@@ -499,7 +511,7 @@
 						placeholder={derivedSlug}
 						class={`${inputClass} font-mono`}
 					/>
-					<span class="mt-1.5 block text-[13px] leading-[18px] text-muted-foreground">
+					<span class="mt-1.5 block type-help ink-subdued">
 						{m.cms_slug_help()}
 					</span>
 				</label>
@@ -515,5 +527,5 @@
 		caret is; on a new article it is always visible (there is no
 		"dirty" to wait for), and the page header carries the same Save.
 	-->
-	<SaveBar dirty={dirty.dirty} saving={loading} saveLabel={submitLabel} alwaysVisible={!existing} />
+	<SaveBar dirty={dirty.dirty} saving={loading} saveLabel={effectiveSubmitLabel} alwaysVisible={!existing} />
 </form>

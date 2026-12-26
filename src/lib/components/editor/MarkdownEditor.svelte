@@ -2,6 +2,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { renderMarkdown } from '$lib/markdown';
 	import MediaPicker from './MediaPicker.svelte';
+	import { blockPrefix } from './block-prefix';
 	// Lucide icons, not emoji: 🔗 and 🖼 render as empty boxes where the
 	// system emoji font lacks them (X18).
 	import { ImagePlus, Link, List, ListOrdered } from '@lucide/svelte';
@@ -169,11 +170,11 @@
 	function onMediaPicked(media: MediaRecord) {
 		const alt = media.altText || media.filename;
 		const url = `/api/media/${media.id}`;
-		if (media.mimeType.startsWith('image/')) {
-			insertAtCursor(`![${alt}](${url})`);
-		} else {
-			insertAtCursor(`[${alt}](${url})`);
-		}
+		const md = media.mimeType.startsWith('image/') ? `![${alt}](${url})` : `[${alt}](${url})`;
+		// An image is its own paragraph: start on a fresh line rather than
+		// gluing it to the text before the cursor.
+		const at = textarea?.selectionStart ?? (value ?? '').length;
+		insertAtCursor(blockPrefix((value ?? '').slice(0, at)) + md);
 	}
 
 	// ─── Keyboard shortcuts ──────────────────────────────
@@ -382,7 +383,7 @@
 				id={id ?? name}
 				aria-label={label}
 				onkeydown={onKeydown}
-				class="w-full px-3 py-2 bg-background text-base md:text-sm font-mono resize-y focus:outline-none
+				class="type-control w-full px-3 py-2 bg-background font-mono resize-y focus:outline-none
 					{mode === 'split' ? 'border-r border-border' : ''}"
 			></textarea>
 		{/if}

@@ -4,7 +4,11 @@ import { alias } from "drizzle-orm/sqlite-core";
 import { startOfDayInZone } from "$lib/i18n/format";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import * as schema from "$lib/server/content/schema";
-import { canManageUsers, hasRole } from "$lib/server/auth/permissions";
+import {
+  articleListScope,
+  canManageUsers,
+  hasRole,
+} from "$lib/server/auth/permissions";
 import { AnalyticsService } from "$lib/server/analytics";
 import { isPluginEnabled } from "$lib/plugins/optional";
 import { getEnabledPlugins } from "$lib/server/plugins/enabled";
@@ -194,7 +198,12 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
   ] = await Promise.all([
     locals.content.listArticles({ limit: 1 }),
     locals.content.listArticles({ status: "published", limit: 1 }),
-    locals.content.listArticles({ status: "draft", limit: DRAFTS_LIMIT }),
+    // Drafts link to the editor, so an author sees only their own.
+    locals.content.listArticles({
+      ...articleListScope(locals.user),
+      status: "draft",
+      limit: DRAFTS_LIMIT,
+    }),
     // Pull a window of published articles, then filter in-memory for
     // future publishedAt. Cheap as long as the published count stays
     // moderate; revisit if a single instance ever holds 10k+ articles.
@@ -245,8 +254,11 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
   ]);
 
   const nowIso = now.toISOString();
+  const scope = articleListScope(locals.user);
   const scheduled = publishedForSchedule.items
     .filter((a) => a.publishedAt && a.publishedAt > nowIso)
+    // Rows link to the editor: an author sees only their own.
+    .filter((a) => !scope.authorId || a.authorId === scope.authorId)
     .sort((a, b) => (a.publishedAt ?? "").localeCompare(b.publishedAt ?? ""))
     .slice(0, SCHEDULED_LIMIT);
 

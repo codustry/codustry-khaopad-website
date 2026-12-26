@@ -2,160 +2,144 @@
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
 	import { adminBrand } from '$lib/components/admin/admin-title';
+	import { formatDateTime } from '$lib/i18n/format';
 	import { Button } from '$lib/components/ui';
-	import { PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
+	import { Page, Card, Badge, DescriptionList, EmptyState, Inline } from '$lib/components/admin/kit';
+	import { confirmAction, confirmSubmit } from '$lib/components/admin';
+	import { Trash2 } from '@lucide/svelte';
 	import FormEditor from '../FormEditor.svelte';
+	import { submissionEntries } from '../submission-entries';
 	import type { FormRecord, FormSubmissionRecord } from '$lib/server/content/types';
 
 	let {
 		data,
-		form,
+		form
 	}: {
 		data: { form: FormRecord; submissions: FormSubmissionRecord[] };
 		form: { ok?: boolean; error?: string } | null;
 	} = $props();
 
-	const SUBMISSION_STATUS: Record<string, () => string> = {
+	const STATUSES = ['new', 'read', 'spam', 'archived'] as const;
+	const STATUS_LABEL: Record<string, () => string> = {
 		new: m.admin_submission_status_new,
 		read: m.admin_submission_status_read,
 		spam: m.status_spam,
-		archived: m.status_archived,
+		archived: m.status_archived
 	};
-	const submissionStatus = (status: string) => SUBMISSION_STATUS[status]?.() ?? status;
+	const statusLabel = (s: string) => STATUS_LABEL[s]?.() ?? s;
 
-	function fmtTime(iso: string): string {
-		const d = new Date(iso);
-		if (Number.isNaN(d.getTime())) return iso;
-		return d.toLocaleString();
+	let deleteForm = $state<HTMLFormElement | null>(null);
+
+	async function deleteThisForm() {
+		const ok = await confirmAction({
+			title: m.admin_delete_named_confirm({ name: data.form.label }),
+			body: m.admin_delete_form_body(),
+			confirmLabel: m.cms_delete(),
+			tone: 'critical'
+		});
+		if (ok) deleteForm?.requestSubmit();
 	}
+
+	const summary = (s: FormSubmissionRecord) =>
+		submissionEntries(data.form.fields, s.data)
+			.filter((e) => e.value)
+			.slice(0, 2)
+			.map((e) => e.value)
+			.join(' · ');
 </script>
 
 <svelte:head>
-	<title>{m.cms_forms_edit()} — {adminBrand()}</title>
+	<title>{data.form.label} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="form">
-	<PageHeader
-		title={m.cms_forms_edit()}
-		breadcrumbs={[
-			{ label: m.cms_forms(), href: resolve('/(admin)/admin/forms') },
-			{ label: data.form.label },
-		]}
-	>
-		{#snippet actions()}
-			<form
-				method="POST"
-				action="?/delete"
-				use:enhance={({ cancel }) => {
-					if (!confirm(m.cms_delete_confirm())) {
-						cancel();
-						return;
-					}
-					return async ({ update }) => update();
-				}}
-			>
-				<Button type="submit" variant="destructive" size="sm">
-					{m.cms_delete()}
-				</Button>
-			</form>
-		{/snippet}
-	</PageHeader>
+<form bind:this={deleteForm} method="POST" action="?/delete" class="hidden" use:enhance></form>
+
+<Page
+	title={data.form.label}
+	width="form"
+	backHref={resolve('/(admin)/admin/forms')}
+	backLabel={m.cms_back_to_forms()}
+	primaryAction={{ label: m.cms_save(), form: 'form-editor' }}
+	moreActions={[
+		{ label: m.cms_delete(), onSelect: deleteThisForm, icon: Trash2, tone: 'critical' }
+	]}
+>
+	{#snippet titleMeta()}
+		<Badge
+			status={data.form.enabled ? 'active' : 'draft'}
+			label={data.form.enabled ? m.status_active() : m.cms_forms_disabled()}
+			tone={data.form.enabled ? 'success' : 'neutral'}
+		/>
+	{/snippet}
 
 	<FormEditor
+		id="form-editor"
 		existing={data.form}
 		formState={form}
 		action="?/save"
-		submitLabel={m.cms_save()}
+		saveLabel={m.cms_save()}
 	/>
 
-	<section class="mt-10 space-y-3">
-		<header class="flex items-center justify-between flex-wrap gap-2">
-			<h2 class="text-lg font-semibold">
-				{m.cms_forms_submissions()}
-				<span class="text-sm font-normal text-muted-foreground ml-2">
-					({data.submissions.length})
-				</span>
-			</h2>
-			<p class="text-xs text-muted-foreground font-mono">
-				/api/forms/{data.form.key}
-			</p>
-		</header>
-
+	<Card
+		class="mt-[var(--admin-space-section)]"
+		title={m.admin_forms_submissions_count({ count: String(data.submissions.length) })}
+		flush
+	>
 		{#if data.submissions.length === 0}
-			<div class="border border-dashed border-border rounded-lg p-8 text-center">
-				<p class="text-sm text-muted-foreground">{m.cms_forms_submissions_empty()}</p>
-			</div>
+			<EmptyState class="border-0" title={m.cms_forms_submissions_empty()} />
 		{:else}
-			<div class="space-y-2">
+			<ul class="divide-y divide-border">
 				{#each data.submissions as s (s.id)}
-					<details class="border border-border rounded-md overflow-hidden">
-						<summary class="flex items-center gap-3 px-4 py-2.5 cursor-pointer bg-muted/20 hover:bg-muted/40">
-							<StatusBadge
-								status={s.status}
-								label={submissionStatus(s.status)}
-								tone={s.status === 'new'
-									? 'info'
-									: s.status === 'spam'
-										? 'danger'
-										: 'neutral'}
-							/>
-							<span class="text-xs text-muted-foreground tabular-nums">
-								{fmtTime(s.submittedAt)}
-							</span>
-							<span class="text-sm truncate flex-1 min-w-0">
-								{Object.entries(s.data)
-									.slice(0, 2)
-									.map(([k, v]) => `${k}: ${v}`)
-									.join(' · ')}
-							</span>
-						</summary>
-						<div class="p-4 space-y-3">
-							<dl class="grid sm:grid-cols-[120px_1fr] gap-x-3 gap-y-1.5 text-sm">
-								{#each Object.entries(s.data) as [k, v] (k)}
-									<dt class="text-muted-foreground font-mono text-xs">{k}</dt>
-									<dd class="break-words">{v || '—'}</dd>
-								{/each}
-							</dl>
-							<div class="flex items-center gap-2 flex-wrap pt-2 border-t border-border">
-								{#each ['new', 'read', 'spam', 'archived'] as status (status)}
-									{#if s.status !== status}
-										<form method="POST" action="?/setSubmissionStatus" use:enhance>
-											<input type="hidden" name="submission_id" value={s.id} />
-											<input type="hidden" name="status" value={status} />
-											<Button type="submit" variant="outline" size="sm">
-												{m.admin_submission_mark({ status: submissionStatus(status) })}
-											</Button>
-										</form>
-									{/if}
-								{/each}
-								<form
-									method="POST"
-									action="?/deleteSubmission"
-									use:enhance={({ cancel }) => {
-										if (!confirm(m.cms_delete_confirm())) {
-											cancel();
-											return;
-										}
-										return async ({ update }) => update();
-									}}
-									class="ml-auto"
-								>
-									<input type="hidden" name="submission_id" value={s.id} />
-									<Button
-										type="submit"
-										variant="outline"
-										size="sm"
-										class="border-destructive text-destructive hover:bg-destructive/10 hover:text-destructive"
+					<li>
+						<details class="group">
+							<summary
+								class="flex min-h-[var(--admin-row-h)] cursor-pointer list-none items-center gap-3 px-[var(--admin-space-card)] py-2.5 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+							>
+								<div class="min-w-0 flex-1">
+									<div class="type-label truncate">{summary(s) || '—'}</div>
+									<div class="type-help ink-subdued tabular-nums">
+										{formatDateTime(s.submittedAt, getLocale())}
+									</div>
+								</div>
+								<Badge domain="submission" status={s.status} />
+							</summary>
+							<div class="flex flex-col gap-[var(--admin-space-stack)] px-[var(--admin-space-card)] pb-[var(--admin-space-card)]">
+								<DescriptionList items={submissionEntries(data.form.fields, s.data).map((e) => ({ term: e.label, value: e.value }))} />
+								<Inline>
+									{#each STATUSES as status (status)}
+										{#if s.status !== status}
+											<form method="POST" action="?/setSubmissionStatus" use:enhance>
+												<input type="hidden" name="submission_id" value={s.id} />
+												<input type="hidden" name="status" value={status} />
+												<Button type="submit" variant="outline" size="sm">
+													{m.admin_submission_mark({ status: statusLabel(status) })}
+												</Button>
+											</form>
+										{/if}
+									{/each}
+									<form
+										method="POST"
+										action="?/deleteSubmission"
+										use:enhance={confirmSubmit({
+											title: m.admin_delete_submission_confirm(),
+											body: m.admin_delete_cannot_undo(),
+											confirmLabel: m.cms_delete(),
+											tone: 'critical'
+										})}
 									>
-										{m.cms_delete()}
-									</Button>
-								</form>
+										<input type="hidden" name="submission_id" value={s.id} />
+										<Button type="submit" variant="ghost" size="sm" class="text-destructive hover:text-destructive">
+											{m.cms_delete()}
+										</Button>
+									</form>
+								</Inline>
 							</div>
-						</div>
-					</details>
+						</details>
+					</li>
 				{/each}
-			</div>
+			</ul>
 		{/if}
-	</section>
-</PageShell>
+	</Card>
+</Page>

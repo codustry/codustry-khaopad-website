@@ -142,4 +142,14 @@ describe("mediaSecurityHeaders", () => {
       ],
     ).toBe('attachment; filename="a_b__c.pdf"');
   });
+
+  it("adds filename* for a Thai name", () => {
+    expect(
+      mediaSecurityHeaders("application/pdf", "ใบเสนอราคา.pdf")[
+        "Content-Disposition"
+      ],
+    ).toBe(
+      `attachment; filename="__________.pdf"; filename*=UTF-8''${encodeURIComponent("ใบเสนอราคา.pdf")}`,
+    );
+  });
 });

@@ -1,7 +1,8 @@
 import { error, fail, redirect } from "@sveltejs/kit";
 import { canManageTaxonomy } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
-import { isValidFieldList } from "$lib/server/forms";
+import { fieldListProblem } from "$lib/server/forms";
+import { fieldListError } from "../field-list-error";
 import { slugify } from "$lib/utils";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -38,8 +39,15 @@ export const actions: Actions = {
     } catch {
       return fail(400, { error: "Field definitions must be valid JSON." });
     }
-    if (!isValidFieldList(fields)) {
-      return fail(400, { error: "Field definitions are malformed." });
+    // Name the field and what it lacks, in the admin's language, so an
+    // owner whose saved form has a blank label knows what to fix.
+    const problem = fieldListProblem(fields);
+    if (problem) {
+      return fail(400, {
+        error: fieldListError(problem, fields),
+        fieldIndex: problem.index,
+        fieldProblem: problem.problem,
+      });
     }
 
     const existing = await locals.content.getFormByKey(key);

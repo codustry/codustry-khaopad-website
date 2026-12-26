@@ -87,13 +87,13 @@
 			<div class="flex flex-wrap gap-2">
 				<a
 					href={resolve('/(admin)/admin/api-keys')}
-					class="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
+					class="type-body inline-flex min-h-11 items-center gap-2 rounded-md border border-border px-3 hover:bg-muted md:min-h-9"
 				>
 					<KeyRound class="size-4" aria-hidden="true" />{m.cms_api_keys()}
 				</a>
 				<a
 					href={resolve('/(admin)/admin/webhooks')}
-					class="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
+					class="type-body inline-flex min-h-11 items-center gap-2 rounded-md border border-border px-3 hover:bg-muted md:min-h-9"
 				>
 					<Webhook class="size-4" aria-hidden="true" />{m.cms_webhooks()}
 				</a>

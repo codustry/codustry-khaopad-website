@@ -3,9 +3,19 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { getLocale } from '$lib/paraglide/runtime';
-	import { Menu } from '@lucide/svelte';
+	import { ArrowDown, ArrowUp, Trash2 } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
+	import { confirmAction, confirmSubmit } from '$lib/components/admin';
+	import {
+		Page,
+		Card,
+		Stack,
+		Banner,
+		FormField,
+		TextInput,
+		Select,
+		EmptyState
+	} from '$lib/components/admin/kit';
 	import type {
 		NavigationMenuRecord,
 		NavigationItemKind,
@@ -42,11 +52,44 @@
 	let addCustomUrl = $state('');
 
 	const activeMenu = $derived(data.menus.find((mn) => mn.id === activeMenuId) ?? null);
+	type Item = NavigationMenuRecord['items'][number];
+	const byPosition = (a: Item, b: Item) => a.position - b.position;
 	const items = $derived(
-		(activeMenu?.items ?? [])
-			.filter((it) => !it.parentId)
-			.sort((a, b) => a.position - b.position),
+		(activeMenu?.items ?? []).filter((it) => !it.parentId).sort(byPosition)
 	);
+	/**
+	 * Child items, by parent. The editor used to drop them, so imported or
+	 * seeded sub-items could not be seen, reordered or deleted. An item
+	 * whose parent is gone is listed at the top level instead.
+	 */
+	const childrenOf = $derived.by(() => {
+		const all = activeMenu?.items ?? [];
+		const ids = new Set(all.map((it) => it.id));
+		const map: Record<string, Item[]> = {};
+		for (const it of all) {
+			if (it.parentId && ids.has(it.parentId)) (map[it.parentId] ??= []).push(it);
+		}
+		for (const list of Object.values(map)) list.sort(byPosition);
+		return map;
+	});
+	const orphans = $derived(
+		(activeMenu?.items ?? [])
+			.filter((it) => it.parentId && !(activeMenu?.items ?? []).some((p) => p.id === it.parentId))
+			.sort(byPosition)
+	);
+	const topLevel = $derived([...items, ...orphans]);
+
+	let deleteMenuForm = $state<HTMLFormElement | null>(null);
+	async function deleteMenu() {
+		if (!activeMenu) return;
+		const ok = await confirmAction({
+			title: m.admin_delete_named_confirm({ name: menuLabel(activeMenu) }),
+			body: m.admin_delete_menu_body(),
+			confirmLabel: m.cms_delete(),
+			tone: 'critical'
+		});
+		if (ok) deleteMenuForm?.requestSubmit();
+	}
 
 	function targetOptions() {
 		switch (addKind) {
@@ -89,13 +132,12 @@
 		custom: m.admin_nav_kind_custom,
 	};
 
-	function itemLabel(item: (typeof items)[number]): string {
+	function itemLabel(item: Item): string {
 		const labels = item.labels as Record<string, string | undefined>;
 		return labels[getLocale()] ?? item.labels.en ?? item.labels.th ?? m.admin_nav_unlabeled();
 	}
 
-	function itemDisplay(item: (typeof items)[number]): string {
-		const labelEn = itemLabel(item);
+	function itemDisplay(item: Item): string {
 		const target =
 			item.kind === 'custom'
 				? item.customUrl
@@ -106,7 +148,7 @@
 						: item.kind === 'category'
 							? data.targets.categories.find((c) => c.id === item.targetId)?.slug
 							: data.targets.tags.find((t) => t.id === item.targetId)?.slug;
-		return `${labelEn} → ${KIND_LABEL[item.kind]?.() ?? item.kind}: ${target ?? '?'}`;
+		return `${KIND_LABEL[item.kind]?.() ?? item.kind}: ${target ?? '?'}`;
 	}
 </script>
 
@@ -114,222 +156,258 @@
 	<title>{m.cms_navigation()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="default" class="space-y-6">
-	<PageHeader
-		title={m.cms_navigation()}
-		description={m.cms_navigation_help()}
-		icon={Menu}
-		class="mb-0"
-	>
-		{#snippet actions()}
-			<Button
-				type="button"
-				variant="outline"
-				onclick={() => (createMenuOpen = !createMenuOpen)}
-			>
-				{createMenuOpen ? m.cms_cancel() : m.cms_navigation_new_menu()}
-			</Button>
-		{/snippet}
-	</PageHeader>
-
-	{#if form?.error}
-		<div role="alert" class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">{form.error}</div>
-	{/if}
-
-	{#if createMenuOpen}
-		<form
-			method="POST"
-			action="?/createMenu"
-			use:enhance={() =>
-				async ({ update, result }) => {
-					await update();
-					if (result.type === 'success') createMenuOpen = false;
-				}}
-			class="border border-border rounded-lg p-4 space-y-3 bg-muted/20"
+{#snippet itemRow(item: Item, i: number, count: number, depth: number)}
+	<li>
+		<div
+			class="flex min-h-[var(--admin-row-h)] items-center gap-1 py-1.5 pr-[var(--admin-space-card)] {depth > 0
+				? 'pl-[calc(var(--admin-space-card)+1.5rem)]'
+				: 'pl-[var(--admin-space-card)]'}"
 		>
-			<div class="grid sm:grid-cols-2 gap-3">
-				<label class="block">
-					<span class="text-xs font-medium">{m.cms_navigation_menu_key()}</span>
-					<input name="key" required class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm font-mono" />
-				</label>
-				<label class="block">
-					<span class="text-xs font-medium">{m.cms_navigation_menu_label()}</span>
-					<input name="label" required class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm" />
-				</label>
-			</div>
-			<Button type="submit">{m.cms_navigation_create_menu()}</Button>
-		</form>
-	{/if}
-
-	<!-- Menu tabs -->
-	<div class="flex gap-2 border-b border-border">
-		{#each data.menus as menu (menu.id)}
-			<button
-				type="button"
-				onclick={() => (activeMenuId = menu.id)}
-				class="rounded-t-sm px-4 py-2 text-sm border-b-2 -mb-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {activeMenuId === menu.id ? 'border-primary text-foreground font-medium' : 'border-transparent text-muted-foreground hover:text-foreground'}"
-			>
-				{menuLabel(menu)}
-				{#if !STOCK_MENUS[menu.key]}
-					<span class="ml-1.5 text-xs text-muted-foreground">({menu.key})</span>
-				{/if}
-			</button>
-		{/each}
-	</div>
-
-	{#if activeMenu}
-		<!-- Items -->
-		<div class="border border-border rounded-lg overflow-hidden">
-			{#if items.length === 0}
-				<div class="p-6 text-sm text-muted-foreground text-center">
-					{m.cms_navigation_items_empty()}
+			<div class="min-w-0 flex-1">
+				<div class="type-label truncate">
+					{#if depth > 0}<span class="ink-subdued" aria-hidden="true">↳ </span>{/if}{itemLabel(item)}
 				</div>
-			{:else}
-				<ul class="divide-y divide-border">
-					{#each items as item, i (item.id)}
-						<li class="flex items-center gap-2 px-4 py-2.5">
-							<div class="flex-1 min-w-0">
-								<div class="text-sm font-medium truncate">
-									{itemLabel(item)}
-								</div>
-								<div class="text-xs text-muted-foreground font-mono truncate">{itemDisplay(item)}</div>
-							</div>
-							<form method="POST" action="?/moveItem" use:enhance>
-								<input type="hidden" name="id" value={item.id} />
-								<input type="hidden" name="direction" value="up" />
-								<Button
-									type="submit"
-									variant="ghost"
-									size="sm"
-									disabled={i === 0}
-									class="px-1.5 text-muted-foreground"
-									aria-label={m.admin_nav_move_up()}
-								>
-									↑
-								</Button>
-							</form>
-							<form method="POST" action="?/moveItem" use:enhance>
-								<input type="hidden" name="id" value={item.id} />
-								<input type="hidden" name="direction" value="down" />
-								<Button
-									type="submit"
-									variant="ghost"
-									size="sm"
-									disabled={i === items.length - 1}
-									class="px-1.5 text-muted-foreground"
-									aria-label={m.admin_nav_move_down()}
-								>
-									↓
-								</Button>
-							</form>
-							<form
-								method="POST"
-								action="?/deleteItem"
-								use:enhance={({ cancel }) => {
-									if (!confirm(m.cms_delete_confirm())) {
-										cancel();
-										return;
-									}
-									return async ({ update }) => update();
-								}}
-							>
-								<input type="hidden" name="id" value={item.id} />
-								<Button type="submit" variant="ghost" size="sm" class="text-destructive">
-									{m.cms_delete()}
-								</Button>
-							</form>
-						</li>
-					{/each}
-				</ul>
-			{/if}
-		</div>
-
-		<!-- Add new item -->
-		<form
-			method="POST"
-			action="?/addItem"
-			use:enhance={() =>
-				async ({ update, result }) => {
-					await update();
-					if (result.type === 'success') resetAdd();
-				}}
-			class="border border-border rounded-lg p-4 space-y-3 bg-muted/10"
-		>
-			<h3 class="text-sm font-semibold">{m.cms_navigation_add_item()}</h3>
-			<input type="hidden" name="menu_id" value={activeMenu.id} />
-			<div class="grid sm:grid-cols-2 gap-3">
-				<label class="block">
-					<span class="text-xs font-medium">EN — {m.cms_navigation_label()}</span>
-					<input name="label_en" bind:value={addLabelEn} required class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm" />
-				</label>
-				<label class="block">
-					<span class="text-xs font-medium">TH — {m.cms_navigation_label()}</span>
-					<input name="label_th" bind:value={addLabelTh} class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm" />
-				</label>
+				<div class="type-help ink-subdued truncate">{itemDisplay(item)}</div>
 			</div>
-			<div class="grid sm:grid-cols-2 gap-3">
-				<label class="block">
-					<span class="text-xs font-medium">{m.cms_navigation_kind()}</span>
-					<select name="kind" bind:value={addKind} class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm">
-						<option value="page">{m.admin_nav_kind_page()}</option>
-						<option value="article">{m.admin_nav_kind_article()}</option>
-						<option value="category">{m.admin_nav_kind_category()}</option>
-						<option value="tag">{m.admin_nav_kind_tag()}</option>
-						<option value="custom">{m.admin_nav_kind_custom()}</option>
-					</select>
-				</label>
-				{#if addKind === 'custom'}
-					<label class="block">
-						<span class="text-xs font-medium">{m.cms_navigation_custom_url()}</span>
-						<input
-							name="custom_url"
-							bind:value={addCustomUrl}
-							placeholder="https://…"
-							class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm font-mono"
-						/>
-					</label>
-				{:else}
-					<label class="block">
-						<span class="text-xs font-medium">{m.cms_navigation_target()}</span>
-						<select
-							name="target_id"
-							bind:value={addTargetId}
-							class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-						>
-							<option value="">— {m.cms_navigation_pick()} —</option>
-							{#each targetOptions() as opt (opt.id)}
-								<option value={opt.id}>{opt.label}</option>
-							{/each}
-						</select>
-					</label>
-				{/if}
-			</div>
-			<Button type="submit">{m.cms_navigation_add_item()}</Button>
-		</form>
-
-		<!-- Delete menu (only allow when it's not one of the stock keys) -->
-		{#if activeMenu.key !== 'primary' && activeMenu.key !== 'footer'}
-			<form
-				method="POST"
-				action="?/deleteMenu"
-				use:enhance={({ cancel }) => {
-					if (!confirm(m.cms_delete_confirm())) {
-						cancel();
-						return;
-					}
-					return async ({ update }) => update();
-				}}
-			>
-				<input type="hidden" name="id" value={activeMenu.id} />
+			<form method="POST" action="?/moveItem" use:enhance>
+				<input type="hidden" name="id" value={item.id} />
+				<input type="hidden" name="direction" value="up" />
 				<Button
 					type="submit"
-					variant="outline"
-					size="sm"
-					class="border-destructive text-destructive hover:bg-destructive/10 hover:text-destructive"
+					variant="ghost"
+					size="icon"
+					disabled={i === 0}
+					aria-label={`${m.admin_nav_move_up()}: ${itemLabel(item)}`}
+					title={m.admin_nav_move_up()}
 				>
-					{m.cms_navigation_delete_menu()}
+					<ArrowUp aria-hidden="true" />
 				</Button>
 			</form>
+			<form method="POST" action="?/moveItem" use:enhance>
+				<input type="hidden" name="id" value={item.id} />
+				<input type="hidden" name="direction" value="down" />
+				<Button
+					type="submit"
+					variant="ghost"
+					size="icon"
+					disabled={i === count - 1}
+					aria-label={`${m.admin_nav_move_down()}: ${itemLabel(item)}`}
+					title={m.admin_nav_move_down()}
+				>
+					<ArrowDown aria-hidden="true" />
+				</Button>
+			</form>
+			<form
+				method="POST"
+				action="?/deleteItem"
+				use:enhance={confirmSubmit({
+					title: m.admin_delete_named_confirm({ name: itemLabel(item) }),
+					body: childrenOf[item.id]?.length
+						? m.admin_nav_delete_with_children()
+						: m.admin_delete_cannot_undo(),
+					confirmLabel: m.cms_delete(),
+					tone: 'critical'
+				})}
+			>
+				<input type="hidden" name="id" value={item.id} />
+				<Button
+					type="submit"
+					variant="ghost"
+					size="icon"
+					class="text-destructive hover:text-destructive"
+					aria-label={`${m.cms_delete()}: ${itemLabel(item)}`}
+					title={m.cms_delete()}
+				>
+					<Trash2 aria-hidden="true" />
+				</Button>
+			</form>
+		</div>
+		{#if childrenOf[item.id]?.length}
+			<ul class="divide-y divide-border border-t border-border">
+				{#each childrenOf[item.id] as child, ci (child.id)}
+					{@render itemRow(child, ci, childrenOf[item.id].length, depth + 1)}
+				{/each}
+			</ul>
 		{/if}
-	{/if}
-</PageShell>
+	</li>
+{/snippet}
+
+<Page
+	title={m.cms_navigation()}
+	description={m.cms_navigation_help()}
+	secondaryActions={[
+		{
+			label: createMenuOpen ? m.cms_cancel() : m.cms_navigation_new_menu(),
+			onSelect: () => (createMenuOpen = !createMenuOpen)
+		}
+	]}
+	moreActions={activeMenu && activeMenu.key !== 'primary' && activeMenu.key !== 'footer'
+		? [
+				{
+					label: m.cms_navigation_delete_menu(),
+					onSelect: deleteMenu,
+					icon: Trash2,
+					tone: 'critical'
+				}
+			]
+		: []}
+>
+	<Stack gap="section">
+		{#if form?.error}
+			<Banner tone="critical">{form.error}</Banner>
+		{/if}
+
+		{#if createMenuOpen}
+			<Card title={m.cms_navigation_new_menu()}>
+				<form
+					method="POST"
+					action="?/createMenu"
+					use:enhance={() =>
+						async ({ update, result }) => {
+							await update();
+							if (result.type === 'success') createMenuOpen = false;
+						}}
+				>
+					<Stack>
+						<div class="grid gap-[var(--admin-space-stack)] md:grid-cols-2 [&>*]:min-w-0">
+							<FormField label={m.cms_navigation_menu_label()} required>
+								{#snippet control(a)}
+									<TextInput id={a.id} aria-describedby={a.describedBy} name="label" required />
+								{/snippet}
+							</FormField>
+							<FormField
+								label={m.cms_navigation_menu_key()}
+								help={m.admin_nav_menu_key_help()}
+								required
+							>
+								{#snippet control(a)}
+									<TextInput
+										id={a.id}
+										aria-describedby={a.describedBy}
+										name="key"
+										required
+										autocapitalize="off"
+										spellcheck={false}
+										class="font-mono"
+									/>
+								{/snippet}
+							</FormField>
+						</div>
+						<div>
+							<Button type="submit">{m.cms_navigation_create_menu()}</Button>
+						</div>
+					</Stack>
+				</form>
+			</Card>
+		{/if}
+
+		<!-- Menu switcher: 44px tabs on phones. -->
+		<div role="tablist" aria-label={m.cms_navigation()} class="flex flex-wrap gap-2">
+			{#each data.menus as menu (menu.id)}
+				<button
+					type="button"
+					role="tab"
+					aria-selected={activeMenuId === menu.id}
+					onclick={() => (activeMenuId = menu.id)}
+					class="type-body inline-flex min-h-11 items-center rounded-[var(--admin-radius-control)] border px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9 {activeMenuId ===
+					menu.id
+						? 'border-foreground bg-foreground text-background type-medium'
+						: 'border-input bg-card text-foreground hover:bg-muted'}"
+				>
+					{menuLabel(menu)}
+					{#if !STOCK_MENUS[menu.key]}
+						<span class="type-help ml-1.5 opacity-70">({menu.key})</span>
+					{/if}
+				</button>
+			{/each}
+		</div>
+
+		{#if activeMenu}
+			<Card title={menuLabel(activeMenu)} flush>
+				{#if topLevel.length === 0}
+					<EmptyState class="border-0" title={m.cms_navigation_items_empty()} />
+				{:else}
+					<ul class="divide-y divide-border">
+						{#each topLevel as item, i (item.id)}
+							{@render itemRow(item, i, topLevel.length, 0)}
+						{/each}
+					</ul>
+				{/if}
+			</Card>
+
+			<Card title={m.cms_navigation_add_item()}>
+				<form
+					method="POST"
+					action="?/addItem"
+					use:enhance={() =>
+						async ({ update, result }) => {
+							await update();
+							if (result.type === 'success') resetAdd();
+						}}
+				>
+					<input type="hidden" name="menu_id" value={activeMenu.id} />
+					<Stack>
+						<div class="grid gap-[var(--admin-space-stack)] md:grid-cols-2 [&>*]:min-w-0">
+							<FormField label={`${m.cms_navigation_label()} (${m.admin_article_content_th()})`}>
+								{#snippet control(a)}
+									<TextInput id={a.id} name="label_th" bind:value={addLabelTh} />
+								{/snippet}
+							</FormField>
+							<FormField label={`${m.cms_navigation_label()} (${m.admin_article_content_en()})`} required>
+								{#snippet control(a)}
+									<TextInput id={a.id} name="label_en" bind:value={addLabelEn} required />
+								{/snippet}
+							</FormField>
+						</div>
+						<div class="grid gap-[var(--admin-space-stack)] md:grid-cols-2 [&>*]:min-w-0">
+							<FormField label={m.cms_navigation_kind()}>
+								{#snippet control(a)}
+									<Select id={a.id} name="kind" bind:value={addKind}>
+										<option value="page">{m.admin_nav_kind_page()}</option>
+										<option value="article">{m.admin_nav_kind_article()}</option>
+										<option value="category">{m.admin_nav_kind_category()}</option>
+										<option value="tag">{m.admin_nav_kind_tag()}</option>
+										<option value="custom">{m.admin_nav_kind_custom()}</option>
+									</Select>
+								{/snippet}
+							</FormField>
+							{#if addKind === 'custom'}
+								<FormField label={m.cms_navigation_custom_url()}>
+									{#snippet control(a)}
+										<TextInput
+											id={a.id}
+											name="custom_url"
+											type="url"
+											inputmode="url"
+											bind:value={addCustomUrl}
+											placeholder="https://…"
+											class="font-mono"
+										/>
+									{/snippet}
+								</FormField>
+							{:else}
+								<FormField label={m.cms_navigation_target()}>
+									{#snippet control(a)}
+										<Select id={a.id} name="target_id" bind:value={addTargetId}>
+											<option value="">— {m.cms_navigation_pick()} —</option>
+											{#each targetOptions() as opt (opt.id)}
+												<option value={opt.id}>{opt.label}</option>
+											{/each}
+										</Select>
+									{/snippet}
+								</FormField>
+							{/if}
+						</div>
+						<div>
+							<Button type="submit" variant="outline">{m.cms_navigation_add_item()}</Button>
+						</div>
+					</Stack>
+				</form>
+			</Card>
+
+			<form bind:this={deleteMenuForm} method="POST" action="?/deleteMenu" class="hidden" use:enhance>
+				<input type="hidden" name="id" value={activeMenu.id} />
+			</form>
+		{/if}
+	</Stack>
+</Page>

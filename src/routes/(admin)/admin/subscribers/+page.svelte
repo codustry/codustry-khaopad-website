@@ -4,9 +4,17 @@
 	import { invalidateAll } from '$app/navigation';
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
-	import { Badge, Button } from '$lib/components/ui';
-	import { PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
-	import { Mail } from '@lucide/svelte';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatAdminDate } from '$lib/i18n/format';
+	import { Button } from '$lib/components/ui';
+	import {
+		confirmSubmit,
+		IndexTable,
+		StatusBadge,
+		EmptyState,
+		type Column
+	} from '$lib/components/admin';
+	import { Page, Card, Stack, Inline, Banner, LinkAction } from '$lib/components/admin/kit';
 	import type { SubscriberRecord } from '$lib/server/content/types';
 
 	let {
@@ -21,13 +29,6 @@
 
 	let sending = $state(false);
 	let sendResult = $state<string | null>(null);
-
-	function fmt(iso: string | null): string {
-		if (!iso) return '—';
-		const d = new Date(iso);
-		if (Number.isNaN(d.getTime())) return iso;
-		return d.toLocaleString();
-	}
 
 	function statusOf(s: SubscriberRecord): string {
 		if (s.unsubscribedAt) return 'unsubscribed';
@@ -80,43 +81,50 @@
 	const columns: Column<SubscriberRecord>[] = [
 		{ key: 'email', header: m.cms_subscribers_email(), cell: emailCell },
 		{ key: 'status', header: m.col_status(), cell: statusCell },
-		{ key: 'locale', header: m.cms_subscribers_locale(), cell: localeCell },
+		{ key: 'locale', header: m.cms_subscribers_locale(), cell: localeCell, mobile: 'hidden' },
 		{ key: 'signedUp', header: m.cms_subscribers_signed_up(), cell: signedUpCell },
-		{ key: 'actions', header: '', align: 'right', cell: actionsCell }
+		{ key: 'actions', header: m.col_actions(), align: 'right', cell: actionsCell, mobile: 'end' }
 	];
 </script>
 
 {#snippet emailCell(s: SubscriberRecord)}
-	<span class="font-mono text-xs">{s.email}</span>
+	<span class="block break-all">{s.email}</span>
 {/snippet}
 
 {#snippet statusCell(s: SubscriberRecord)}
-	<StatusBadge status={statusOf(s)} />
+	<StatusBadge domain="subscriber" status={statusOf(s)} />
 {/snippet}
 
 {#snippet localeCell(s: SubscriberRecord)}
-	<span class="text-xs uppercase text-muted-foreground">{s.locale}</span>
+	<span class="type-help ink-subdued">{s.locale === 'th' ? m.admin_article_content_th() : m.admin_article_content_en()}</span>
 {/snippet}
 
 {#snippet signedUpCell(s: SubscriberRecord)}
-	<span class="text-xs tabular-nums text-muted-foreground">{fmt(s.createdAt)}</span>
+	<span class="type-help ink-subdued tabular-nums">{formatAdminDate(s.createdAt, getLocale())}</span>
 {/snippet}
 
 {#snippet actionsCell(s: SubscriberRecord)}
 	<form
 		method="POST"
 		action="?/delete"
-		use:enhance={({ cancel }) => {
-			if (!confirm(m.cms_delete_confirm())) {
-				cancel();
-				return;
-			}
-			return async ({ update }) => update();
-		}}
+		use:enhance={confirmSubmit({
+			title: m.admin_delete_named_confirm({ name: s.email }),
+			body: m.admin_delete_cannot_undo(),
+			confirmLabel: m.cms_delete(),
+			tone: 'critical'
+		})}
 		class="inline"
 	>
 		<input type="hidden" name="id" value={s.id} />
-		<Button type="submit" variant="destructive" size="sm">{m.cms_delete()}</Button>
+		<Button
+			type="submit"
+			variant="ghost"
+			size="sm"
+			class="text-destructive hover:text-destructive"
+			aria-label={m.admin_delete_named_confirm({ name: s.email })}
+		>
+			{m.cms_delete()}
+		</Button>
 	</form>
 {/snippet}
 
@@ -124,60 +132,48 @@
 	<title>{m.cms_subscribers()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader title={m.cms_subscribers()} description={m.cms_subscribers_help()} icon={Mail}>
-		{#snippet actions()}
-			<Badge variant="secondary">{data.totalActive} {m.cms_subscribers_active()}</Badge>
-		{/snippet}
-	</PageHeader>
-
-	<div class="space-y-6">
+<Page width="wide" title={m.cms_subscribers()} description={m.cms_subscribers_help()}>
+	{#snippet titleMeta()}
+		<StatusBadge
+			status="active"
+			label={m.admin_subscribers_active_count({ count: String(data.totalActive) })}
+			tone="neutral"
+		/>
+	{/snippet}
+	<Stack gap="section">
 		{#if !data.providerConfigured}
-			<div
-				class="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100"
-			>
-				<p class="font-medium">{m.cms_subscribers_no_provider_title()}</p>
-				<p class="mt-1">{m.cms_subscribers_no_provider_help()}</p>
-				<p class="mt-2">
-					<a href={resolve('/(admin)/admin/settings')} class="underline hover:no-underline"
-						>{m.admin_go_to_settings()} →</a
-					>
-				</p>
-			</div>
+			<Banner tone="attention" title={m.cms_subscribers_no_provider_title()}>
+				<p>{m.cms_subscribers_no_provider_help()}</p>
+				{#snippet action()}
+					<LinkAction href={resolve('/(admin)/admin/settings')}>{m.admin_go_to_settings()}</LinkAction>
+				{/snippet}
+			</Banner>
 		{:else}
-			<div
-				class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card px-4 py-3"
-			>
-				<div>
-					<p class="text-sm font-medium">{m.cms_subscribers_send_digest()}</p>
-					<p class="text-xs text-muted-foreground">{m.cms_subscribers_send_digest_help()}</p>
-				</div>
-				<div class="flex gap-2">
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						disabled={sending}
-						onclick={() => sendDigest(true)}
-					>
+			<Card title={m.cms_subscribers_send_digest()} description={m.cms_subscribers_send_digest_help()}>
+				<Inline>
+					<Button type="button" variant="outline" disabled={sending} onclick={() => sendDigest(true)}>
 						{m.cms_subscribers_dry_run()}
 					</Button>
-					<Button type="button" size="sm" disabled={sending} onclick={() => sendDigest(false)}>
+					<Button type="button" disabled={sending} onclick={() => sendDigest(false)}>
 						{sending ? m.cms_saving() : m.cms_subscribers_send_now()}
 					</Button>
-				</div>
-			</div>
-			{#if sendResult}
-				<div class="rounded-md border border-border bg-muted/30 px-4 py-2.5 text-sm">
-					{sendResult}
-				</div>
-			{/if}
+				</Inline>
+				{#if sendResult}
+					<p class="type-body" role="status">{sendResult}</p>
+				{/if}
+			</Card>
 		{/if}
 
-		<DataTable columns={columns} rows={data.subscribers} getKey={(s) => s.id}>
+		<IndexTable
+			caption={m.cms_subscribers()}
+			{columns}
+			rows={data.subscribers}
+			getKey={(s) => s.id}
+			search={false}
+		>
 			{#snippet empty()}
-				<p class="text-sm text-muted-foreground">{m.cms_subscribers_empty()}</p>
+				<EmptyState class="border-0" title={m.cms_subscribers()} description={m.cms_subscribers_empty()} />
 			{/snippet}
-		</DataTable>
-	</div>
-</PageShell>
+		</IndexTable>
+	</Stack>
+</Page>

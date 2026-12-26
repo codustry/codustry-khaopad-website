@@ -4,7 +4,7 @@
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { slugify } from '$lib/utils';
 	import { Button } from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
+	import { confirmSubmit, PageShell, PageHeader } from '$lib/components/admin';
 	import { Blocks } from '@lucide/svelte';
 	import type { ContentBlockRecord } from '$lib/server/content/types';
 
@@ -165,13 +165,7 @@
 									<form
 										method="POST"
 										action="?/delete"
-										use:enhance={({ cancel }) => {
-											if (!confirm(m.cms_delete_confirm())) {
-												cancel();
-												return;
-											}
-											return async ({ update }) => update();
-										}}
+										use:enhance={confirmSubmit({ title: m.admin_delete_named_confirm({ name: block.label }), body: m.admin_delete_cannot_undo(), confirmLabel: m.cms_delete(), tone: 'critical' })}
 									>
 										<input type="hidden" name="id" value={block.id} />
 										<Button type="submit" variant="destructive" size="sm">
