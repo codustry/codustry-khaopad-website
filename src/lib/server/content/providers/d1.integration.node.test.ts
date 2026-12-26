@@ -175,3 +175,66 @@ describe("articles_fts", () => {
     );
   });
 });
+
+describe("deleteNavigationItem", () => {
+  async function menuWithShop() {
+    const menu = await provider.createMenu({ key: "primary", label: "Main" });
+    const item = (label: string, position: number, parentId?: string) =>
+      provider.createNavigationItem({
+        menuId: menu.id,
+        parentId: parentId ?? null,
+        position,
+        labels: { en: label },
+        kind: "custom",
+        customUrl: `/${label.toLowerCase()}`,
+      });
+    const shop = await item("Shop", 0);
+    const blog = await item("Blog", 1);
+    const bags = await item("Bags", 1, shop.id);
+    const hats = await item("Hats", 0, shop.id);
+    return { menu, shop, blog, bags, hats };
+  }
+
+  function rows() {
+    return sqlite
+      .prepare(
+        `SELECT id, parent_id, position FROM navigation_items
+          ORDER BY coalesce(parent_id, ''), position`,
+      )
+      .all() as { id: string; parent_id: string | null; position: number }[];
+  }
+
+  it("moves sub-items to the top level, after the others, in their order", async () => {
+    const { shop, blog, bags, hats } = await menuWithShop();
+    await provider.deleteNavigationItem(shop.id);
+    expect(rows()).toEqual([
+      { id: blog.id, parent_id: null, position: 1 },
+      { id: hats.id, parent_id: null, position: 2 },
+      { id: bags.id, parent_id: null, position: 3 },
+    ]);
+  });
+
+  it("leaves no item pointing at a deleted parent", async () => {
+    const { shop } = await menuWithShop();
+    await provider.deleteNavigationItem(shop.id);
+    const dangling = sqlite
+      .prepare(
+        `SELECT count(*) AS n FROM navigation_items c
+          WHERE c.parent_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM navigation_items p WHERE p.id = c.parent_id)`,
+      )
+      .get() as { n: number };
+    expect(dangling.n).toBe(0);
+  });
+
+  it("deletes a leaf without touching the rest, and ignores an unknown id", async () => {
+    const { shop, blog, bags, hats } = await menuWithShop();
+    await provider.deleteNavigationItem(bags.id);
+    await provider.deleteNavigationItem("missing");
+    expect(rows()).toEqual([
+      { id: shop.id, parent_id: null, position: 0 },
+      { id: blog.id, parent_id: null, position: 1 },
+      { id: hats.id, parent_id: shop.id, position: 0 },
+    ]);
+  });
+});
