@@ -456,6 +456,62 @@ describe("handshake", () => {
     });
   });
 
+  it("activate with promotions_api stores the token sealed and adds discounts.central_reserve", async () => {
+    const { pairing, decoded } = await pairAndActivate();
+    const key = decoded.api_key as string;
+    const params = { id: pairing.connectorId };
+    const bad = await call(activateRoute, {
+      key,
+      method: "POST",
+      path: "/x",
+      params,
+      body: {
+        webhook_url: "https://hooks.tonbab.example/khaopad/tok_1",
+        tonbab: {
+          promotions_api: { base_url: "http://tonbab.example", token: "short" },
+        },
+      },
+    });
+    expect(bad.status).toBe(400);
+    const token = "tbp_live_0123456789abcdefABCDEF";
+    const on = await call(activateRoute, {
+      key,
+      method: "POST",
+      path: "/x",
+      params,
+      body: {
+        webhook_url: "https://hooks.tonbab.example/khaopad/tok_1",
+        tonbab: {
+          channel_store_id: "cs_1",
+          promotions_api: { base_url: "https://api.tonbab.example/", token },
+        },
+      },
+    });
+    expect(on.status).toBe(200);
+    expect(JSON.stringify(on.body)).not.toContain(token);
+    const row = sqlite
+      .prepare(`SELECT config, secret_refs FROM connectors WHERE id = ?`)
+      .get(pairing.connectorId) as { config: string; secret_refs: string };
+    expect(JSON.parse(row.config).promotions_api).toEqual({
+      base_url: "https://api.tonbab.example",
+    });
+    expect(row.config).not.toContain(token);
+    expect(JSON.parse(row.secret_refs)).toContain("TONBAB_PROMOTIONS_TOKEN");
+    // Stored encrypted, readable by the client.
+    expect(await getSecret(env, "TONBAB_PROMOTIONS_TOKEN")).toBe(token);
+    const stored = sqlite
+      .prepare(
+        `SELECT * FROM managed_secrets WHERE key = 'TONBAB_PROMOTIONS_TOKEN'`,
+      )
+      .get();
+    expect(JSON.stringify(stored)).not.toContain(token);
+    const health = await call(healthRoute, { key, path: "/x", params });
+    expect(health.body.capabilities).toEqual([
+      "discounts.v2",
+      "discounts.central_reserve",
+    ]);
+  });
+
   it("a pairing made before discounts gets them from Grant discount access (same key, audited, scopes_changed sent)", async () => {
     const { pairing, decoded } = await pairAndActivate();
     const key = decoded.api_key as string;

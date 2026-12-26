@@ -1,0 +1,14 @@
+{
+  "_method": "POST",
+  "_path": "/api/v1/promotions/reservations/rsv_8KQ2/release",
+  "Content-Type": "application/json",
+  "Authorization": "Bearer <TONBAB_PROMOTIONS_TOKEN>",
+  "Idempotency-Key": "khaopad:con_tonbab01:ord_Gw7d2a:NY-7KQ2M9TA:release",
+  "Khaopad-Signature": "t=1798423000,v1=93a5e2d7dfbbc7efdbb127169772b9dd5f68007cac32965bd9c8730352e10458",
+  "User-Agent": "Khaopad-Promotions/1",
+  "_test": {
+    "secret": "whsec_test_9c1d7e2a4b6f8011aa22bb33cc44dd55",
+    "t": 1798423000,
+    "signed_string_prefix": "1798423000."
+  }
+}

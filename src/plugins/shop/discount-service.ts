@@ -36,6 +36,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { and, eq, count } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { normalizePhone } from "$lib/shop/phone";
+import { queueCentralFollowUp } from "./central-jobs";
 import {
   shopDiscountCodes,
   shopDiscountRedeemCodes,
@@ -614,10 +615,13 @@ export async function releaseRedemption(
 ): Promise<ReleasedRedemption[]> {
   const held = await d1
     .prepare(
-      `SELECT discount_id, redeem_code_id, amount_satang, central_status,
-              central_reservation_id
-       FROM shop_discount_redemptions
-       WHERE order_id = ?1 AND status = 'reserved'`,
+      `SELECT r.discount_id, r.redeem_code_id, r.amount_satang, r.central_status,
+              r.central_reservation_id, r.central_connector_id,
+              COALESCE(rc.code, d.code) AS code
+       FROM shop_discount_redemptions r
+       LEFT JOIN shop_discount_redeem_codes rc ON rc.id = r.redeem_code_id
+       LEFT JOIN shop_discount_codes d ON d.id = r.discount_id
+       WHERE r.order_id = ?1 AND r.status = 'reserved'`,
     )
     .bind(orderId)
     .all<{
@@ -626,6 +630,8 @@ export async function releaseRedemption(
       amount_satang: number;
       central_status: string | null;
       central_reservation_id: string | null;
+      central_connector_id: string | null;
+      code: string | null;
     }>();
   const rows = held.results ?? [];
   if (rows.length === 0) return [];
@@ -636,6 +642,30 @@ export async function releaseRedemption(
     )
     .bind(orderId)
     .run();
+  // §7: a code held centrally (Tonbab) is released there too, by a
+  // retried sync job. If this queueing is lost, Tonbab's reservation
+  // lapses on its own TTL.
+  for (const r of rows) {
+    if (
+      r.central_status === "reserved" &&
+      r.central_reservation_id &&
+      r.central_connector_id &&
+      r.code
+    ) {
+      await queueCentralFollowUp(d1, {
+        connectorId: r.central_connector_id,
+        action: "release",
+        discountId: r.discount_id,
+        orderId,
+        code: r.code,
+        reservationId: r.central_reservation_id,
+        amountSatang: r.amount_satang,
+        reason,
+      }).catch(() => {
+        /* best-effort: the central TTL covers a lost release */
+      });
+    }
+  }
   await recordRedemptionFeed(
     d1,
     rows.map((r) => ({

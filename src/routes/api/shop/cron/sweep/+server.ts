@@ -22,6 +22,7 @@ import { dbErrorMessage } from "$lib/db-error";
  */
 import { error, json } from "@sveltejs/kit";
 import { CartService } from "$plugins/shop/cart-service";
+import { sweepCentralCommits } from "$plugins/shop/central-jobs";
 import { flushConversions } from "$lib/server/marketing/conversions";
 import {
   OrderService,
@@ -63,6 +64,18 @@ async function runSweep(ctx: SettleContext) {
   } catch (err) {
     console.warn(
       "[shop.cron] pending-order expiry failed:",
+      err instanceof Error ? dbErrorMessage(err) : err,
+    );
+  }
+
+  // Promotions §7: queue the Tonbab commit of any paid order's
+  // cross-channel code still held centrally (safety net for markPaid).
+  let centralCommits = 0;
+  try {
+    centralCommits = await sweepCentralCommits(env.DB);
+  } catch (err) {
+    console.warn(
+      "[shop.cron] central commit sweep failed:",
       err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
@@ -135,6 +148,7 @@ async function runSweep(ctx: SettleContext) {
     conversions,
     abandonedCarts,
     expiredOrders,
+    centralCommits,
     recoveryEmailsSent,
     ms,
   };

@@ -4,6 +4,7 @@
  */
 import { defineConnector, registerConnector } from "./manifest";
 import { createTonbabPairing, tonbabOnDisconnect } from "./tonbab";
+import { CENTRAL_JOB, runCentralJob } from "./tonbab-central";
 import { R2MediaService } from "$lib/server/media";
 import {
   CREATE_JOB,
@@ -51,6 +52,8 @@ export const tonbabConnector = defineConnector({
     [CREATE_JOB]: (ctx, payload) => runCreateJob(ctx, payload),
     [IMAGES_JOB]: (ctx, payload) =>
       runImagesJob(ctx, payload, jobMedia(ctx.env)),
+    // Promotions §7: commit or release a cross-channel code at Tonbab.
+    [CENTRAL_JOB]: (ctx, payload) => runCentralJob(ctx, payload),
   },
   auth: "pairing_code",
   singleton: true,

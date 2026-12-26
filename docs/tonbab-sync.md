@@ -40,6 +40,14 @@ the subscription, marks the connector active and sends a signed `ping`.
 `/deactivate` (Tonbab turned it off; shown as paused) and `/health` take
 the same key.
 
+Cross-channel single-use codes (`redemption_scope: "global"`): when
+Tonbab's `activate` carries `tonbab.promotions_api { base_url, token }`,
+checkout reserves such a code at Tonbab before the order is written,
+commits it when the order is paid and releases it on cancel or expiry
+(connector sync jobs, retried). Tonbab unreachable means the code is
+refused ("can't verify this code right now"); codes for this channel
+only keep working. Details: promotions.md §7.
+
 **Generate a new code** revokes the previous key, subscription and
 inbound secret at once. **Disconnect** does the same for an active
 connection and cancels queued work. Every step is in the audit log.
