@@ -1,9 +1,11 @@
 # Promotions v2: connector contract additions
 
-Status: **draft contract**. Nothing here is served yet. The shapes are
-fixed now so a connector (for example a back-office system such as
+Status: **served** for the scopes, endpoints and events (§1–§4).
+§5 (order payload) and §7 (cross-channel reservation) are still marked
+"not served yet" below until the checkout engine and the reservation
+client land. A connector (for example a back-office system such as
 Tonbab that acts as the promotion master for several sales channels)
-can build against them while Khao Pad builds the endpoints.
+pushes promotions and codes with these calls.
 
 Everything here is **additive** to `api_version 2026-12-25`. Existing
 keys keep their meaning, and existing pairings keep working: the new
@@ -15,6 +17,9 @@ scopes are only granted on request.
 - Contract test: `src/lib/server/connectors/promotions-contract.node.test.ts`
   (validates every fixture, checks the money, verifies the signatures,
   and fails if a fixture differs from what the generator builds)
+- Server test: `src/lib/server/admin-api/discounts.integration.node.test.ts`
+  sends the fixture requests to the real endpoints and compares every
+  response with its fixture (only generated ids and timestamps differ)
 
 Conventions are the Admin API's (see `docs/admin-api.md`): base URL
 `{site_url}/api/v1/admin`, integer satang (`*_satang`), ISO-8601 UTC
@@ -29,18 +34,25 @@ envelope.
 | `discounts:read`  | list promotions, codes, usage and the redemption feed  |
 | `discounts:write` | upsert promotions, add or disable codes, change status |
 
-- A new pairing includes both scopes when the admin ticks "Let the
-  connector manage discounts" (on by default).
+- A new Tonbab pairing includes both scopes, and its webhook
+  subscription includes the four `discount.*` events (§4). Pushing
+  promotions and codes is the connector's job, and every promotion it
+  manages stays read-only in the Khao Pad admin apart from **Pause on
+  this site**.
 - An existing pairing gets them from Settings → Apps & channels →
-  connector → **Grant discount access**. Khao Pad adds the scopes to the
-  existing key (audited) and sends `connector.scopes_changed`; the
+  Tonbab → **Grant discount access** (super admin). Khao Pad adds the
+  scopes to the existing key and the events to its subscription
+  (audited as `connector.scopes_change`) and sends
+  `connector.scopes_changed` with `{ connector_id, scopes }`; the
   connector re-reads `health`.
-- `GET /connectors/{id}/health` gains
-  `capabilities: ["discounts.v2", "discounts.central_reserve"]`. A
+- Any other API key can be given the scopes by name. Its promotions are
+  stored under `source = "api_key:<key id>"`.
+- `GET /connectors/{id}/health` gains `capabilities`. It lists
+  `discounts.v2` when the connector's key holds both discount scopes. A
   connector enables promotion push for a site only when it sees
-  `discounts.v2`. `discounts.central_reserve` means the site will call
-  the connector's reserve API for `redemption_scope: "global"` codes
-  (§7).
+  `discounts.v2`. `discounts.central_reserve` (§7, not served yet) will
+  mean the site calls the connector's reserve API for
+  `redemption_scope: "global"` codes.
 - For the central reserve, the `activate` body gains
   `tonbab.promotions_api: { base_url, token }`: a token scoped to
   reserving codes for this channel. Khao Pad stores it sealed in the
@@ -87,7 +99,7 @@ Khao Pad admin for local promotions keep their existing rule
 **Phones** are E.164 (`+66812345678`). Khao Pad accepts `0812345678` from
 its own forms and normalises it; on the wire it is always E.164.
 
-## 3. Endpoints Khao Pad will serve
+## 3. Endpoints Khao Pad serves
 
 | Method and path                                                   | Scope           | Fixtures                                                                                                                                                   |
 | ----------------------------------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -103,13 +115,31 @@ its own forms and normalises it; on the wire it is always E.164.
 
 ### 3.1 Upsert
 
+- `external_id`: 1–200 characters of `A–Z a–z 0–9 _ . : -`.
+- A promotion belongs to the key's `source` (`connector:<id>` for a
+  connector's key). `GET`/`POST …/by-external/{external_id}…` only see
+  the calling key's own promotions; `GET /discounts` lists all of them.
 - `Idempotency-Key` is required; `<external_id>:v<version>` is a good key.
+  The same key with the same body replays the stored answer
+  (`Idempotent-Replayed: true`); the same key with another body is
+  `409 idempotency_key_reused`.
 - Applied only when `version` > the stored version. Otherwise
   `200 { applied: false, reason: "stale_version" }` with the stored
   `version`.
+- `400 invalid_request` with `details.errors[]` (every problem, one
+  line each) when the body breaks a rule of §2.
 - A type or feature the site can't run: `422 unsupported_feature` with
-  `details.features[]` (for example `gift_variant_not_found` when the
-  gift SKU isn't in the catalogue). Nothing is written.
+  `details.features[]`. Nothing is written. Features:
+  `gift_variant_not_found` (the gift SKU isn't an active variant here),
+  `segment_not_supported` (only `first_order` and `members` are).
+- Applied with a caveat, listed in `warnings[]`: `sku_not_found` (a
+  target SKU isn't sold here yet; targets match by SKU at checkout, so
+  it starts matching once the product exists), `collection_not_found`,
+  `customer_refs_ignored` (this site binds by email and phone only),
+  `budget_not_enforced` (stored for reports; the connector enforces it).
+- `code_set.shared_code` must be free on this site:
+  `409 conflict` with `details.reason: "code_taken"` otherwise. Changing
+  it on a later version disables the old text.
 - Rows created this way have `source = "connector:<connector_id>"` and
   are read-only in the Khao Pad admin, apart from **Pause on this site**
   (`paused_locally`), which raises `discount.updated`.
@@ -123,11 +153,17 @@ its own forms and normalises it; on the wire it is always E.164.
   retry is safe), `code_taken` (the text belongs to another code or
   promotion), `invalid` (fails the code rule or a binding format). One
   bad item never fails the batch.
-- Binding: `customer_ref`, `customer_email` (lower-case) and
-  `customer_phone` (E.164). When any is set, the checkout identity must
-  match at least one of them.
+- Binding: `customer_email` (lower-case) and `customer_phone` (E.164).
+  When either is set, the checkout identity must match at least one of
+  them. `customer_ref` is accepted for the connector's own bookkeeping
+  and does not bind on this site.
 - `expires_at` is per code. `max_uses` is per code (`1` = single use,
-  `null` = unlimited).
+  `null` = unlimited). A code sent **without** the key takes the
+  promotion's `code_set.unique` default (`max_uses_per_code`, and an
+  expiry of `days_from_issue` from now or the absolute `at`); an
+  explicit `null` means none.
+- `404 not_found` for an unknown `external_id`; `409 conflict` for an
+  automatic promotion (it has no codes).
 
 ### 3.3 Disable (burn propagation)
 
@@ -147,7 +183,12 @@ promotion without a full upsert.
 - Usage: `{ reserved, redeemed, released_30d, discount_satang, orders, by_code_status: { active, used, disabled, expired } }`.
 - The feed is the safety net for missed events, read like the order
   poll (`updated_since` with a 10-minute overlap, dedupe by `id`).
-  `customer` is `null` without `customers:read`.
+  It has one row per (promotion, order): a use moves from `reserved` to
+  `redeemed` or `released` and its `updated_at` moves with it. A
+  released use reports `amount_satang: 0`. `customer` is `null` without
+  `customers:read`.
+- `GET /collections` also returns `title_localizations`, `status` and
+  `updated_at`, and pages like the other lists.
 
 ## 4. Events
 
@@ -170,7 +211,7 @@ the test secret in `_test`).
   `discount.reserved` (provisionally), confirm on `redeemed`, and
   un-burn on `released`.
 
-## 5. Order payload additions
+## 5. Order payload additions (not served yet)
 
 Fixture: `orders.get.stacked-discounts-gwp.json`: a gift-with-purchase
 code, an automatic 10% off the order and free shipping on one order.
@@ -210,7 +251,7 @@ or phone is known, still rate-limited), `FIRST_ORDER_ONLY`,
 `NOT_COMBINABLE`, `GIFT_OUT_OF_STOCK`, `MAX_CODES`. A disabled code and
 an internal placeholder code both answer `NOT_FOUND`.
 
-## 7. Cross-channel single-use codes (`redemption_scope: "global"`)
+## 7. Cross-channel single-use codes (`redemption_scope: "global"`, not served yet)
 
 - Khao Pad first takes its own atomic reservation, then calls the
   connector's reserve API (1.5 s timeout):

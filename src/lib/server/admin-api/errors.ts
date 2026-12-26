@@ -12,6 +12,7 @@ export type AdminApiErrorCode =
   | "sku_not_found"
   | "not_tracked"
   | "conflict"
+  | "unsupported_feature"
   | "too_large"
   | "idempotency_key_required"
   | "idempotency_key_reused"

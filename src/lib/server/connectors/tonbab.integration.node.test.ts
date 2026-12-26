@@ -25,7 +25,9 @@ import {
   getConnector,
   setCapabilities,
   setPaused,
+  grantTonbabDiscountAccess,
   stockOwner,
+  TONBAB_DISCOUNT_EVENTS,
   TONBAB_SCOPES,
 } from "./index";
 import { POST as activateRoute } from "../../../routes/api/v1/admin/connectors/[id]/activate/+server";
@@ -359,6 +361,7 @@ describe("handshake", () => {
     expect(Object.keys(health.body).sort()).toEqual(
       [
         "api_version",
+        "capabilities",
         "errors_24h",
         "last_inbound_at",
         "last_outbound_at",
@@ -366,6 +369,8 @@ describe("handshake", () => {
         "status",
       ].sort(),
     );
+    // Promotions v2: a new pairing carries the discount scopes.
+    expect(health.body.capabilities).toEqual(["discounts.v2"]);
     expect(health.body.product_sync).toEqual({
       enabled: false,
       push_path: "/api/connectors/tonbab/products",
@@ -449,6 +454,67 @@ describe("handshake", () => {
       from: "https://hooks.tonbab.example",
       to: "https://hooks2.tonbab.example",
     });
+  });
+
+  it("a pairing made before discounts gets them from Grant discount access (same key, audited, scopes_changed sent)", async () => {
+    const { pairing, decoded } = await pairAndActivate();
+    const key = decoded.api_key as string;
+    const params = { id: pairing.connectorId };
+    // Simulate an older pairing: no discount scopes, no discount events.
+    const connector = sqlite
+      .prepare(`SELECT api_key_id, webhook_id FROM connectors WHERE id = ?`)
+      .get(pairing.connectorId) as { api_key_id: string; webhook_id: string };
+    sqlite
+      .prepare(`UPDATE api_keys SET scopes = ? WHERE id = ?`)
+      .run(
+        JSON.stringify(
+          TONBAB_SCOPES.filter((s) => !s.startsWith("discounts:")),
+        ),
+        connector.api_key_id,
+      );
+    const wh = await content.getWebhook(connector.webhook_id);
+    await content.updateWebhook(connector.webhook_id, {
+      events: wh!.events.filter((e) => !e.startsWith("discount.")),
+    });
+    const before = await call(healthRoute, { key, path: "/x", params });
+    expect(before.body.capabilities).toEqual([]);
+
+    calls = [];
+    const r = await grantTonbabDiscountAccess(
+      { env, content },
+      pairing.connectorId,
+      "admin1",
+    );
+    await settle();
+    expect(r.changed).toBe(true);
+    expect(r.scopes).toEqual(
+      expect.arrayContaining(["discounts:read", "discounts:write"]),
+    );
+    const after = await call(healthRoute, { key, path: "/x", params });
+    expect(after.body.capabilities).toEqual(["discounts.v2"]);
+    expect((await content.getWebhook(connector.webhook_id))!.events).toEqual(
+      expect.arrayContaining(TONBAB_DISCOUNT_EVENTS),
+    );
+    const sent = calls.map((c) => JSON.parse(c.body));
+    expect(
+      sent.find((b) => b.type === "connector.scopes_changed")?.data,
+    ).toMatchObject({
+      connector_id: pairing.connectorId,
+    });
+    expect(
+      sqlite
+        .prepare(
+          `SELECT COUNT(*) AS n FROM audit_log WHERE action = 'connector.scopes_change'`,
+        )
+        .get(),
+    ).toEqual({ n: 1 });
+    // Idempotent: a second grant changes nothing.
+    const again = await grantTonbabDiscountAccess(
+      { env, content },
+      pairing.connectorId,
+      "admin1",
+    );
+    expect(again.changed).toBe(false);
   });
 
   it("disconnect revokes the key, drops the subscription and wipes the inbound secret", async () => {

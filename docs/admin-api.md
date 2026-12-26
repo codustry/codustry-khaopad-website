@@ -15,17 +15,19 @@ scopes the integration needs. Send it as:
 Authorization: Bearer kp_live_…
 ```
 
-| Scope                | Grants                                                                                                                  |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `orders:read`        | `GET /orders`, `GET /orders/{id}`                                                                                       |
-| `customers:read`     | Adds customer data to order responses. Without it, `email`, `customer`, addresses and `tax_invoice_request` are `null`. |
-| `fulfillments:write` | `POST /orders/{id}/fulfillments`                                                                                        |
-| `payments:write`     | `POST /orders/{id}/payments` (marks an order paid). Never part of a default or connector grant: create a key for it.    |
-| `products:read`      | `GET /products`, `GET /products/{id}`                                                                                   |
-| `inventory:read`     | `GET /inventory`                                                                                                        |
-| `inventory:write`    | `PUT /inventory/{sku}`, `PUT /inventory`                                                                                |
-| `orders:write`       | Reserved.                                                                                                               |
-| `products:write`     | Reserved for product editing (used by the MCP server).                                                                  |
+| Scope                | Grants                                                                                                                      |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `orders:read`        | `GET /orders`, `GET /orders/{id}`                                                                                           |
+| `customers:read`     | Adds customer data to order responses. Without it, `email`, `customer`, addresses and `tax_invoice_request` are `null`.     |
+| `fulfillments:write` | `POST /orders/{id}/fulfillments`                                                                                            |
+| `payments:write`     | `POST /orders/{id}/payments` (marks an order paid). Never part of a default or connector grant: create a key for it.        |
+| `products:read`      | `GET /products`, `GET /products/{id}`, `GET /collections`                                                                   |
+| `inventory:read`     | `GET /inventory`                                                                                                            |
+| `inventory:write`    | `PUT /inventory/{sku}`, `PUT /inventory`                                                                                    |
+| `orders:write`       | Reserved.                                                                                                                   |
+| `products:write`     | Reserved for product editing (used by the MCP server).                                                                      |
+| `discounts:read`     | `GET /discounts`, `GET /discounts/{id}`, `…/usage`, `GET /discounts/by-external/{external_id}`, `GET /discount-redemptions` |
+| `discounts:write`    | `PUT /discounts/by-external/{external_id}`, `…/codes`, `…/codes/disable`, `…/status`                                        |
 
 Each scope grants exactly itself: `inventory:write` does not imply
 `inventory:read`. The content wildcard `*:read` covers only the content
@@ -319,10 +321,15 @@ functions:
 Scope names and `scopeAllows()` are in `src/lib/api-scopes.ts`. Response
 shapes are pinned by the fixtures in `contracts/connectors/fixtures/`.
 
-## Promotions (draft)
+## Promotions
 
-Discount endpoints for connectors (`discounts:read`, `discounts:write`)
-are specified in
+Discount endpoints for connectors (`discounts:read`, `discounts:write`):
+create or update a promotion by its external id, add personal or bulk
+codes (up to 500 per request, one result per item), disable codes,
+pause or archive a promotion, read promotions, usage and the redemption
+feed, and list collections to target. The wire shapes and rules are in
 [`contracts/connectors/promotions.md`](../contracts/connectors/promotions.md),
-with fixtures in `contracts/connectors/fixtures/`. They are a contract
-draft: no route serves them yet.
+with fixtures in `contracts/connectors/fixtures/`; the code is
+`src/lib/server/admin-api/discounts.ts`. The Tonbab pairing includes
+both scopes. Promotions pushed this way are evaluated by the promotions
+engine only, never by the v1 single-discount path.

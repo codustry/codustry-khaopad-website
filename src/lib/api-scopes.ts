@@ -39,6 +39,13 @@ export const ADMIN_SCOPES = [
   "inventory:read",
   "inventory:write",
   "customers:read",
+  // Promotions v2 (contracts/connectors/promotions.md): read promotions,
+  // codes, usage and the redemption feed; create and update promotions,
+  // add and disable codes. Changes what customers pay, so never part of
+  // a default grant: a key gets them by name (the Tonbab pairing asks
+  // for both, because pushing promotions and codes is its job).
+  "discounts:read",
+  "discounts:write",
 ] as const;
 
 export type ContentScope = (typeof CONTENT_SCOPES)[number];

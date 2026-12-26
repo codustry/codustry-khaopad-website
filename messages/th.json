@@ -2292,6 +2292,7 @@
   "admin_err_super_admin_only": "เฉพาะผู้ดูแลระบบสูงสุดเท่านั้น",
   "admin_apps_err_no_pairing": "การเชื่อมต่อนี้ไม่ได้จับคู่ด้วยรหัส",
   "admin_apps_err_not_supported": "ไม่รองรับ",
+  "admin_apps_err_discounts_tonbab_only": "เฉพาะ Tonbab เท่านั้นที่จัดการส่วนลดได้",
   "admin_apps_err_no_manual_sync": "การเชื่อมต่อนี้ไม่มีการซิงค์ด้วยตนเอง",
   "admin_apps_err_resume_first": "กด “ทำงานต่อ” ให้การเชื่อมต่อนี้ก่อนซิงค์",
   "admin_apps_err_job_retry": "งานนี้ลองใหม่ไม่ได้",
@@ -2303,5 +2304,12 @@
   "shop_admin_err_stock_owned": "สต็อกของ {sku} จัดการใน {app} กรุณาแก้ไขที่นั่น",
   "shop_admin_err_stock_owned_new": "สต็อกของ SKU นี้จัดการโดยแอปที่เชื่อมต่อไว้ ให้เพิ่มตัวเลือกด้วยสต็อก 0 แล้วตั้งค่าสต็อกในแอปนั้น",
   "shop_admin_err_sync_off": "การซิงค์สินค้ากับ Tonbab ปิดอยู่",
-  "shop_admin_err_pick_product": "กรุณาเลือกสินค้าอย่างน้อยหนึ่งรายการ"
+  "shop_admin_err_pick_product": "กรุณาเลือกสินค้าอย่างน้อยหนึ่งรายการ",
+  "admin_apps_discounts_title": "ส่วนลด",
+  "admin_apps_discounts_help": "ให้ Tonbab สร้างโปรโมชันและโค้ดส่วนตัวบนเว็บนี้ และรับแจ้งเมื่อมีการใช้โค้ด โปรโมชันที่ Tonbab จัดการจะแก้ไขที่นี่ไม่ได้ ยกเว้นการหยุดชั่วคราวบนเว็บนี้",
+  "admin_apps_discounts_granted": "Tonbab จัดการส่วนลดบนเว็บนี้ได้แล้ว",
+  "admin_apps_discounts_grant": "ให้สิทธิ์จัดการส่วนลด",
+  "admin_apps_discounts_ask": "ขอให้ผู้ดูแลระบบสูงสุดให้สิทธิ์จัดการส่วนลด",
+  "cms_api_scope_discounts_read": "ดูโปรโมชัน โค้ด และจำนวนการใช้",
+  "cms_api_scope_discounts_write": "สร้างและแก้ไขโปรโมชันและโค้ด"
 }

@@ -2292,6 +2292,7 @@
   "admin_err_super_admin_only": "Super admins only",
   "admin_apps_err_no_pairing": "This connector doesn't pair with a code.",
   "admin_apps_err_not_supported": "Not supported",
+  "admin_apps_err_discounts_tonbab_only": "Only Tonbab manages discounts.",
   "admin_apps_err_no_manual_sync": "This connector has no manual sync.",
   "admin_apps_err_resume_first": "Resume the connector before syncing.",
   "admin_apps_err_job_retry": "That job can't be retried.",
@@ -2303,5 +2304,12 @@
   "shop_admin_err_stock_owned": "Stock for {sku} is managed in {app}. Change it there.",
   "shop_admin_err_stock_owned_new": "Stock for this SKU is managed by a connected app. Add the variant with 0 and set stock there.",
   "shop_admin_err_sync_off": "Product sync with Tonbab is off.",
-  "shop_admin_err_pick_product": "Pick at least one product."
+  "shop_admin_err_pick_product": "Pick at least one product.",
+  "admin_apps_discounts_title": "Discounts",
+  "admin_apps_discounts_help": "Lets Tonbab create promotions and personal codes on this site and hear when a code is used. Promotions it manages are read-only here, apart from Pause on this site.",
+  "admin_apps_discounts_granted": "Tonbab can manage discounts on this site.",
+  "admin_apps_discounts_grant": "Grant discount access",
+  "admin_apps_discounts_ask": "Ask a super admin to grant discount access.",
+  "cms_api_scope_discounts_read": "See promotions, codes and how often they are used",
+  "cms_api_scope_discounts_write": "Create and change promotions and codes"
 }
