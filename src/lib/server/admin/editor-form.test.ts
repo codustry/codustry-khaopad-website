@@ -4,6 +4,7 @@ import {
   isPartialLocalization,
   pickEnum,
   readPublishedAt,
+  keepStoredPublishedAt,
 } from "./editor-form";
 
 describe("pickEnum", () => {
@@ -49,5 +50,33 @@ describe("isPartialLocalization", () => {
     expect(
       isPartialLocalization({ title: "", body: "", others: ["excerpt"] }),
     ).toBe(true);
+  });
+});
+
+describe("keepStoredPublishedAt", () => {
+  it("keeps the stored value when only its seconds were dropped", () => {
+    expect(
+      keepStoredPublishedAt(
+        "2026-03-01T02:30:00.000Z",
+        "2026-03-01T02:30:47.123Z",
+      ),
+    ).toBe("2026-03-01T02:30:47.123Z");
+  });
+  it("uses the submitted value when the minute changed", () => {
+    expect(
+      keepStoredPublishedAt(
+        "2026-03-01T02:31:00.000Z",
+        "2026-03-01T02:30:47.123Z",
+      ),
+    ).toBe("2026-03-01T02:31:00.000Z");
+  });
+  it("passes through when either side is empty or invalid", () => {
+    expect(keepStoredPublishedAt(null, "2026-03-01T02:30:47Z")).toBeNull();
+    expect(keepStoredPublishedAt("2026-03-01T02:30:00.000Z", null)).toBe(
+      "2026-03-01T02:30:00.000Z",
+    );
+    expect(keepStoredPublishedAt("2026-03-01T02:30:00.000Z", "nonsense")).toBe(
+      "2026-03-01T02:30:00.000Z",
+    );
   });
 });
