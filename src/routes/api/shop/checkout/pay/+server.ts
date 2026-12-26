@@ -42,6 +42,7 @@ import { dbErrorMessage } from "$lib/db-error";
 import { error, json } from "@sveltejs/kit";
 import { OrderService } from "$plugins/shop/order-service";
 import {
+  PUBLIC_PROVIDER_UNAVAILABLE_MESSAGE,
   diagnoseProviderConfig,
   providerConfigMessage,
   resolveProviderForMethod,
@@ -220,14 +221,15 @@ export const POST: RequestHandler = async ({
     // Key names only, never values.
     const diagnosis = await diagnoseProviderConfig(env, attempted);
     const message = providerConfigMessage(attempted, body.method, diagnosis);
+    // The detail (key names, the admin path) goes to the operator's log
+    // only. This endpoint answers shoppers: the response carries a
+    // neutral message and the code, which the storefront localizes.
     console.error(`[shop.pay] ${order.orderNumber}: ${message}`);
     return json(
       {
         ok: false,
         code: "PAYMENT_PROVIDER_NOT_CONFIGURED",
-        message,
-        missing: diagnosis.missing,
-        undecryptable: diagnosis.undecryptable,
+        message: PUBLIC_PROVIDER_UNAVAILABLE_MESSAGE,
       },
       { status: 503 },
     );

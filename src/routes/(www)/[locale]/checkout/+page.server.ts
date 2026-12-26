@@ -19,6 +19,7 @@ import { listAddresses } from "$lib/server/account";
 import { promptpayDirectProblem } from "$plugins/shop/promptpay-direct";
 import { readPromptpayDirectSettings } from "$plugins/shop/promptpay-direct.server";
 import { readCodSettings } from "$plugins/shop/cod.server";
+import { availableGatewayMethods } from "$plugins/shop/beam-config.server";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -37,7 +38,9 @@ export const load: PageServerLoad = async ({
   const cart = sessionId
     ? await svc.findCart({ sessionId, userId: locals.user?.id ?? null })
     : null;
-  let items = cart ? await svc.listCartItems(cart.id) : [];
+  let items = cart
+    ? await svc.listCartItems(cart.id, toLocale(params.locale))
+    : [];
   if (!cart || items.length === 0)
     throw redirect(303, localePath(toLocale(params.locale), "/cart"));
   const { needsShipping } = await svc.getCartShippingContext(cart.id);
@@ -63,7 +66,7 @@ export const load: PageServerLoad = async ({
       .sort()
       .join(",");
   if (ids(quote.priced.lines) !== ids(items)) {
-    items = await svc.listCartItems(cart.id);
+    items = await svc.listCartItems(cart.id, toLocale(params.locale));
   }
   const subtotal = items.reduce(
     (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
@@ -71,7 +74,10 @@ export const load: PageServerLoad = async ({
   );
   const ppd = await readPromptpayDirectSettings(env.DB);
   const cod = await readCodSettings(env.DB);
+  // v5.1 SF-01: offer only the gateway methods that can take a payment.
+  const gateway = await availableGatewayMethods(env);
   return {
+    gateway,
     summary: quote.summary,
     cart: {
       id: cart.id,

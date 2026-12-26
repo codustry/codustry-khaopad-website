@@ -109,8 +109,17 @@ export const load: LayoutServerLoad = async ({
   // would advertise a dead page on every install that doesn't recruit.
   const hasCareers = resolveFeedUrl(platform?.env) !== null;
 
+  // v5.1 SF-06: the site's own one-line description for meta tags and
+  // the home hero — the operator's hero subtitle (per locale, English
+  // fallback). Null falls back to a neutral message, never engine copy.
+  const heroSubtitle = siteSettings?.homepageHeroSubtitle as
+    Partial<Record<Locale, string>> | undefined;
+  const siteDescription =
+    heroSubtitle?.[locale]?.trim() || heroSubtitle?.en?.trim() || null;
+
   return {
     locale: locals.locale,
+    siteDescription,
     // Only the keys public components read; never secrets such as
     // newsletter.resendKey or operator contact details.
     siteSettings: publicSiteSettings(siteSettings),

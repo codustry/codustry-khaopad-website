@@ -63,10 +63,14 @@ export function discountErrorMessage(reason: string | undefined): string {
     case "NOT_FOUND":
     case "MISSING_CODE":
       return m.shop_discount_err_not_found();
-    case "INACTIVE":
+    // v5.1 SF-17: "not yet" only for a code that has not started; an
+    // expired code says so, and a switched-off one says it is unavailable.
     case "NOT_STARTED":
+      return m.shop_discount_err_not_started();
     case "EXPIRED":
     case "CODE_EXPIRED":
+      return m.shop_discount_err_expired();
+    case "INACTIVE":
     case "PAUSED":
     case "UNSUPPORTED":
       return m.shop_discount_err_inactive();

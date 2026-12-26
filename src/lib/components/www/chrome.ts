@@ -85,6 +85,8 @@ export type SiteHeaderProps = {
 export type SiteFooterProps = {
   locale: string;
   footerNav: readonly ChromeNavItem[];
+  /** The site's name for the copyright line (v5.1, optional). */
+  siteName?: string;
 };
 
 /**
@@ -106,6 +108,11 @@ export type HomePageProps = {
      * `null` when it threw. Typed `unknown` — a deployment narrows it.
      */
     deployment?: unknown;
+    /**
+     * v5.1: collections, newest products and latest articles for the
+     * default home (see `$lib/server/home-featured`). Optional.
+     */
+    featured?: import("$lib/server/home-featured").HomeFeatured;
     /** The load may return more (seo etc.); a home component ignores extras. */
     [key: string]: unknown;
   };

@@ -11,6 +11,8 @@ import type { Locale } from "$lib/server/content/types";
 import { pageCount, parsePage } from "$lib/pagination";
 import { storefrontQueryExpansions } from "$lib/server/search/synonyms";
 import { drizzle } from "drizzle-orm/d1";
+import * as m from "$lib/paraglide/messages";
+import { listingPageTitle } from "$lib/seo/title-template";
 import type { PageServerLoad } from "./$types";
 
 const PAGE_SIZE = 20;
@@ -132,12 +134,17 @@ export const load: PageServerLoad = async ({
     null;
 
   const seo: PageSeo = {
-    title: filterLabel
-      ? `${filterLabel} — ${settings?.siteName ?? "Khao Pad"}`
-      : `${settings?.siteName ?? "Khao Pad"} — Blog`,
+    // v5.1 SF-14: localized, and through the site's title template.
+    title: listingPageTitle(filterLabel ?? m.nav_blog({}, { locale }), {
+      template: settings?.seoTitleTemplate,
+      siteName: settings?.siteName ?? "Khao Pad",
+    }),
     description: filterLabel
-      ? `Articles tagged ${filterLabel}.`
-      : "Latest articles.",
+      ? m.seo_blog_filtered_description({ label: filterLabel }, { locale })
+      : m.seo_blog_description(
+          { site: settings?.siteName ?? "Khao Pad" },
+          { locale },
+        ),
     canonical,
     locale,
     alternates,

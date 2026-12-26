@@ -101,7 +101,7 @@
 						bind:value={name}
 						required
 						maxlength="80"
-						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
+						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-base sm:text-sm"
 					/>
 				</label>
 				<label class="block">
@@ -112,7 +112,7 @@
 						bind:value={email}
 						required
 						maxlength="254"
-						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
+						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-base sm:text-sm"
 					/>
 					<span class="text-xs text-muted-foreground">{m.comments_email_help()}</span>
 				</label>
@@ -125,7 +125,7 @@
 					rows="4"
 					required
 					maxlength="4000"
-					class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
+					class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-base sm:text-sm"
 				></textarea>
 			</label>
 

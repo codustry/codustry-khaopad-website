@@ -242,8 +242,15 @@ export class CartService {
    * List cart items with the context needed to render the cart UI:
    * variant title, product slug, current price (for delta detection),
    * available stock.
+   *
+   * `locale` picks the product title's language (v5.1 SF-03: the Thai
+   * cart used to read in English); a product without a title in that
+   * locale falls back to English, then to its slug.
    */
-  async listCartItems(cartId: string): Promise<ShopCartItemWithContext[]> {
+  async listCartItems(
+    cartId: string,
+    locale: string = "en",
+  ): Promise<ShopCartItemWithContext[]> {
     const items = await this.db
       .select()
       .from(shopCartItems)
@@ -274,11 +281,21 @@ export class CartService {
       .where(
         and(
           inArray(shopProductLocalizations.productId, productIds),
-          eq(shopProductLocalizations.locale, "en"),
+          inArray(
+            shopProductLocalizations.locale,
+            Array.from(new Set([locale, "en"])),
+          ),
         ),
       )
       .all();
-    const enTitleByProduct = new Map(locs.map((l) => [l.productId, l.title]));
+    const titleIn = (loc: string) =>
+      new Map(
+        locs
+          .filter((l) => l.locale === loc && l.title?.trim())
+          .map((l) => [l.productId, l.title]),
+      );
+    const localTitleByProduct = titleIn(locale);
+    const enTitleByProduct = titleIn("en");
 
     const inventoryItems = await this.db
       .select()
@@ -312,9 +329,16 @@ export class CartService {
         variantTitle: v?.titleCached ?? "",
         variantSku: v?.sku ?? null,
         productSlug: p?.slug ?? "",
-        productTitle: p ? (enTitleByProduct.get(p.id) ?? p.slug) : "",
+        productTitle: p
+          ? (localTitleByProduct.get(p.id) ??
+            enTitleByProduct.get(p.id) ??
+            p.slug)
+          : "",
         currentPriceSatang: v?.priceSatang ?? ci.priceSatangAtAdd,
         availableStock: available,
+        sellsWithoutStock: invItem
+          ? !invItem.tracked || Boolean(invItem.continueSellingWhenOutOfStock)
+          : false,
         mediaId: v?.mediaId ?? p?.featuredMediaId ?? null,
       };
     });

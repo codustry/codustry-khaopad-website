@@ -34,7 +34,7 @@
 	<select
 		value={sort ?? (featuredDefault ? '' : 'newest')}
 		onchange={onChange}
-		class="rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+		class="h-11 rounded-md border border-input bg-background px-2 text-base sm:h-9 sm:text-sm"
 	>
 		{#if featuredDefault}
 			<option value="">{m.shop_browse_sort_featured()}</option>

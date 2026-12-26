@@ -31,3 +31,20 @@ export function countryOptions(locale: string): CountryOption[] {
   if (th > 0) options.unshift(...options.splice(th, 1));
   return options;
 }
+
+/**
+ * A country code as a name in the shopper's language ("TH" → "ไทย" /
+ * "Thailand"). Unknown or malformed codes come back unchanged.
+ */
+export function countryName(
+  code: string | null | undefined,
+  locale: string,
+): string {
+  const c = (code ?? "").trim().toUpperCase();
+  if (!c) return "";
+  try {
+    return new Intl.DisplayNames([locale, "en"], { type: "region" }).of(c) ?? c;
+  } catch {
+    return c;
+  }
+}
