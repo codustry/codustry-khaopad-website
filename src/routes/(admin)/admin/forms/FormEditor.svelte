@@ -31,7 +31,13 @@
 
 	type Props = {
 		existing?: FormRecord | null;
-		formState?: { ok?: boolean; error?: string } | null;
+		formState?: {
+			ok?: boolean;
+			error?: string;
+			/** The field the server rejected (0-based), and why. */
+			fieldIndex?: number;
+			fieldProblem?: string;
+		} | null;
 		action: string;
 		/** Id of the <form>, so a header action can submit it. */
 		id: string;
@@ -106,6 +112,9 @@
 	}
 
 	const fieldName = (f: FormFieldDef, i: number) => f.label.trim() || `#${i + 1}`;
+	/** The server named this field as the problem in the last save. */
+	const fieldError = (i: number, problem: 'label' | 'name') =>
+		formState?.fieldIndex === i && formState?.fieldProblem === problem;
 </script>
 
 <form
@@ -213,12 +222,19 @@
 							</div>
 						</div>
 						<div class="grid gap-[var(--admin-space-stack)] md:grid-cols-2 [&>*]:min-w-0">
-							<FormField label={m.cms_forms_field_label()} required>
+							<FormField
+								label={m.cms_forms_field_label()}
+								required
+								error={fieldError(i, 'label') && !field.label.trim()
+									? m.admin_form_err_label_inline()
+									: null}
+							>
 								{#snippet control(a)}
 									<TextInput
 										id={a.id}
 										aria-describedby={a.describedBy}
 										bind:value={field.label}
+										aria-invalid={a.invalid || undefined}
 										required
 									/>
 								{/snippet}
@@ -227,12 +243,16 @@
 								label={m.cms_forms_field_name()}
 								help={m.admin_form_field_name_help()}
 								required
+								error={fieldError(i, 'name') && !field.name.trim()
+									? m.admin_form_err_name_inline()
+									: null}
 							>
 								{#snippet control(a)}
 									<TextInput
 										id={a.id}
 										aria-describedby={a.describedBy}
 										bind:value={field.name}
+										aria-invalid={a.invalid || undefined}
 										pattern="[A-Za-z0-9_\-]+"
 										autocapitalize="off"
 										spellcheck={false}

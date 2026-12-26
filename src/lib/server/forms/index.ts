@@ -161,25 +161,36 @@ export function validateSubmission(
   return { ok: true, data };
 }
 
-/** Stable JSON re-serialization for FormField[]. */
-export function isValidFieldList(value: unknown): value is FormField[] {
-  if (!Array.isArray(value)) return false;
-  for (const item of value) {
-    if (!item || typeof item !== "object") return false;
-    const { name, label } = item as FormField;
-    if (typeof name !== "string" || !name.trim()) return false;
+/**
+ * The first problem in a field list, or null when it is valid. `index`
+ * points at the field (0-based) so the editor can mark it; -1 means the
+ * value is not a list of fields at all.
+ */
+export type FieldListProblem = {
+  index: number;
+  problem: "shape" | "name" | "label" | "kind";
+};
+
+export function fieldListProblem(value: unknown): FieldListProblem | null {
+  if (!Array.isArray(value)) return { index: -1, problem: "shape" };
+  for (const [index, item] of value.entries()) {
+    if (!item || typeof item !== "object") return { index, problem: "shape" };
+    const { name, label, kind } = item as FormField;
+    if (typeof name !== "string" || !name.trim())
+      return { index, problem: "name" };
     // A field without a label shows up blank on the site and in the
     // submissions view, so the builder requires one.
-    if (typeof label !== "string" || !label.trim()) return false;
-    if (
-      !["text", "email", "textarea", "checkbox"].includes(
-        (item as FormField).kind,
-      )
-    ) {
-      return false;
-    }
+    if (typeof label !== "string" || !label.trim())
+      return { index, problem: "label" };
+    if (!["text", "email", "textarea", "checkbox"].includes(kind))
+      return { index, problem: "kind" };
   }
-  return true;
+  return null;
+}
+
+/** Stable JSON re-serialization for FormField[]. */
+export function isValidFieldList(value: unknown): value is FormField[] {
+  return fieldListProblem(value) === null;
 }
 
 const DEFAULT_SUCCESS: Record<"en" | "th", string> = {

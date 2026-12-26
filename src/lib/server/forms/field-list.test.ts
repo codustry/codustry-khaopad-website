@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  fieldListProblem,
   isValidFieldList,
   submissionLocale,
   successMessageFor,
@@ -19,6 +20,23 @@ describe("isValidFieldList", () => {
     expect(isValidFieldList([{ name: "", kind: "text", label: "ชื่อ" }])).toBe(
       false,
     );
+  });
+});
+
+describe("fieldListProblem", () => {
+  it("points at the first field that needs fixing, and why", () => {
+    const ok = { name: "email", kind: "email", label: "อีเมล" };
+    expect(fieldListProblem([ok])).toBeNull();
+    expect(
+      fieldListProblem([ok, { name: "consent", kind: "checkbox", label: " " }]),
+    ).toEqual({ index: 1, problem: "label" });
+    expect(
+      fieldListProblem([ok, ok, { name: "", kind: "text", label: "ชื่อ" }]),
+    ).toEqual({ index: 2, problem: "name" });
+    expect(
+      fieldListProblem([{ name: "x", kind: "select", label: "X" }]),
+    ).toEqual({ index: 0, problem: "kind" });
+    expect(fieldListProblem({})).toEqual({ index: -1, problem: "shape" });
   });
 });
 

@@ -1,4 +1,5 @@
 import { error, fail, redirect } from "@sveltejs/kit";
+import { altTextUpdate } from "$lib/server/media/alt-text";
 import { hasRole, canManageTaxonomy } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
 import type { Actions, PageServerLoad } from "./$types";
@@ -126,9 +127,13 @@ export const actions: Actions = {
     if (!id) return fail(400, { error: "Missing media id" });
     const record = await locals.media.get(id);
     if (!record) return fail(404, { error: m.admin_err_not_found() });
-    const alt = String(form.get("alt_text") ?? "").trim();
-    if (alt !== (record.altText ?? "")) {
-      await locals.media.updateAltText(id, alt || null);
+    // Unchanged (compared trimmed) writes nothing: the row stays as stored.
+    const alt = altTextUpdate(
+      String(form.get("alt_text") ?? ""),
+      record.altText,
+    );
+    if (alt !== undefined) {
+      await locals.media.updateAltText(id, alt);
     }
     if (form.has("folder_id")) {
       const folderRaw = String(form.get("folder_id") ?? "").trim();
