@@ -1877,6 +1877,7 @@
   "shop_prod_variant_and_stock": "Variant · stock",
   "shop_prod_variant_and_opening_stock": "Variant · opening stock",
   "shop_prod_sku_barcode": "SKU · barcode",
+  "shop_prod_price_compare_at": "Price · compare-at",
   "cms_media_picker_add_selected": "Add {count}",
   "cms_media_picker_already_added": "{name} (already added)",
   "cms_media_picker_selected": "{count} selected",

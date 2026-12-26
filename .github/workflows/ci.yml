@@ -114,9 +114,10 @@ jobs:
           pnpm run guard:touch --base http://127.0.0.1:4173 || { tail -50 preview.log; exit 1; }
           # Every admin route on the kit width system: no horizontal
           # overflow, one header offset, one width and gutter per page
-          # width. See scripts/admin-layout-audit.mjs (all four
+          # width, no table scrolling sideways from 1280 up. See
+          # scripts/admin-layout-audit.mjs (all five
           # viewports and screenshots: run it by hand with --shots).
-          pnpm run guard:layout --base http://127.0.0.1:4173 --viewports 375,1440 --out "$RUNNER_TEMP/layout-audit" || { tail -50 preview.log; exit 1; }
+          pnpm run guard:layout --base http://127.0.0.1:4173 --viewports 375,1280,1440 --out "$RUNNER_TEMP/layout-audit" || { tail -50 preview.log; exit 1; }
 
       # A self-hosted runner keeps its workspace between jobs. Remove what
       # this job created (node_modules, build output, generated code) so the

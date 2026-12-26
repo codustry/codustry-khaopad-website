@@ -6,7 +6,7 @@ One set of building blocks for every admin screen, so a page never picks its own
 - Tokens: the "Admin kit tokens" block at the end of `src/app.css`.
 - Catalogue: `/admin/kit`. It shows every component and state with Thai or English sample text, at desktop width or in a 375×812 phone frame. Super admins can open it in production; anyone signed in can open it under `vite dev`. Everyone else gets a 404.
 - Guard: `src/lib/components/admin/kit/kit-guard.node.test.ts`.
-- Measure: `node scripts/admin-design-audit.mjs --base <url> --shots [--annotate]` records the computed type and control sizes per role on 34 screens at 375 and 1440 px. `node scripts/admin-layout-audit.mjs --base <url> [--shots] [--check]` records page width, gutters, title offset, section gaps and horizontal overflow on every admin route at 375, 768, 1440 and 1920 px.
+- Measure: `node scripts/admin-design-audit.mjs --base <url> --shots [--annotate]` records the computed type and control sizes per role on 34 screens at 375 and 1440 px. `node scripts/admin-layout-audit.mjs --base <url> [--shots] [--check]` records page width, gutters, title offset, section gaps and horizontal overflow on every admin route at 375, 768, 1280, 1440 and 1920 px.
 - Page layout guard: `src/lib/components/admin/page-layout.node.test.ts`.
 
 ## Page widths
@@ -26,7 +26,9 @@ Every admin page is a kit `Page` with an explicit width. The page never sets its
 - Tokens: `--admin-page-narrow`, `--admin-page-default`, `--admin-page-wide`, `--admin-page-gutter`, `--admin-page-top`, `--admin-page-bottom`, `--admin-space-header` in `src/app.css`.
 - `width="form"` and `width="full"` still compile (they mean `narrow` and `wide`) for pages outside this repo; the guard rejects them in `src/routes`.
 
-CI runs `pnpm run guard:layout --viewports 375,1440` against the built preview (after `guard:touch`, same fixture). It fails on horizontal overflow, on a page header that starts at a different offset from the others, and on two pages of the same width that differ in content width, gutter or header gap. Run all four viewports with screenshots by hand: `bash scripts/admin-touch-audit-setup.sh 4173 && pnpm preview --port 4173 & node scripts/admin-layout-audit.mjs --base http://127.0.0.1:4173 --shots`.
+- Tables fit their card from 1280px up; they never hide a column behind a sideways scroll. When a `default` page's main column (about 600px at 1280) is too narrow, stack secondary fields in one cell rather than widening the page: the product editor's variant table puts compare-at under price and barcode under SKU, and long SKUs truncate with the full value as a tooltip. Lists hide low-priority columns below the width they fit at (product type from 1440px).
+
+CI runs `pnpm run guard:layout --viewports 375,1280,1440` against the built preview (after `guard:touch`, same fixture). It fails on horizontal overflow, on a table that scrolls sideways inside the page from 1280px up, on a page header that starts at a different offset from the others, and on two pages of the same width that differ in content width, gutter or header gap. Run all five viewports with screenshots by hand: `bash scripts/admin-touch-audit-setup.sh 4173 && pnpm preview --port 4173 & node scripts/admin-layout-audit.mjs --base http://127.0.0.1:4173 --shots`.
 
 The guard fails when a `+page.svelte` root is not `<Page width="narrow|default|wide">` (or a page template that renders one), when a page composes `PageShell` / `PageHeader` itself, or when it hand-rolls a centred column. Exceptions go in `page-layout.allowlist.json`, a ratchet that only goes down. It is empty.
 

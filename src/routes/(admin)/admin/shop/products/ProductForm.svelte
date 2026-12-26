@@ -1525,8 +1525,7 @@
 												{isNew ? m.shop_prod_variant_and_opening_stock() : m.shop_prod_variant_and_stock()}
 											</span>
 										</th>
-										<th scope="col" class="px-2 py-2">{m.shop_admin_col_price()}</th>
-										<th scope="col" class="px-2 py-2">{m.shop_admin_col_compare_at()}</th>
+										<th scope="col" class="px-2 py-2">{m.shop_prod_price_compare_at()}</th>
 										<th scope="col" class="py-2 pl-2 pr-4 sm:pr-5">{m.shop_prod_sku_barcode()}</th>
 									</tr>
 								</thead>
@@ -1570,7 +1569,10 @@
 														{/if}
 													</div>
 												</td>
-												<td class="md:table-cell md:px-2 md:py-2">
+												<!-- Compare-at under price, as SKU sits over barcode: four
+												     inputs side by side cut the SKU column off in the 1000px
+												     page's main column (1280 and 1440 wide). -->
+												<td class="col-span-2 grid grid-cols-2 gap-3 md:table-cell md:space-y-1.5 md:px-2 md:py-2">
 													<label class="block">
 														<span class="text-xs text-muted-foreground md:sr-only">{m.shop_admin_col_price()} (฿)</span>
 														<Input
@@ -1582,11 +1584,9 @@
 															readonly={locked('price', row.key)}
 															aria-describedby={locked('price', row.key) ? 'tonbab-lock-note' : undefined}
 															aria-label={m.shop_admin_variant_price_label({ variant: row.title })}
-															class="{cellInput} text-right md:w-24 {locked('price', row.key) ? lockedClass : ''}"
+															class="{cellInput} text-right md:w-22 {locked('price', row.key) ? lockedClass : ''}"
 														/>
 													</label>
-												</td>
-												<td class="md:table-cell md:px-2 md:py-2">
 													<label class="block">
 														<span class="text-xs text-muted-foreground md:sr-only">{m.shop_admin_col_compare_at()} (฿)</span>
 														<Input
@@ -1596,7 +1596,7 @@
 															bind:value={f.compareAt}
 															placeholder="—"
 															aria-label={m.shop_admin_variant_compare_at_label({ variant: row.title })}
-															class="{cellInput} text-right md:w-24"
+															class="{cellInput} text-right md:w-22"
 														/>
 													</label>
 												</td>
@@ -1608,12 +1608,13 @@
 														<Input
 															name={`${row.prefix}_sku`}
 															bind:value={f.sku}
+															title={f.sku || undefined}
 															maxlength={64}
 															placeholder={m.shop_admin_col_sku()}
 															readonly={locked('sku', row.key)}
 															aria-describedby={locked('sku', row.key) ? 'tonbab-lock-note' : undefined}
 															aria-label={m.shop_admin_variant_sku_label({ variant: row.title })}
-															class="{cellInput} font-mono md:w-36 {locked('sku', row.key) ? lockedClass : ''}"
+															class="{cellInput} font-mono md:w-32 {locked('sku', row.key) ? lockedClass : ''}"
 														/>
 													</label>
 													<label class="block">
@@ -1621,12 +1622,13 @@
 														<Input
 															name={`${row.prefix}_barcode`}
 															bind:value={f.barcode}
+															title={f.barcode || undefined}
 															maxlength={64}
 															placeholder={m.shop_prod_barcode()}
 															readonly={locked('barcode', row.key)}
 															aria-describedby={locked('barcode', row.key) ? 'tonbab-lock-note' : undefined}
 															aria-label={m.shop_prod_variant_barcode_label({ variant: row.title })}
-															class="{cellInput} font-mono md:w-36 {locked('barcode', row.key) ? lockedClass : ''}"
+															class="{cellInput} font-mono md:w-32 {locked('barcode', row.key) ? lockedClass : ''}"
 														/>
 													</label>
 												</td>

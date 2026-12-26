@@ -1,7 +1,7 @@
 {
-  "bytes": 131046,
+  "bytes": 131118,
   "fileCount": 3,
-  "classCount": 1322,
+  "classCount": 1323,
   "varCount": 284,
   "classes": [
     "-bottom-24",
@@ -798,8 +798,8 @@
     "md:text-sm",
     "md:text-xs",
     "md:top-0.5",
-    "md:w-24",
-    "md:w-36",
+    "md:w-22",
+    "md:w-32",
     "md:w-4",
     "md:w-48",
     "md:w-5",
@@ -807,6 +807,7 @@
     "md:w-7",
     "md:w-8",
     "md:w-9",
+    "min-[90rem]:table-cell",
     "min-h-0",
     "min-h-11",
     "min-h-12",

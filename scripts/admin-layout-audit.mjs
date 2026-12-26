@@ -14,14 +14,15 @@
  *   - where the page title (h1) and the back link sit;
  *   - the gap between the header and the first section, and between
  *     sections;
- *   - horizontal overflow of the document.
+ *   - horizontal overflow of the document, and tables that scroll
+ *     sideways inside the page.
  *
  * The source guard (src/lib/components/admin/page-layout.node.test.ts)
  * keeps pages on the kit's width system; this checks what that renders.
  *
  * USAGE
  *   node scripts/admin-layout-audit.mjs [--base <url>] [--out <dir>]
- *        [--locale th|en] [--routes a,b] [--viewports 375,768,1440,1920]
+ *        [--locale th|en] [--routes a,b] [--viewports 375,768,1280,1440,1920]
  *        [--shots] [--prefix layout-before-] [--check]
  *
  * Writes <out>/<prefix>layout-audit.json and <out>/<prefix>layout-audit.md
@@ -45,7 +46,9 @@ const ONLY = arg("routes", null)?.split(",");
 const SHOTS = process.argv.includes("--shots");
 const CHECK = process.argv.includes("--check");
 const PREFIX = arg("prefix", "");
-const WIDTHS = arg("viewports", "375,768,1440,1920").split(",").map(Number);
+const WIDTHS = arg("viewports", "375,768,1280,1440,1920")
+  .split(",")
+  .map(Number);
 const EMAIL = process.env.ADMIN_EMAIL ?? "demo@khaopad.dev";
 const PASSWORD = process.env.ADMIN_PASSWORD ?? "KhaoPadDemo!2026";
 
@@ -212,6 +215,24 @@ function measure() {
       .sort((x, y) => x.top - y.top)[0];
     if (below) cardGaps.push(r1(below.top - a.bottom));
   }
+  // Tables and grids that scroll sideways inside the page (an
+  // overflow-x container wider inside than out): content the user cannot
+  // see without scrolling, e.g. a cut-off column.
+  const clipped = [];
+  for (const el of col.querySelectorAll("*")) {
+    const s = getComputedStyle(el);
+    if (
+      (s.overflowX === "auto" || s.overflowX === "scroll") &&
+      el.clientWidth > 0 &&
+      el.scrollWidth - el.clientWidth > 1 &&
+      el.querySelector("table, input, [role=grid]")
+    ) {
+      const label =
+        el.querySelector("caption")?.textContent?.trim() ||
+        (el.querySelector("table") ? "table" : el.tagName.toLowerCase());
+      clipped.push(`${label} +${r1(el.scrollWidth - el.clientWidth)}`);
+    }
+  }
   return {
     shelled: true,
     widthTag: col.closest("[data-admin-page]")?.dataset.adminPage ?? null,
@@ -231,6 +252,7 @@ function measure() {
     cardGaps: [...new Set(cardGaps)].sort((a, b) => a - b),
     overflowPx,
     offenders,
+    clipped,
   };
 }
 
@@ -323,9 +345,14 @@ for (const [name, path, shelled] of ROUTES) {
   );
   const d = by[1440] ?? Object.values(by)[0];
   if (!d) continue;
-  const of = WIDTHS.filter((w) => by[w]?.overflowPx > 0)
-    .map((w) => `${w}:+${by[w].overflowPx}`)
-    .join(" ");
+  const of = [
+    ...WIDTHS.filter((w) => by[w]?.overflowPx > 0).map(
+      (w) => `${w}:+${by[w].overflowPx}`,
+    ),
+    ...WIDTHS.filter((w) => by[w]?.clipped?.length).map(
+      (w) => `${w}: ${by[w].clipped.join(", ")} (inner scroll)`,
+    ),
+  ].join(" ");
   lines.push(
     `| \`${path}\`${d.status >= 400 ? ` (HTTP ${d.status})` : ""} | ${fmt(d.widthTag)} | ${WIDTHS.map(
       (w) =>
@@ -395,6 +422,11 @@ if (CHECK) {
       );
     if (!r.widthTag)
       problems.push(`${r.path} @${r.w}: not rendered through the kit Page`);
+    // From 1280 up a table must fit its card: no hidden columns.
+    if (r.w >= 1280 && r.clipped?.length)
+      problems.push(
+        `${r.path} @${r.w}: content scrolls sideways inside the page (${r.clipped.join("; ")})`,
+      );
   }
   // Every screen starts its header at the same offset, and screens of
   // one width share one content width and one gutter at each viewport.
