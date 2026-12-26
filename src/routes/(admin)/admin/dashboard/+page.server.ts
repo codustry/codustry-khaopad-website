@@ -1,5 +1,7 @@
 import { redirect, error } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
+import { alias } from "drizzle-orm/sqlite-core";
+import { startOfDayInZone } from "$lib/i18n/format";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import * as schema from "$lib/server/content/schema";
 import { canManageUsers, hasRole } from "$lib/server/auth/permissions";
@@ -52,17 +54,21 @@ type ShopSection = {
  * route), and only when the shop plugin is in the enabled set — a
  * site that doesn't sell anything gets no empty commerce section.
  *
- * "Today" is the UTC calendar day: createdAt ISO strings compare
- * lexically, and 'YYYY-MM-DDT…' > 'YYYY-MM-DD'. Counts and revenue cover
+ * "Today" is the admin's calendar day (Bangkok), as a UTC instant:
+ * createdAt ISO strings compare lexically against it. Counts and revenue cover
  * orders that collected money only (net of their refunds) — never
  * pending or cancelled ones.
  */
 async function loadShopSection(
   d1: D1Database,
   now: Date,
+  locale: string,
 ): Promise<ShopSection> {
   const db = drizzle(d1);
-  const todayStart = now.toISOString().slice(0, 10);
+  // Low-stock rows show the product title in the admin's language,
+  // falling back to English.
+  const ownTitle = alias(shopProductLocalizations, "own_title");
+  const todayStart = startOfDayInZone(now).toISOString();
   const weekStart = new Date(
     now.getTime() - 7 * 24 * 60 * 60 * 1000,
   ).toISOString();
@@ -94,7 +100,9 @@ async function loadShopSection(
       .select({
         variantId: shopProductVariants.id,
         productId: shopProductVariants.productId,
-        productTitle: shopProductLocalizations.title,
+        productTitle: sql<
+          string | null
+        >`coalesce(${ownTitle.title}, ${shopProductLocalizations.title})`,
         variantTitle: shopProductVariants.titleCached,
         available,
       })
@@ -112,6 +120,13 @@ async function loadShopSection(
         and(
           eq(shopProductLocalizations.productId, shopProductVariants.productId),
           eq(shopProductLocalizations.locale, "en"),
+        ),
+      )
+      .leftJoin(
+        ownTitle,
+        and(
+          eq(ownTitle.productId, shopProductVariants.productId),
+          eq(ownTitle.locale, locale),
         ),
       )
       .where(
@@ -330,7 +345,11 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
   );
   const shop =
     shopEnabled && hasRole(locals.user, "admin")
-      ? await loadShopSection(platform.env.DB, now).catch(() => null)
+      ? await loadShopSection(
+          platform.env.DB,
+          now,
+          locals.locale ?? "en",
+        ).catch(() => null)
       : null;
 
   return {

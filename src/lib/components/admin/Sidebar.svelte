@@ -217,7 +217,8 @@
 			{#if collapsed}
 				<span class="sr-only">{displayName}</span>
 			{:else}
-				<span class="truncate text-sm font-semibold">{displayName}</span>
+				<!-- Two lines before it clips, so a Thai + English shop name fits whole. -->
+				<span class="line-clamp-2 break-words text-sm font-semibold">{displayName}</span>
 			{/if}
 		</a>
 		{#if variant === 'drawer' && onClose}

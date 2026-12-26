@@ -108,7 +108,10 @@
 			{/if}
 			<div class="min-w-0 flex-1">
 				<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-					<h1 class="type-title min-w-0 break-words">{title}</h1>
+					<!-- Three lines at most on a phone, so a very long product name does
+					     not push the first field off the screen; the full name is the
+					     tooltip and sits in the form below. -->
+					<h1 class="type-title line-clamp-3 min-w-0 break-words md:line-clamp-none" title={title}>{title}</h1>
 					{#if titleMeta}
 						<div class="flex flex-wrap items-center gap-1.5">{@render titleMeta()}</div>
 					{/if}

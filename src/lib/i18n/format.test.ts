@@ -6,6 +6,8 @@ import {
   formatMoney,
   formatNumber,
   formatPercent,
+  formatRelativeTime,
+  startOfDayInZone,
 } from "./format";
 
 // 24 Dec 2026, 17:07 in Bangkok (UTC+7).
@@ -107,5 +109,38 @@ describe("formatDateTime / formatDate", () => {
       "24 ธ.ค. 2026 17:07",
     );
     expect(formatDate("2026-12-24T10:07:00Z", "th")).toBe("24 ธ.ค. 2026");
+  });
+});
+
+describe("startOfDayInZone", () => {
+  it("uses the Bangkok calendar day, not the UTC one", () => {
+    // 05:30 in Bangkok on 26 Dec is still 25 Dec in UTC.
+    const now = new Date("2026-12-25T22:30:00.000Z");
+    expect(startOfDayInZone(now).toISOString()).toBe(
+      "2026-12-25T17:00:00.000Z",
+    );
+    // 23:59 in Bangkok on 25 Dec.
+    expect(
+      startOfDayInZone(new Date("2026-12-25T16:59:00.000Z")).toISOString(),
+    ).toBe("2026-12-24T17:00:00.000Z");
+    expect(
+      startOfDayInZone(
+        new Date("2026-12-25T10:00:00.000Z"),
+        "UTC",
+      ).toISOString(),
+    ).toBe("2026-12-25T00:00:00.000Z");
+  });
+});
+
+describe("formatRelativeTime", () => {
+  it("speaks the admin's language", () => {
+    const at = new Date("2026-12-24T10:00:00Z");
+    const minsAgo = new Date(at.getTime() - 5 * 60_000);
+    expect(formatRelativeTime(minsAgo, "en", at)).toMatch(/5 min\.? ago/);
+    expect(formatRelativeTime(minsAgo, "th", at)).toMatch(/5 นาที/);
+    expect(formatRelativeTime(minsAgo, "th", at)).not.toMatch(/[a-z]/);
+    const later = new Date(at.getTime() + 3 * 3600_000);
+    expect(formatRelativeTime(later, "th", at)).toMatch(/3 ชม|3 ชั่วโมง/);
+    expect(formatRelativeTime(null, "th", at)).toBe("—");
   });
 });

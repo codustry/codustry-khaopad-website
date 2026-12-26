@@ -121,6 +121,17 @@ describe("admin promotion form → contract body", () => {
     });
   });
 
+  it("accepts a Thai title alone (no English title required)", () => {
+    const { title: _en, ...rest } = cases.amount_off_order;
+    void _en;
+    const r = buildPromotionBody(fd({ ...rest, title_th: "ลด 100 บาท" }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.body.title).toBe("ลด 100 บาท");
+    expect(r.body.title_localizations).toEqual({ th: "ลด 100 บาท" });
+    expect(validatePromotionUpsert(r.body)).toEqual({ ok: true });
+  });
+
   it("refuses what the form can see is wrong", () => {
     const bad = (f: Record<string, string>) => {
       const r = buildPromotionBody(fd(f));

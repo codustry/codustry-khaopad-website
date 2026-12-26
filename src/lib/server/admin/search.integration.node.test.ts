@@ -72,6 +72,7 @@ async function seedProduct(opts: {
   slug: string;
   status?: string;
   titleEn: string;
+  titleTh?: string;
 }): Promise<void> {
   sqlite
     .prepare(
@@ -85,6 +86,13 @@ async function seedProduct(opts: {
        VALUES (?, 'en', ?, 'Desc.')`,
     )
     .run(opts.id, opts.titleEn);
+  if (opts.titleTh)
+    sqlite
+      .prepare(
+        `INSERT INTO shop_product_localizations (product_id, locale, title, description_markdown)
+         VALUES (?, 'th', ?, 'Desc.')`,
+      )
+      .run(opts.id, opts.titleTh);
   await refreshProductIndex(db, opts.id);
 }
 
@@ -157,6 +165,25 @@ describe("searchAdminOrders", () => {
     expect(await searchAdminOrders(db, "%%")).toHaveLength(0);
   });
 
+  it("finds an order by the digits an owner reads back", async () => {
+    seedOrder({
+      id: "o1",
+      orderNumber: "KHP-2026-90013",
+      email: "a@example.com",
+    });
+    seedOrder({
+      id: "o2",
+      orderNumber: "KHP-2026-90021",
+      email: "b@example.com",
+    });
+    expect((await searchAdminOrders(db, "90013")).map((h) => h.id)).toEqual([
+      "o1",
+    ]);
+    expect(await searchAdminOrders(db, "900")).toHaveLength(2);
+    // Two digits stay prefix-only.
+    expect(await searchAdminOrders(db, "90")).toHaveLength(0);
+  });
+
   it("returns nothing below the minimum query length", async () => {
     seedOrder({ id: "o1", orderNumber: "K1", email: "a@example.com" });
     expect(await searchAdminOrders(db, "K")).toHaveLength(0);
@@ -198,6 +225,23 @@ describe("searchAdminProducts", () => {
     await seedProduct({ id: "p1", slug: "ao-yon", titleEn: "Ao Yon shirt" });
     const hits = await searchAdminProducts(db, "Ao");
     expect(hits.map((h) => h.id)).toEqual(["p1"]);
+  });
+
+  it("shows the title in the admin's locale, else English", async () => {
+    await seedProduct({
+      id: "p1",
+      slug: "canvas-tote",
+      titleEn: "Canvas tote bag",
+      titleTh: "กระเป๋าผ้าแคนวาส",
+    });
+    await seedProduct({ id: "p2", slug: "canvas-cap", titleEn: "Canvas cap" });
+    const th = await searchAdminProducts(db, "canvas", 5, "th");
+    expect(Object.fromEntries(th.map((h) => [h.id, h.title]))).toEqual({
+      p1: "กระเป๋าผ้าแคนวาส",
+      p2: "Canvas cap",
+    });
+    const en = await searchAdminProducts(db, "canvas", 5);
+    expect(en.find((h) => h.id === "p1")?.title).toBe("Canvas tote bag");
   });
 
   it("caps results at the requested limit", async () => {

@@ -318,7 +318,7 @@
 				<Popover.Content align="end" class="w-60">
 					<fieldset class="space-y-1">
 						<legend class="type-help type-medium mb-1 text-muted-foreground">{m.admin_sort_by()}</legend>
-						<label class="flex min-h-10 items-center gap-2">
+						<label class="flex min-h-11 items-center gap-2 md:min-h-10">
 							<input
 								type="radio"
 								name="index-sort"
@@ -332,7 +332,7 @@
 							{m.admin_sort_default()}
 						</label>
 						{#each sortable as col (col.key)}
-							<label class="flex min-h-10 items-center gap-2">
+							<label class="flex min-h-11 items-center gap-2 md:min-h-10">
 								<input
 									type="radio"
 									name="index-sort"
@@ -352,7 +352,7 @@
 						<fieldset class="mt-3 space-y-1 border-t border-border pt-3">
 							<legend class="sr-only">{m.admin_sort()}</legend>
 							{#each dirOptions as [dir, label] (dir)}
-								<label class="flex min-h-10 items-center gap-2">
+								<label class="flex min-h-11 items-center gap-2 md:min-h-10">
 									<input
 										type="radio"
 										name="index-sort-dir"
@@ -488,7 +488,7 @@
 				<p class="type-body text-muted-foreground">{m.admin_no_results()}</p>
 				{#if filtered}
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- relative query-only href on the current route -->
-					<a href={clearHref} class="type-body type-medium mt-2 inline-block underline underline-offset-4">
+					<a href={clearHref} class="type-body type-medium mt-2 inline-flex min-h-11 items-center px-2 underline underline-offset-4 md:min-h-0">
 						{m.admin_clear_filters()}
 					</a>
 				{/if}

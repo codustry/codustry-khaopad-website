@@ -14,6 +14,9 @@
 	import type { StatusTone } from '$lib/components/admin';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatDateTime, formatMoney } from '$lib/i18n/format';
+	import { providerLabel } from '$lib/shop/provider-label';
 	import { parseUnappliedNote } from '$plugins/shop/unapplied-reason';
 
 	type PaymentRow = {
@@ -87,14 +90,6 @@
 		cod: m.shop_pay_method_cash,
 		other: m.shop_pay_method_other,
 	};
-	const PROVIDER_LABEL: Record<string, string> = {
-		beam: 'Beam',
-		stripe: 'Stripe',
-		manual: m.shop_pay_kind_manual(),
-		promptpay_direct: m.shop_method_promptpay_direct(),
-		external: m.shop_pay_kind_external(),
-		cod: m.shop_method_cod(),
-	};
 
 	const methodLabel = (method: string | null) =>
 		method ? (METHOD_LABEL[method]?.() ?? method) : m.shop_pay_method_unknown();
@@ -106,8 +101,10 @@
 		row.status === 'unapplied' && row.resolvedAt
 			? 'neutral'
 			: (STATUS_TONE[row.status] ?? 'neutral');
-	const when = (iso: string | null) =>
-		iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+	// Same formatter as the order header (admin locale, Gregorian year,
+	// Bangkok time), so one page never shows two calendars, and the
+	// server and the browser render the same text.
+	const when = (iso: string | null) => (iso ? formatDateTime(iso, getLocale()) : '');
 	const FINANCIAL_LABEL: Record<string, () => string> = {
 		pending: m.shop_status_pending,
 		paid: m.shop_status_paid,
@@ -115,7 +112,7 @@
 		cancelled: m.shop_status_cancelled,
 	};
 	const satang = (v: string | undefined) =>
-		v && /^\d+$/.test(v) ? formatSatang(Number(v) as Satang, 'th') : '?';
+		v && /^\d+$/.test(v) ? formatMoney(Number(v), getLocale()) : '?';
 	/**
 	 * Unapplied notes are stored as codes (unapplied-reason.ts) and worded
 	 * here, in the admin's language. Older rows hold English text: shown as is.
@@ -185,7 +182,7 @@
 					<div class="flex flex-wrap items-start justify-between gap-2">
 						<div class="min-w-0 space-y-0.5">
 							<div class="flex flex-wrap items-center gap-2">
-								<span class="font-medium">{PROVIDER_LABEL[row.provider] ?? row.provider}</span>
+								<span class="font-medium">{providerLabel(row.provider)}</span>
 								<span class="type-help text-muted-foreground">· {methodLabel(row.method)}</span>
 								<StatusBadge status={row.status} label={statusLabel(row)} tone={statusTone(row)} />
 							</div>

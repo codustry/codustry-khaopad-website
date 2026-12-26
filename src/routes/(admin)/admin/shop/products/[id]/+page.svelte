@@ -1,6 +1,8 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { localizedTitle } from '$lib/i18n/localized-title';
 	import { Card } from '$lib/components/admin';
 	import SeoPanel from '$lib/components/admin/SeoPanel.svelte';
 	import { Input, Label } from '$lib/components/ui';
@@ -10,7 +12,9 @@
 
 	let { data, form }: { data: PageData; form: ProductFormState } = $props();
 
-	const enTitle = $derived(data.product.localizations['en']?.title ?? data.product.slug);
+	const enTitle = $derived(
+		localizedTitle(data.product.localizations, getLocale()) ?? data.product.slug
+	);
 
 	// Search listing (0051). English also picks up the legacy product-level
 	// value it replaces; Thai never inherits it. Kept here and handed to

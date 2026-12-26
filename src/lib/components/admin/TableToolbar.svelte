@@ -179,7 +179,7 @@
 					type="button"
 					onclick={clearSearch}
 					aria-label={m.admin_clear_search()}
-					class="absolute right-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					class="absolute right-0 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded md:right-1 md:h-7 md:w-7 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				>
 					<X class="h-3.5 w-3.5" aria-hidden="true" />
 				</button>

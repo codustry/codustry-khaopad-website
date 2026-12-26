@@ -91,11 +91,80 @@ function valueFrom(fd: FormData): PromotionValue | Fail {
   };
 }
 
+/**
+ * A `datetime-local` value ("2027-01-31T23:59") is the admin's wall
+ * clock in Bangkok (UTC+7); returns the UTC ISO string, or null when
+ * the value is not a date.
+ */
+export function wallClockToIso(value: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value)) return null;
+  const withSeconds = value.length === 16 ? `${value}:00` : value;
+  const d = new Date(`${withSeconds}+07:00`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/** The reverse, for prefilling a `datetime-local` field. */
+export function isoToWallClock(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 16);
+}
+
+/** A promotion's title in `locale`, else its canonical title. */
+export function promotionTitle(
+  title: string | null,
+  localizationsJson: string | null,
+  locale: string,
+): string | null {
+  if (localizationsJson) {
+    try {
+      const map = JSON.parse(localizationsJson) as Record<string, unknown>;
+      const own = map?.[locale];
+      if (typeof own === "string" && own.trim()) return own;
+    } catch {
+      // A malformed column falls back to the canonical title.
+    }
+  }
+  return title;
+}
+
+/** A v2 promotion's plain percent or fixed amount, when it has one. */
+export function promotionValue(
+  valueJson: string | null,
+): { percent: number | null; satang: number | null } | null {
+  if (!valueJson) return null;
+  try {
+    const v = JSON.parse(valueJson) as {
+      kind?: string;
+      percent?: number;
+      fixed_satang?: number;
+    };
+    // A zero value (tiers, buy X get Y keep theirs elsewhere) is not a value.
+    if (v?.kind === "percent" && typeof v.percent === "number" && v.percent > 0)
+      return { percent: v.percent, satang: null };
+    if (
+      v?.kind === "fixed" &&
+      typeof v.fixed_satang === "number" &&
+      v.fixed_satang > 0
+    )
+      return { percent: null, satang: v.fixed_satang };
+  } catch {
+    // Not a value we can summarise.
+  }
+  return null;
+}
+
 export function buildPromotionBody(fd: FormData): Built {
   const type = str(fd, "type") as PromotionUpsert["type"];
   if (!(ADMIN_PROMOTION_TYPES as readonly string[]).includes(type))
     return { ok: false, error: "Choose a promotion type" };
-  const title = str(fd, "title");
+  // Either language is enough: a Thai shop owner should not have to
+  // invent an English title. The canonical title is the English one
+  // when given, else the Thai one.
+  const titleEn = str(fd, "title");
+  const titleTh = str(fd, "title_th");
+  const title = titleEn || titleTh;
   if (!title) return { ok: false, error: "Enter a title" };
   const method = str(fd, "method") === "automatic" ? "automatic" : "code";
 
@@ -106,8 +175,10 @@ export function buildPromotionBody(fd: FormData): Built {
     type,
     method,
   };
-  const titleTh = str(fd, "title_th");
-  if (titleTh) body.title_localizations = { en: title, th: titleTh };
+  if (titleTh)
+    body.title_localizations = titleEn
+      ? { en: titleEn, th: titleTh }
+      : { th: titleTh };
 
   if (type === "amount_off_products" || type === "amount_off_order") {
     const v = valueFrom(fd);
@@ -236,10 +307,16 @@ export function buildPromotionBody(fd: FormData): Built {
 
   const startsAt = str(fd, "starts_at");
   const endsAt = str(fd, "ends_at");
-  // datetime-local is the admin's wall clock in Bangkok (UTC+7).
-  const utc = (v: string) => new Date(`${v}:00+07:00`).toISOString();
-  if (startsAt) body.starts_at = utc(startsAt);
-  if (endsAt) body.ends_at = utc(endsAt);
+  if (startsAt) {
+    const iso = wallClockToIso(startsAt);
+    if (!iso) return { ok: false, error: "Enter a valid start date" };
+    body.starts_at = iso;
+  }
+  if (endsAt) {
+    const iso = wallClockToIso(endsAt);
+    if (!iso) return { ok: false, error: "Enter a valid end date" };
+    body.ends_at = iso;
+  }
 
   if (method === "code") {
     if (str(fd, "code_kind") === "unique") {

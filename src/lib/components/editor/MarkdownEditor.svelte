@@ -344,14 +344,14 @@
 			<button
 				type="button"
 				onclick={() => (mode = 'write')}
-				class="min-h-11 px-2 py-1 md:min-h-9 {mode === 'write' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}"
+				class="min-h-11 min-w-11 px-2 py-1 md:min-h-9 md:min-w-0 {mode === 'write' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}"
 			>
 				{m.cms_editor_mode_write()}
 			</button>
 			<button
 				type="button"
 				onclick={() => (mode = 'split')}
-				class="min-h-11 px-2 py-1 md:min-h-9 border-x border-border {mode === 'split'
+				class="min-h-11 min-w-11 px-2 py-1 md:min-h-9 md:min-w-0 border-x border-border {mode === 'split'
 					? 'bg-primary text-primary-foreground'
 					: 'hover:bg-muted'}"
 			>
@@ -360,7 +360,7 @@
 			<button
 				type="button"
 				onclick={() => (mode = 'preview')}
-				class="min-h-11 px-2 py-1 md:min-h-9 {mode === 'preview'
+				class="min-h-11 min-w-11 px-2 py-1 md:min-h-9 md:min-w-0 {mode === 'preview'
 					? 'bg-primary text-primary-foreground'
 					: 'hover:bg-muted'}"
 			>
@@ -382,7 +382,7 @@
 				id={id ?? name}
 				aria-label={label}
 				onkeydown={onKeydown}
-				class="w-full px-3 py-2 bg-background text-sm font-mono resize-y focus:outline-none
+				class="w-full px-3 py-2 bg-background text-base md:text-sm font-mono resize-y focus:outline-none
 					{mode === 'split' ? 'border-r border-border' : ''}"
 			></textarea>
 		{/if}

@@ -240,6 +240,8 @@ export class ShopService {
       status?: "draft" | "active" | "archived";
       limit?: number;
       offset?: number;
+      /** Locale whose title wins (falls back to en, then any). Default en. */
+      locale?: string;
     } = {},
   ): Promise<
     Array<
@@ -330,7 +332,11 @@ export class ShopService {
 
     return rows.map((product) => {
       const locsMap = locsByProduct.get(product.id) ?? new Map();
+      const own = opts.locale
+        ? (locsMap.get(opts.locale) as LocalizedText | undefined)?.title
+        : undefined;
       const title =
+        (own && own.trim() ? own : undefined) ??
         (locsMap.get("en") as LocalizedText | undefined)?.title ??
         (locsMap.values().next().value as LocalizedText | undefined)?.title ??
         product.slug;

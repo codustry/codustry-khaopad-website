@@ -81,6 +81,20 @@ export type CollectionOption = {
   kind: "manual" | "smart";
 };
 
+/**
+ * The title to show in the admin: the admin's own locale first, then
+ * English, then whatever exists. A Thai admin sees Thai titles where
+ * they exist instead of the English one every time.
+ */
+export function pickTitle<L extends { locale: string; title: string }>(
+  locs: readonly L[],
+  locale = "en",
+): string | undefined {
+  const own = locs.find((l) => l.locale === locale && l.title.trim());
+  const en = locs.find((l) => l.locale === "en" && l.title.trim());
+  return (own ?? en ?? locs.find((l) => l.title.trim()))?.title;
+}
+
 function pick<T extends readonly string[]>(
   list: T,
   raw: string | null,
@@ -112,6 +126,7 @@ export function parseProductListQuery(
 /** Load one summary row per product (newest edit first). */
 export async function loadProductIndex(
   db: DrizzleD1Database,
+  locale = "en",
 ): Promise<ProductListRow[]> {
   const [products, locs, variants, items, levels, links] = await Promise.all([
     db
@@ -165,7 +180,10 @@ export async function loadProductIndex(
       .from(shopCollectionProducts)
       .all(),
   ]);
-  return summariseProducts({ products, locs, variants, items, levels, links });
+  return summariseProducts(
+    { products, locs, variants, items, levels, links },
+    locale,
+  );
 }
 
 type SummaryInput = {
@@ -205,7 +223,10 @@ function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
 }
 
 /** Pure: joins the whole-table reads into index rows. */
-export function summariseProducts(input: SummaryInput): ProductListRow[] {
+export function summariseProducts(
+  input: SummaryInput,
+  locale = "en",
+): ProductListRow[] {
   const locsBy = groupBy(input.locs, (l) => l.productId);
   const variantsBy = groupBy(input.variants, (v) => v.productId);
   const itemByVariant = new Map(input.items.map((i) => [i.variantId, i]));
@@ -214,7 +235,6 @@ export function summariseProducts(input: SummaryInput): ProductListRow[] {
 
   return input.products.map((p) => {
     const locs = locsBy.get(p.id) ?? [];
-    const en = locs.find((l) => l.locale === "en");
     const th = locs.find((l) => l.locale === "th");
     const variants = [...(variantsBy.get(p.id) ?? [])].sort(
       (a, b) => a.position - b.position,
@@ -239,7 +259,7 @@ export function summariseProducts(input: SummaryInput): ProductListRow[] {
       if (avail > 0 && avail <= LOW_STOCK_THRESHOLD) lowVariants += 1;
     }
     const prices = variants.map((v) => v.priceSatang);
-    const title = en?.title ?? locs[0]?.title ?? p.slug;
+    const title = pickTitle(locs, locale) ?? p.slug;
     return {
       id: p.id,
       slug: p.slug,
@@ -323,9 +343,10 @@ export function distinctValues(
   return [...set].sort((a, b) => a.localeCompare(b));
 }
 
-/** Every collection with its English (or first) title, for filters and pickers. */
+/** Every collection with its title in `locale` (else English), for filters and pickers. */
 export async function listCollectionOptions(
   db: DrizzleD1Database,
+  locale = "en",
 ): Promise<CollectionOption[]> {
   const [cols, locs] = await Promise.all([
     db
@@ -352,7 +373,7 @@ export async function listCollectionOptions(
       return {
         id: c.id,
         kind: c.kind,
-        title: l.find((x) => x.locale === "en")?.title ?? l[0]?.title ?? c.slug,
+        title: pickTitle(l, locale) ?? c.slug,
       };
     })
     .sort((a, b) => a.title.localeCompare(b.title));

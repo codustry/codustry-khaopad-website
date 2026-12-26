@@ -47,7 +47,8 @@
 		Stack,
 		StatCard
 	} from '$lib/components/admin/kit';
-	import { formatMoney, formatNumber } from '$lib/i18n/format';
+	import { formatMoney, formatNumber, formatRelativeTime } from '$lib/i18n/format';
+	import { auditEntityLabel, auditVerbLabel } from '$lib/admin/audit-label';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -85,28 +86,13 @@
 		return formatNumber(n, getLocale());
 	}
 
-	function relativeTime(iso: string): string {
-		const then = new Date(iso).getTime();
-		if (Number.isNaN(then)) return iso;
-		const diff = then - Date.now();
-		const abs = Math.abs(diff);
-		const sec = Math.round(abs / 1000);
-		if (sec < 60) return diff < 0 ? `${sec}s ago` : `in ${sec}s`;
-		const min = Math.round(sec / 60);
-		if (min < 60) return diff < 0 ? `${min}m ago` : `in ${min}m`;
-		const hr = Math.round(min / 60);
-		if (hr < 24) return diff < 0 ? `${hr}h ago` : `in ${hr}h`;
-		const day = Math.round(hr / 24);
-		if (day < 30) return diff < 0 ? `${day}d ago` : `in ${day}d`;
-		const mo = Math.round(day / 30);
-		return diff < 0 ? `${mo}mo ago` : `in ${mo}mo`;
-	}
+	const relativeTime = (iso: string | null) => formatRelativeTime(iso, getLocale());
 
 	/** Map an audit action verb to a Badge variant. */
 	function actionVariant(action: string): 'default' | 'secondary' | 'destructive' | 'outline' {
 		const verb = action.split('.').pop() ?? '';
-		if (['create', 'accept', 'publish'].includes(verb)) return 'default';
-		if (['delete', 'revoke', 'unpublish'].includes(verb)) return 'destructive';
+		if (/^(create|accept|publish)/.test(verb)) return 'default';
+		if (/^(delete|revoke|unpublish)/.test(verb)) return 'destructive';
 		return 'secondary';
 	}
 
@@ -119,7 +105,10 @@
 		if (md && typeof md === 'object' && 'slug' in md && typeof md.slug === 'string') {
 			return md.slug;
 		}
-		return `${row.entityType} ${row.entityId.slice(0, 8)}`;
+		if (md && typeof md === 'object' && 'code' in md && typeof md.code === 'string' && md.code) {
+			return `${auditEntityLabel(row.entityType)} ${md.code}`;
+		}
+		return auditEntityLabel(row.entityType);
 	}
 
 	function pct(part: number, total: number): number {
@@ -159,10 +148,12 @@
 	width="wide"
 	title={m.cms_dashboard()}
 	description={m.cms_dashboard_welcome()}
-	primaryAction={{
-		label: m.cms_quick_new_article(),
-		href: resolve('/(admin)/admin/articles/new'),
-	}}
+	primaryAction={data.shop
+		? { label: m.shop_dashboard_view_orders(), href: resolve('/(admin)/admin/shop/orders') }
+		: { label: m.cms_quick_new_article(), href: resolve('/(admin)/admin/articles/new') }}
+	secondaryActions={data.shop
+		? [{ label: m.cms_quick_new_article(), href: resolve('/(admin)/admin/articles/new') }]
+		: []}
 >
 	{#if isFreshInstall}
 		<!--
@@ -179,6 +170,80 @@
 		</EmptyState>
 	{:else}
 		<Stack gap="section" class="gap-8">
+			<!-- Shop (#160 C9): plugin-gated, admin+ — data.shop is null otherwise.
+			     First when present: a shop owner opens the dashboard for today's
+			     orders, so they lead instead of sitting below the article widgets. -->
+			{#if data.shop}
+				<Stack as="section" gap="tight">
+					{@render band(m.shop_dashboard_title())}
+					<div class="grid grid-cols-2 gap-[var(--admin-space-section)] sm:grid-cols-4">
+						<StatCard
+							label={m.shop_dashboard_orders_today()}
+							value={data.shop.today.orders}
+							lead={data.shop.today.orders > 0}
+						/>
+						<StatCard label={m.shop_dashboard_revenue_today()} value={money(data.shop.today.revenueSatang)} />
+						<StatCard label={m.shop_dashboard_orders_7d()} value={data.shop.week.orders} />
+						<StatCard label={m.shop_dashboard_revenue_7d()} value={money(data.shop.week.revenueSatang)} />
+					</div>
+
+					<div class="grid gap-[var(--admin-space-section)] [&>*]:min-w-0 lg:grid-cols-2">
+						<Card title={m.shop_dashboard_recent_orders()} flush>
+							{#snippet action()}{@render viewAll(resolve('/(admin)/admin/shop/orders'))}{/snippet}
+							{#if data.shop.recentOrders.length === 0}
+								<div class="px-[var(--admin-space-card)] pb-[var(--admin-space-card)]">
+									<EmptyState size="sm" title={m.shop_dashboard_orders_empty()} />
+								</div>
+							{:else}
+								<List>
+									{#each data.shop.recentOrders as order (order.id)}
+										<!-- The badge sits under the number, not beside it: the
+										     number's last digits are what tell orders apart. -->
+										<ListRow
+											href={resolve('/(admin)/admin/shop/orders/[id]', { id: order.id })}
+											title={order.orderNumber}
+											titleClass="tabular-nums"
+											meta={order.email}
+										>
+											{#snippet subline()}
+												<StatusBadge domain="payment" status={order.financialStatus} />
+											{/snippet}
+											{#snippet trailing()}
+												<span>{money(order.totalSatang)}</span>
+											{/snippet}
+										</ListRow>
+									{/each}
+								</List>
+							{/if}
+						</Card>
+
+						<Card title={m.shop_dashboard_low_stock()} flush>
+							{#if data.shop.lowStock.length === 0}
+								<div class="px-[var(--admin-space-card)] pb-[var(--admin-space-card)]">
+									<EmptyState size="sm" title={m.shop_dashboard_low_stock_empty()} />
+								</div>
+							{:else}
+								<List>
+									{#each data.shop.lowStock as row (row.variantId)}
+										<ListRow
+											href={resolve('/(admin)/admin/shop/products/[id]', { id: row.productId })}
+											title={row.productTitle ?? row.variantTitle}
+											meta={row.productTitle ? variantLabel(row.variantTitle) || undefined : undefined}
+										>
+											{#snippet trailing()}
+												<span class={row.available <= 0 ? 'ink-critical' : 'ink-subdued'}>
+													{row.available}
+												</span>
+											{/snippet}
+										</ListRow>
+									{/each}
+								</List>
+							{/if}
+						</Card>
+					</div>
+				</Stack>
+			{/if}
+
 			<!-- ─────────────── 1. NEEDS YOU ─────────────── -->
 			<Stack as="section" gap="tight">
 				{@render band(m.cms_dashboard_needs_you())}
@@ -358,73 +423,6 @@
 				</Card>
 			</Stack>
 
-			<!-- Shop (#160 C9): plugin-gated, admin+ — data.shop is null otherwise. -->
-			{#if data.shop}
-				<Stack as="section" gap="tight">
-					{@render band(m.shop_dashboard_title())}
-					<div class="grid grid-cols-2 gap-[var(--admin-space-section)] sm:grid-cols-4">
-						<StatCard
-							label={m.shop_dashboard_orders_today()}
-							value={data.shop.today.orders}
-							lead={data.shop.today.orders > 0}
-						/>
-						<StatCard label={m.shop_dashboard_revenue_today()} value={money(data.shop.today.revenueSatang)} />
-						<StatCard label={m.shop_dashboard_orders_7d()} value={data.shop.week.orders} />
-						<StatCard label={m.shop_dashboard_revenue_7d()} value={money(data.shop.week.revenueSatang)} />
-					</div>
-
-					<div class="grid gap-[var(--admin-space-section)] [&>*]:min-w-0 lg:grid-cols-2">
-						<Card title={m.shop_dashboard_recent_orders()} flush>
-							{#snippet action()}{@render viewAll(resolve('/(admin)/admin/shop/orders'))}{/snippet}
-							{#if data.shop.recentOrders.length === 0}
-								<div class="px-[var(--admin-space-card)] pb-[var(--admin-space-card)]">
-									<EmptyState size="sm" title={m.shop_dashboard_orders_empty()} />
-								</div>
-							{:else}
-								<List>
-									{#each data.shop.recentOrders as order (order.id)}
-										<ListRow
-											href={resolve('/(admin)/admin/shop/orders/[id]', { id: order.id })}
-											title={order.orderNumber}
-											meta={order.email}
-										>
-											{#snippet trailing()}
-												<StatusBadge domain="payment" status={order.financialStatus} />
-												<span>{money(order.totalSatang)}</span>
-											{/snippet}
-										</ListRow>
-									{/each}
-								</List>
-							{/if}
-						</Card>
-
-						<Card title={m.shop_dashboard_low_stock()} flush>
-							{#if data.shop.lowStock.length === 0}
-								<div class="px-[var(--admin-space-card)] pb-[var(--admin-space-card)]">
-									<EmptyState size="sm" title={m.shop_dashboard_low_stock_empty()} />
-								</div>
-							{:else}
-								<List>
-									{#each data.shop.lowStock as row (row.variantId)}
-										<ListRow
-											href={resolve('/(admin)/admin/shop/products/[id]', { id: row.productId })}
-											title={row.productTitle ?? row.variantTitle}
-											meta={row.productTitle ? variantLabel(row.variantTitle) || undefined : undefined}
-										>
-											{#snippet trailing()}
-												<span class={row.available <= 0 ? 'ink-critical' : 'ink-subdued'}>
-													{row.available}
-												</span>
-											{/snippet}
-										</ListRow>
-									{/each}
-								</List>
-							{/if}
-						</Card>
-					</div>
-				</Stack>
-			{/if}
-
 			<!-- ─────────────── 3. REFERENCE ─────────────── -->
 			<Stack as="section" gap="tight">
 				{@render band(m.cms_dashboard_reference())}
@@ -498,7 +496,7 @@
 										meta={entityLabel(row)}
 									>
 										{#snippet trailing()}
-											<Badge variant={actionVariant(row.action)}>{row.action}</Badge>
+											<Badge variant={actionVariant(row.action)} title={row.action}>{auditVerbLabel(row.action)}</Badge>
 											<span class="type-help ink-subdued">{relativeTime(row.createdAt)}</span>
 										{/snippet}
 									</ListRow>

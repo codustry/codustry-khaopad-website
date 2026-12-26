@@ -50,7 +50,7 @@
 			<button
 				type="button"
 				onclick={onRemove}
-				class="grid h-5 w-5 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="-my-3 -mr-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-muted-foreground md:my-0 md:mr-0 md:h-5 md:w-5 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				aria-label={m.admin_chip_remove({ label })}
 			>
 				<X class="h-3 w-3" aria-hidden="true" />

@@ -55,7 +55,10 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
   const d1 = platform?.env?.DB;
   if (!d1) throw error(503, "Platform not ready");
   const row = await loadRow(d1, params.id);
-  if (!row || row.engineVersion !== 2) throw error(404, "Not found");
+  if (!row) throw error(404, "Not found");
+  // A simple (v1) code has its own, smaller edit page.
+  if (row.engineVersion !== 2)
+    throw redirect(303, `/admin/shop/discounts/${row.id}/edit`);
   const usage = await discountUsage(d1, row.id);
   const codes =
     (
