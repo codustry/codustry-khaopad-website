@@ -11,7 +11,7 @@
 		Label
 	} from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { UserCircle } from 'lucide-svelte';
+	import { UserCircle } from '@lucide/svelte';
 	import type { PageData } from './$types';
 
 	type ActionResult = {

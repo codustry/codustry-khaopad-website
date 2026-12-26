@@ -38,8 +38,7 @@ const ENTITY_EN = "Codustry (Thailand) Co., Ltd.";
 const ENTITY_TH = "บริษัท โคดัสทรี (ประเทศไทย) จำกัด";
 const ADDRESS_EN =
   "75 Moo 3, Bangkru, Phra Pradaeng, Samut Prakan 10130, Thailand";
-const ADDRESS_TH =
-  "75 หมู่ 3 ตำบลบางครุ อำเภอพระประแดง จังหวัดสมุทรปราการ 10130";
+const ADDRESS_TH = "75 หมู่ 3 ตำบลบางครุ อำเภอพระประแดง จังหวัดสมุทรปราการ 10130";
 const EMAIL = "hello@codustry.com";
 const PHONE = "+66 2 873 4448";
 

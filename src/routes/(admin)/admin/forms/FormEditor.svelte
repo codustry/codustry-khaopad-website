@@ -78,7 +78,7 @@
 	}}
 >
 	{#if formState?.error}
-		<div class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
+		<div role="alert" class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
 			{formState.error}
 		</div>
 	{/if}
@@ -146,7 +146,9 @@
 									type="button"
 									disabled={i === 0}
 									onclick={() => moveField(i, -1)}
-									class="px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-30"
+									aria-label={m.cms_forms_move_up()}
+									title={m.cms_forms_move_up()}
+									class="inline-flex min-h-9 min-w-9 items-center justify-center rounded text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
 								>
 									↑
 								</button>
@@ -154,14 +156,16 @@
 									type="button"
 									disabled={i === fields.length - 1}
 									onclick={() => moveField(i, 1)}
-									class="px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-30"
+									aria-label={m.cms_forms_move_down()}
+									title={m.cms_forms_move_down()}
+									class="inline-flex min-h-9 min-w-9 items-center justify-center rounded text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
 								>
 									↓
 								</button>
 								<button
 									type="button"
 									onclick={() => removeField(i)}
-									class="px-1.5 py-0.5 text-xs text-destructive hover:underline"
+									class="inline-flex min-h-9 items-center px-2 text-xs text-destructive hover:underline"
 								>
 									{m.cms_delete()}
 								</button>
@@ -223,7 +227,7 @@
 
 	<div class="flex items-center justify-between">
 		<a href={resolve('/(admin)/admin/forms')} class="text-sm text-muted-foreground hover:underline">
-			← {m.cms_back_to_list()}
+			← {m.cms_back_to_forms()}
 		</a>
 		<button
 			type="submit"

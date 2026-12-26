@@ -11,24 +11,34 @@
  * `methodId` back as `shippingMethod` to /api/shop/checkout/start,
  * which re-quotes and re-validates the id server-side.
  *
- * Returns: { ok: true, quotes: [{ methodId, label, amountSatang }] }
+ * Returns: { ok: true, quotes: [{ methodId, label, amountSatang, zoneId }] }
+ * (`zoneId` lets checkout tell whether cash on delivery is offered there.)
  * An empty `quotes` array means either no zone matches the country
  * ("we don't ship there") or the store has no shipping configured.
  */
 import { error, json } from "@sveltejs/kit";
 import { CartService } from "$plugins/shop/cart-service";
-import { ensureCartSession } from "$plugins/shop/cart-cookie";
+import { readCartSession } from "$plugins/shop/cart-cookie";
 import { quoteShipping } from "$plugins/shop/shipping";
 import type { RequestHandler } from "./$types";
 
-export const GET: RequestHandler = async ({ platform, cookies, url }) => {
+export const GET: RequestHandler = async ({
+  platform,
+  cookies,
+  url,
+  locals,
+}) => {
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
 
   const country = (url.searchParams.get("country") ?? "").trim();
-  const sessionId = ensureCartSession(cookies);
+  // Read-only, like every GET: no cookie minted, no cart row inserted.
+  const sessionId = readCartSession(cookies);
   const cartSvc = new CartService(env.DB);
-  const cart = await cartSvc.ensureCart({ sessionId });
+  const cart = sessionId
+    ? await cartSvc.findCart({ sessionId, userId: locals.user?.id ?? null })
+    : null;
+  if (!cart) return json({ ok: true, quotes: [] });
   const ctx = await cartSvc.getCartShippingContext(cart.id);
 
   const quotes = await quoteShipping(env.DB, {
@@ -43,6 +53,7 @@ export const GET: RequestHandler = async ({ platform, cookies, url }) => {
       methodId: q.methodId,
       label: q.name,
       amountSatang: q.amountSatang,
+      zoneId: q.zoneId,
     })),
   });
 };

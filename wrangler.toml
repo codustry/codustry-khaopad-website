@@ -12,6 +12,12 @@ compatibility_flags = ["nodejs_compat"]
 main = ".svelte-kit/cloudflare/_worker.js"
 assets = { directory = ".svelte-kit/cloudflare", binding = "ASSETS" }
 
+# Workers Logs (upstream v5.0, #291): keeps console output and request logs
+# searchable in the dashboard (Workers → Logs). Inherited by [env.test].
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 # Custom domain — enable after DNS review:
 # routes = [
 #   { pattern = "codustry.com/*", zone_name = "codustry.com" },
@@ -37,6 +43,15 @@ name = "AUTH_RATE_LIMITER"
 type = "ratelimit"
 namespace_id = "1821"
 simple = { limit = 5, period = 10 }
+
+# Per-IP limiter for /api/analytics/track (upstream v5.0). Optional, but
+# without it the beacon endpoint is unthrottled. Own namespace_id: ids are
+# account-wide, so sharing one would merge this limiter's counters.
+[[unsafe.bindings]]
+name = "ANALYTICS_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1823"
+simple = { limit = 60, period = 60 }
 
 [[kv_namespaces]]
 binding = "CONTENT_CACHE"
@@ -90,6 +105,13 @@ name = "AUTH_RATE_LIMITER"
 type = "ratelimit"
 namespace_id = "1821"
 simple = { limit = 5, period = 10 }
+
+# `unsafe` is not inherited by named environments — repeat it here.
+[[env.test.unsafe.bindings]]
+name = "ANALYTICS_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1824"
+simple = { limit = 60, period = 60 }
 
 [[env.test.kv_namespaces]]
 binding = "CONTENT_CACHE"

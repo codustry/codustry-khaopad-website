@@ -20,4 +20,4 @@
  * bumped and the baseline regenerated in the same commit — so a contract
  * break can never ship as a quiet refactor.
  */
-export const THEME_CONTRACT_VERSION = "1.0.0";
+export const THEME_CONTRACT_VERSION = "1.3.0";

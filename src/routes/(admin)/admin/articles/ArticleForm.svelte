@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
+	import { isoToLocalInput, localInputOffset, TZ_OFFSET_FIELD } from '$lib/datetime-local';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
 	import { slugify } from '$lib/utils';
@@ -11,7 +11,14 @@
 	} from '$lib/server/content/types';
 	import MarkdownEditor from '$lib/components/editor/MarkdownEditor.svelte';
 	import SaveBar from '$lib/components/admin/SaveBar.svelte';
+	import Card from '$lib/components/admin/Card.svelte';
+	import ResourceLayout from '$lib/components/admin/ResourceLayout.svelte';
+	import Select from '$lib/components/admin/Select.svelte';
+	import LocaleTabs, { type LocaleTabState } from '$lib/components/admin/LocaleTabs.svelte';
+	import MediaField from '$lib/components/admin/MediaField.svelte';
+	import { toast } from '$lib/components/admin/toast.svelte';
 	import { DirtyState, guardUnsavedChanges } from '$lib/components/admin/dirty-state.svelte';
+	import type { Snippet } from 'svelte';
 
 	type Values = {
 		titleEn: string;
@@ -42,6 +49,12 @@
 		submitLabel,
 		categories = [],
 		tags = [],
+		id = 'article-form',
+		asideExtra,
+		// Written by the $effect below and read by the parent through
+		// bind:saving; the rule cannot see a bindable prop's reader.
+		// eslint-disable-next-line no-useless-assignment
+		saving = $bindable(false),
 	}: {
 		existing?: ArticleRecord | null;
 		formState?: { error?: string; values?: Partial<Values> } | null;
@@ -49,6 +62,12 @@
 		submitLabel: string;
 		categories?: CategoryRecord[];
 		tags?: TagRecord[];
+		/** Form id, so the page header's Save button can submit it. */
+		id?: string;
+		/** Extra sidebar cards from the page (e.g. Insights). */
+		asideExtra?: Snippet;
+		/** True while a save is in flight; the header button reads it. */
+		saving?: boolean;
 	} = $props();
 
 	// Seed initial values once from (in priority): failed-submit echo → existing record → blanks.
@@ -77,21 +96,6 @@
 			formState?.values?.commentsMode ?? existing?.commentsMode ?? 'inherit',
 	});
 
-	/**
-	 * Convert an ISO timestamp string into the format `<input type="datetime-local">`
-	 * accepts (`YYYY-MM-DDTHH:mm`). Returns `null` for missing input. The browser
-	 * will then re-emit it back to us as the same shape on submit.
-	 */
-	function isoToLocalInput(iso: string | null | undefined): string | null {
-		if (!iso) return null;
-		const d = new Date(iso);
-		if (Number.isNaN(d.getTime())) return null;
-		const pad = (n: number) => n.toString().padStart(2, '0');
-		return (
-			`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-			`T${pad(d.getHours())}:${pad(d.getMinutes())}`
-		);
-	}
 	const seed = initialValues();
 
 	let titleEn = $state(seed.titleEn);
@@ -112,6 +116,19 @@
 	let publishedAtLocal = $state(seed.publishedAtLocal);
 	let commentsMode = $state<CommentsMode>(seed.commentsMode);
 	let loading = $state(false);
+	let activeLocale = $state('en');
+
+	// Tab dots: EN is required (title + body); TH is optional, so it is
+	// only flagged when started but incomplete.
+	const enState = $derived<LocaleTabState>(
+		titleEn.trim() && bodyEn.trim() ? 'complete' : 'missing'
+	);
+	const thState = $derived<LocaleTabState>(
+		!titleTh.trim() && !bodyTh.trim() ? 'empty' : titleTh.trim() && bodyTh.trim() ? 'complete' : 'missing'
+	);
+	$effect(() => {
+		saving = loading;
+	});
 
 	// "Scheduled" means: status is published AND publishedAt is in the future.
 	// Surface a small chip so the editor knows the article won't go live yet.
@@ -163,10 +180,19 @@
 	const seoDescThScore = $derived(scoreDescription(seoDescriptionTh, excerptTh));
 
 	function verdictClass(v: SeoVerdict): string {
-		if (v.tone === 'good') return 'text-emerald-700';
-		if (v.tone === 'warn') return 'text-amber-700';
+		if (v.tone === 'good') return 'text-[color:var(--admin-success-text)]';
+		if (v.tone === 'warn') return 'text-[color:var(--admin-attention-text)]';
 		return 'text-muted-foreground';
 	}
+
+	const COMMENT_MODES: Array<{ value: CommentsMode; label: () => string }> = [
+		{ value: 'inherit', label: m.admin_comments_mode_inherit },
+		{ value: 'on', label: m.admin_comments_mode_on },
+		{ value: 'off', label: m.admin_comments_mode_off },
+	];
+
+	const inputClass =
+		'mt-1 w-full rounded-md border border-input bg-card px-3 py-2 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1';
 
 	// Autosave draft keys — scope per article ("new" for unsaved, id for existing).
 	// On successful save we'll call the editor's `clearDraft()` so recovery
@@ -195,10 +221,106 @@
 	guardUnsavedChanges(() => dirty.dirty, m.admin_leave_confirm());
 </script>
 
+{#snippet localeFields(locale: 'en' | 'th')}
+	{@const en = locale === 'en'}
+	<p class="text-[13px] leading-[18px] text-muted-foreground">
+		{en ? m.cms_article_en_required_help() : m.cms_article_th_optional_help()}
+	</p>
+		{#if en}
+			<label class="block">
+				<span class="text-sm font-medium">
+					{m.cms_title_en()}<span class="text-destructive" aria-hidden="true">*</span>
+				</span>
+				<input name="title_en" bind:value={titleEn} required class={inputClass} />
+			</label>
+			<label class="block">
+				<span class="text-sm font-medium">{m.cms_excerpt()}</span>
+				<input name="excerpt_en" bind:value={excerptEn} class={inputClass} />
+			</label>
+			<div class="block">
+				<label for="body_en" class="text-sm font-medium">{m.cms_body()}</label>
+				<div class="mt-1">
+					<MarkdownEditor
+						bind:this={editorEn}
+						bind:value={bodyEn}
+						name="body_en"
+						required
+						rows={14}
+						draftKey={`article:${draftScope}:body_en`}
+					/>
+				</div>
+			</div>
+		{:else}
+			<label class="block">
+				<span class="text-sm font-medium">{m.cms_title_th()}</span>
+				<input name="title_th" bind:value={titleTh} class={inputClass} />
+			</label>
+			<label class="block">
+				<span class="text-sm font-medium">{m.cms_excerpt()}</span>
+				<input name="excerpt_th" bind:value={excerptTh} class={inputClass} />
+			</label>
+			<div class="block">
+				<label for="body_th" class="text-sm font-medium">{m.cms_body()}</label>
+				<div class="mt-1">
+					<MarkdownEditor
+						bind:this={editorTh}
+						bind:value={bodyTh}
+						name="body_th"
+						rows={14}
+						draftKey={`article:${draftScope}:body_th`}
+					/>
+				</div>
+			</div>
+		{/if}
+
+		<details class="rounded-[var(--admin-radius-control)] border border-border" open={en}>
+			<summary class="cursor-pointer rounded-[var(--admin-radius-control)] px-3 py-2 text-sm font-medium hover:bg-muted">
+				{m.cms_seo_section()}
+			</summary>
+			<div class="space-y-3 border-t border-border p-3">
+				{#if en}
+					<label class="block">
+						<span class="text-sm font-medium">{m.cms_seo_title_label()}</span>
+						<input name="seo_title_en" bind:value={seoTitleEn} placeholder={titleEn} class={inputClass} />
+						<span class="mt-1 block text-[13px] {verdictClass(seoTitleEnScore)}">{seoTitleEnScore.message}</span>
+					</label>
+					<label class="block">
+						<span class="text-sm font-medium">{m.cms_seo_description_label()}</span>
+						<textarea
+							name="seo_description_en"
+							bind:value={seoDescriptionEn}
+							rows="2"
+							placeholder={excerptEn}
+							class={inputClass}
+						></textarea>
+						<span class="mt-1 block text-[13px] {verdictClass(seoDescEnScore)}">{seoDescEnScore.message}</span>
+					</label>
+				{:else}
+					<label class="block">
+						<span class="text-sm font-medium">{m.cms_seo_title_label()}</span>
+						<input name="seo_title_th" bind:value={seoTitleTh} placeholder={titleTh} class={inputClass} />
+						<span class="mt-1 block text-[13px] {verdictClass(seoTitleThScore)}">{seoTitleThScore.message}</span>
+					</label>
+					<label class="block">
+						<span class="text-sm font-medium">{m.cms_seo_description_label()}</span>
+						<textarea
+							name="seo_description_th"
+							bind:value={seoDescriptionTh}
+							rows="2"
+							placeholder={excerptTh}
+							class={inputClass}
+						></textarea>
+						<span class="mt-1 block text-[13px] {verdictClass(seoDescThScore)}">{seoDescThScore.message}</span>
+					</label>
+				{/if}
+			</div>
+		</details>
+{/snippet}
+
 <form
+	{id}
 	method="POST"
 	{action}
-	class="space-y-6"
 	use:enhance={() => {
 		loading = true;
 		// Mutes the navigate-away guard while the save is in flight.
@@ -215,6 +337,9 @@
 				// SaveBar keeps claiming "Unsaved changes" after a save on
 				// the edit page, where the action returns without redirecting.
 				dirty.commit(snapshot());
+				// The edit page stays put after saving, so say it worked.
+				// (Create redirects to the editor instead.)
+				if (result.type === 'success') toast.success(m.admin_toast_saved());
 				// Clear the localStorage drafts so the recovery banner
 				// doesn't reappear with stale content.
 				editorEn?.clearDraft();
@@ -227,307 +352,168 @@
 	}}
 >
 	{#if formState?.error}
-		<div class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
+		<div role="alert" class="mb-4 rounded-[var(--admin-radius-card)] border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
 			{formState.error}
 		</div>
 	{/if}
 
-	<section class="border border-border rounded-lg p-4 space-y-4">
-		<header>
-			<h2 class="font-semibold">EN</h2>
-			<p class="text-xs text-muted-foreground">{m.cms_article_en_required_help()}</p>
-		</header>
+	<!--
+		Main column: what the article says, per locale. Sidebar: its state
+		(status, schedule, comments) and how it is organised (cover,
+		category, tags, URL). Field names are unchanged, so the save action
+		reads exactly the same POST body as before.
+	-->
+	<ResourceLayout>
+		{#snippet main()}
+			<Card title={m.admin_article_content()}>
+				<LocaleTabs
+					locales={[
+						{ code: 'en', label: m.admin_article_content_en(), state: enState },
+						{ code: 'th', label: m.admin_article_content_th(), state: thState }
+					]}
+					bind:active={activeLocale}
+				>
+					{#snippet panel(code)}
+						{@render localeFields(code === 'th' ? 'th' : 'en')}
+					{/snippet}
+				</LocaleTabs>
+			</Card>
+		{/snippet}
 
-		<label class="block">
-			<span class="text-sm font-medium">{m.cms_title_en()}</span>
-			<input
-				name="title_en"
-				bind:value={titleEn}
-				required
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			/>
-		</label>
-
-		<label class="block">
-			<span class="text-sm font-medium">{m.cms_excerpt()}</span>
-			<input
-				name="excerpt_en"
-				bind:value={excerptEn}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			/>
-		</label>
-
-		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
-			<div class="mt-1">
-				<MarkdownEditor
-					bind:this={editorEn}
-					bind:value={bodyEn}
-					name="body_en"
-					required
-					rows={14}
-					draftKey={`article:${draftScope}:body_en`}
-				/>
-			</div>
-		</div>
-
-		<details class="rounded-md border border-border bg-muted/20" open>
-			<summary class="cursor-pointer px-3 py-2 text-sm font-medium">
-				{m.cms_seo_section()}
-			</summary>
-			<div class="space-y-3 p-3 pt-2">
+		{#snippet priority()}
+			<Card title={m.col_status()}>
 				<label class="block">
-					<span class="text-xs font-medium">{m.cms_seo_title_label()}</span>
+					<!-- The card is titled Status already; the label stays for screen readers. -->
+					<span class="sr-only">{m.col_status()}</span>
+					<Select name="status" bind:value={status}>
+						<option value="draft">{m.status_draft()}</option>
+						<option value="published">{m.status_published()}</option>
+						<option value="archived">{m.status_archived()}</option>
+					</Select>
+				</label>
+
+				<label class="block">
+					<span class="text-sm font-medium">{m.cms_published_at()}</span>
 					<input
-						name="seo_title_en"
-						bind:value={seoTitleEn}
-						placeholder={titleEn}
-						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
+						type="datetime-local"
+						name="published_at_local"
+						bind:value={publishedAtLocal}
+						class={inputClass}
 					/>
-					<span class="text-xs {verdictClass(seoTitleEnScore)}">{seoTitleEnScore.message}</span>
-				</label>
-				<label class="block">
-					<span class="text-xs font-medium">{m.cms_seo_description_label()}</span>
-					<textarea
-						name="seo_description_en"
-						bind:value={seoDescriptionEn}
-						rows="2"
-						placeholder={excerptEn}
-						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-					></textarea>
-					<span class="text-xs {verdictClass(seoDescEnScore)}">{seoDescEnScore.message}</span>
-				</label>
-			</div>
-		</details>
-	</section>
-
-	<section class="border border-border rounded-lg p-4 space-y-4">
-		<header>
-			<h2 class="font-semibold">TH</h2>
-			<p class="text-xs text-muted-foreground">{m.cms_article_th_optional_help()}</p>
-		</header>
-
-		<label class="block">
-			<span class="text-sm font-medium">{m.cms_title_th()}</span>
-			<input
-				name="title_th"
-				bind:value={titleTh}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			/>
-		</label>
-
-		<label class="block">
-			<span class="text-sm font-medium">{m.cms_excerpt()}</span>
-			<input
-				name="excerpt_th"
-				bind:value={excerptTh}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			/>
-		</label>
-
-		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
-			<div class="mt-1">
-				<MarkdownEditor
-					bind:this={editorTh}
-					bind:value={bodyTh}
-					name="body_th"
-					rows={14}
-					draftKey={`article:${draftScope}:body_th`}
-				/>
-			</div>
-		</div>
-
-		<details class="rounded-md border border-border bg-muted/20">
-			<summary class="cursor-pointer px-3 py-2 text-sm font-medium">
-				{m.cms_seo_section()}
-			</summary>
-			<div class="space-y-3 p-3 pt-2">
-				<label class="block">
-					<span class="text-xs font-medium">{m.cms_seo_title_label()}</span>
-					<input
-						name="seo_title_th"
-						bind:value={seoTitleTh}
-						placeholder={titleTh}
-						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-					/>
-					<span class="text-xs {verdictClass(seoTitleThScore)}">{seoTitleThScore.message}</span>
-				</label>
-				<label class="block">
-					<span class="text-xs font-medium">{m.cms_seo_description_label()}</span>
-					<textarea
-						name="seo_description_th"
-						bind:value={seoDescriptionTh}
-						rows="2"
-						placeholder={excerptTh}
-						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-					></textarea>
-					<span class="text-xs {verdictClass(seoDescThScore)}">{seoDescThScore.message}</span>
-				</label>
-			</div>
-		</details>
-	</section>
-
-	<section class="border border-border rounded-lg p-4 space-y-4">
-		<header><h2 class="font-semibold">{m.cms_article_details()}</h2></header>
-
-		<label class="block">
-			<span class="text-sm font-medium">{m.cms_slug()}</span>
-			<input
-				name="slug"
-				value={displayedSlug}
-				oninput={onSlugInput}
-				placeholder={derivedSlug}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm font-mono"
-			/>
-			<span class="text-xs text-muted-foreground">{m.cms_slug_help()}</span>
-		</label>
-
-		<label class="block">
-			<span class="text-sm font-medium">{m.col_status()}</span>
-			<select
-				name="status"
-				bind:value={status}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			>
-				<option value="draft">{m.status_draft()}</option>
-				<option value="published">{m.status_published()}</option>
-				<option value="archived">{m.status_archived()}</option>
-			</select>
-		</label>
-
-		<label class="block">
-			<span class="text-sm font-medium">{m.cms_published_at()}</span>
-			<input
-				type="datetime-local"
-				name="published_at_local"
-				bind:value={publishedAtLocal}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			/>
-			<span class="text-xs text-muted-foreground">{m.cms_published_at_help()}</span>
-			{#if scheduledNotice}
-				<span class="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-amber-700">
-					⏱ {m.cms_scheduled_for({ when: scheduledNotice })}
-				</span>
-			{/if}
-		</label>
-
-		<!-- v2.0c — per-article comments policy. Inherit defers to the
-			site-wide setting in /admin/settings (defaults off). -->
-		<fieldset class="block">
-			<legend class="text-sm font-medium">{m.cms_article_comments_mode()}</legend>
-			<div class="mt-1 flex flex-wrap gap-3 text-sm">
-				{#each ['inherit', 'on', 'off'] as mode (mode)}
-					<label class="inline-flex items-center gap-1.5">
-						<input
-							type="radio"
-							name="comments_mode"
-							value={mode}
-							checked={commentsMode === mode}
-							onchange={() => (commentsMode = mode as CommentsMode)}
-							class="h-3.5 w-3.5"
-						/>
-						<span class="capitalize">{mode}</span>
-					</label>
-				{/each}
-			</div>
-			<span class="text-xs text-muted-foreground mt-1 block">
-				{m.cms_article_comments_mode_help()}
-			</span>
-		</fieldset>
-
-		<div class="block">
-			<span class="text-sm font-medium">{m.cms_cover_media()}</span>
-			<div class="mt-1 flex items-start gap-3">
-				{#if coverMediaId}
-					<img
-						src={`/api/media/${coverMediaId}`}
-						alt=""
-						class="h-20 w-20 object-cover rounded-md border border-border"
-						onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')}
-					/>
-				{:else}
-					<div
-						class="h-20 w-20 rounded-md border border-dashed border-border flex items-center justify-center text-[10px] text-muted-foreground text-center p-1"
-					>
-						{m.cms_cover_media_none()}
-					</div>
-				{/if}
-				<div class="flex-1 space-y-1">
-					<input
-						name="cover_media_id"
-						bind:value={coverMediaId}
-						placeholder="media-id"
-						class="w-full px-3 py-2 border border-input rounded-md bg-background text-sm font-mono"
-					/>
-					<div class="flex items-center justify-between text-xs">
-						<span class="text-muted-foreground">{m.cms_cover_media_help()}</span>
-						{#if coverMediaId}
-							<button
-								type="button"
-								class="text-destructive hover:underline"
-								onclick={() => (coverMediaId = '')}
-							>
-								{m.cms_cover_media_clear()}
-							</button>
-						{/if}
-					</div>
-				</div>
-			</div>
-		</div>
-
-		<label class="block">
-			<span class="text-sm font-medium">{m.cms_article_category()}</span>
-			<select
-				name="category_id"
-				bind:value={categoryId}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			>
-				<option value="">{m.cms_article_category_none()}</option>
-				{#each categories as cat (cat.id)}
-					<option value={cat.id}>
-						{cat.localizations.en?.name ?? cat.slug}
-					</option>
-				{/each}
-			</select>
-		</label>
-
-		<div class="block">
-			<span class="text-sm font-medium">{m.cms_article_tags()}</span>
-			{#if tags.length === 0}
-				<p class="mt-1 text-xs text-muted-foreground">{m.cms_article_tags_none()}</p>
-			{:else}
-				<div class="mt-1 flex flex-wrap gap-2">
-					{#each tags as tag (tag.id)}
-						<label
-							class="inline-flex items-center gap-1.5 px-2 py-1 border border-input rounded-md text-sm cursor-pointer hover:bg-accent"
+					<!-- The browser's UTC offset for this instant, so the server reads the
+						zone-less value in the editor's zone rather than its own. -->
+					<input type="hidden" name={TZ_OFFSET_FIELD} value={localInputOffset(publishedAtLocal)} />
+					<span class="mt-1.5 block text-[13px] leading-[18px] text-muted-foreground">
+						{m.cms_published_at_help()}
+					</span>
+					{#if scheduledNotice}
+						<span
+							class="mt-1.5 inline-flex items-center gap-1.5 text-[13px] font-medium text-[color:var(--admin-info-text)]"
 						>
-							<input
-								type="checkbox"
-								name="tag_ids"
-								value={tag.id}
-								bind:group={tagIds}
-								class="h-3.5 w-3.5"
-							/>
-							<span>{tag.localizations.en?.name ?? tag.slug}</span>
-						</label>
-					{/each}
-				</div>
-			{/if}
-		</div>
-	</section>
+							{m.cms_scheduled_for({ when: scheduledNotice })}
+						</span>
+					{/if}
+				</label>
 
-	<div>
-		<a href={resolve('/(admin)/admin/articles')} class="text-sm text-muted-foreground hover:underline">
-			← {m.cms_back_to_list()}
-		</a>
-	</div>
+				<!-- v2.0c — per-article comments policy. Inherit defers to the
+					site-wide setting in /admin/settings (defaults off). -->
+				<fieldset>
+					<legend class="text-sm font-medium">{m.cms_article_comments_mode()}</legend>
+					<div class="mt-1.5 flex flex-wrap gap-x-4 gap-y-2 text-sm">
+						{#each COMMENT_MODES as mode (mode.value)}
+							<label class="inline-flex items-center gap-2">
+								<input
+									type="radio"
+									name="comments_mode"
+									value={mode.value}
+									checked={commentsMode === mode.value}
+									onchange={() => (commentsMode = mode.value)}
+									class="h-5 w-5 accent-primary sm:h-4 sm:w-4"
+								/>
+								<span>{mode.label()}</span>
+							</label>
+						{/each}
+					</div>
+					<span class="mt-1.5 block text-[13px] leading-[18px] text-muted-foreground">
+						{m.cms_article_comments_mode_help()}
+					</span>
+				</fieldset>
+			</Card>
+		{/snippet}
+
+		{#snippet aside()}
+			<Card title={m.cms_cover_media()}>
+				<MediaField
+					name="cover_media_id"
+					bind:value={coverMediaId}
+					label={m.cms_cover_media()}
+					help={m.admin_cover_media_help()}
+				/>
+			</Card>
+
+			<Card title={m.admin_article_organisation()}>
+				<label class="block">
+					<span class="text-sm font-medium">{m.cms_article_category()}</span>
+					<Select name="category_id" bind:value={categoryId} class="mt-1">
+						<option value="">{m.cms_article_category_none()}</option>
+						{#each categories as cat (cat.id)}
+							<option value={cat.id}>
+								{cat.localizations.en?.name ?? cat.slug}
+							</option>
+						{/each}
+					</Select>
+				</label>
+
+				<fieldset>
+					<legend class="text-sm font-medium">{m.cms_article_tags()}</legend>
+					{#if tags.length === 0}
+						<p class="mt-1 text-[13px] text-muted-foreground">{m.cms_article_tags_none()}</p>
+					{:else}
+						<div class="mt-1.5 flex flex-wrap gap-2">
+							{#each tags as tag (tag.id)}
+								<label
+									class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-sm hover:bg-muted has-[:checked]:border-primary/40 has-[:checked]:bg-muted"
+								>
+									<input
+										type="checkbox"
+										name="tag_ids"
+										value={tag.id}
+										bind:group={tagIds}
+										class="h-4 w-4 accent-primary"
+									/>
+									<span>{tag.localizations.en?.name ?? tag.slug}</span>
+								</label>
+							{/each}
+						</div>
+					{/if}
+				</fieldset>
+			</Card>
+
+			<Card title={m.admin_article_url()}>
+				<label class="block">
+					<span class="text-sm font-medium">{m.cms_slug()}</span>
+					<input
+						name="slug"
+						value={displayedSlug}
+						oninput={onSlugInput}
+						placeholder={derivedSlug}
+						class={`${inputClass} font-mono`}
+					/>
+					<span class="mt-1.5 block text-[13px] leading-[18px] text-muted-foreground">
+						{m.cms_slug_help()}
+					</span>
+				</label>
+			</Card>
+
+			{#if asideExtra}{@render asideExtra()}{/if}
+		{/snippet}
+	</ResourceLayout>
 
 	<!--
-		The save action used to sit here, at the very bottom of a 6050px
-		page — 5860px down, against a 900px viewport, with nothing sticky.
-		Saving an edit meant scrolling past the entire markdown body.
-		SaveBar keeps it reachable from wherever the caret is.
+		The save action used to sit at the very bottom of a 6050px page,
+		with nothing sticky. SaveBar keeps it reachable from wherever the
+		caret is; on a new article it is always visible (there is no
+		"dirty" to wait for), and the page header carries the same Save.
 	-->
-	<SaveBar dirty={dirty.dirty} saving={loading} saveLabel={submitLabel} />
+	<SaveBar dirty={dirty.dirty} saving={loading} saveLabel={submitLabel} alwaysVisible={!existing} />
 </form>

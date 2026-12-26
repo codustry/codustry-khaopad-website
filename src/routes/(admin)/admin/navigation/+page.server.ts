@@ -2,8 +2,17 @@ import { error, fail, redirect } from "@sveltejs/kit";
 import { canManageTaxonomy } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
 import { slugify } from "$lib/utils";
+import { safeNavUrl } from "$lib/safe-url";
 import type { NavigationItemKind } from "$lib/server/content/types";
 import type { Actions, PageServerLoad } from "./$types";
+
+const NAV_ITEM_KINDS = [
+  "article",
+  "category",
+  "tag",
+  "page",
+  "custom",
+] as const satisfies readonly NavigationItemKind[];
 
 /**
  * `/admin/navigation` — manage site-wide menus.
@@ -114,14 +123,25 @@ export const actions: Actions = {
     const menuId = String(form.get("menu_id") ?? "").trim();
     const labelEn = String(form.get("label_en") ?? "").trim();
     const labelTh = String(form.get("label_th") ?? "").trim();
-    const kind = String(form.get("kind") ?? "custom") as NavigationItemKind;
+    const kindRaw = String(form.get("kind") ?? "custom");
     const targetId = String(form.get("target_id") ?? "").trim() || null;
-    const customUrl = String(form.get("custom_url") ?? "").trim() || null;
+    const customUrlRaw = String(form.get("custom_url") ?? "").trim() || null;
     if (!menuId || !labelEn) {
       return fail(400, { error: "Menu and EN label are required" });
     }
-    if (kind === "custom" && !customUrl) {
+    if (!(NAV_ITEM_KINDS as readonly string[]).includes(kindRaw)) {
+      return fail(400, { error: "Unknown item kind" });
+    }
+    const kind = kindRaw as NavigationItemKind;
+    if (kind === "custom" && !customUrlRaw) {
       return fail(400, { error: "Custom URL is required for custom items" });
+    }
+    const customUrl = kind === "custom" ? safeNavUrl(customUrlRaw) : null;
+    if (kind === "custom" && !customUrl) {
+      return fail(400, {
+        error:
+          "Custom URL must be a site path (/about), or an http(s), mailto: or tel: link",
+      });
     }
     if (kind !== "custom" && !targetId) {
       return fail(400, { error: "Pick a target for this item" });

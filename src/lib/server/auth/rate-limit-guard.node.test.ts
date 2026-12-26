@@ -8,10 +8,14 @@
  * binding; the production proof is spaced wrong-password attempts against
  * the DEPLOYED demo returning 429, which is recorded in the PR.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { guardedAuthHandler } from "./rate-limit-guard";
+import {
+  guardedAuthHandler,
+  resetMissingLimiterWarning,
+  warnIfLimiterMissing,
+} from "./rate-limit-guard";
 
 const fakeAuth = (status = 200) =>
   ({
@@ -119,5 +123,118 @@ describe("call-site wiring", () => {
     expect(profile).toContain("guardedAuthHandler");
     expect(route).not.toMatch(/return auth\.handler\(/);
     expect(profile).not.toMatch(/await auth\.handler\(/);
+  });
+});
+
+describe("public sign-up is closed", () => {
+  it("refuses /sign-up/* before Better Auth or the limiter see it", async () => {
+    let handled = 0;
+    let limited = 0;
+    const auth = {
+      handler: async () => {
+        handled++;
+        return new Response("{}", { status: 200 });
+      },
+    } as never;
+    const limiter = {
+      limit: async () => {
+        limited++;
+        return { success: true };
+      },
+    };
+    for (const p of [
+      "/api/auth/sign-up/email",
+      "/api/auth/sign-up/email/",
+      "/api/auth/SIGN-UP/email",
+    ]) {
+      const res = await guardedAuthHandler(auth, req(p), limiter);
+      expect(res.status, p).toBe(403);
+    }
+    expect(handled).toBe(0);
+    expect(limited).toBe(0);
+  });
+});
+
+describe("client IP keying", () => {
+  it("keys on cf-connecting-ip and ignores a client-supplied x-forwarded-for", async () => {
+    const keys: string[] = [];
+    const limiter = {
+      limit: async ({ key }: { key: string }) => {
+        keys.push(key);
+        return { success: true };
+      },
+    };
+    for (const fake of ["10.0.0.1", "10.0.0.2"]) {
+      await guardedAuthHandler(
+        fakeAuth(),
+        new Request("https://shop.example/api/auth/sign-in/email", {
+          method: "POST",
+          headers: {
+            "cf-connecting-ip": "203.0.113.7",
+            "x-forwarded-for": fake,
+          },
+        }),
+        limiter,
+      );
+    }
+    expect(keys).toEqual([
+      "203.0.113.7|/sign-in/email",
+      "203.0.113.7|/sign-in/email",
+    ]);
+  });
+
+  it("does not fall back to x-forwarded-for when cf-connecting-ip is absent", async () => {
+    const keys: string[] = [];
+    const limiter = {
+      limit: async ({ key }: { key: string }) => {
+        keys.push(key);
+        return { success: true };
+      },
+    };
+    await guardedAuthHandler(
+      fakeAuth(),
+      new Request("https://shop.example/api/auth/sign-in/email", {
+        method: "POST",
+        headers: { "x-forwarded-for": "10.9.9.9" },
+      }),
+      limiter,
+    );
+    expect(keys).toEqual(["unknown|/sign-in/email"]);
+  });
+});
+
+describe("warnIfLimiterMissing", () => {
+  it("logs once in production when the binding is absent", () => {
+    resetMissingLimiterWarning();
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(warnIfLimiterMissing(undefined, "production")).toBe(true);
+    expect(warnIfLimiterMissing(undefined, "production")).toBe(false);
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it("stays quiet with a binding, or outside production", () => {
+    resetMissingLimiterWarning();
+    const limiter = { limit: async () => ({ success: true }) };
+    expect(warnIfLimiterMissing(limiter, "production")).toBe(false);
+    expect(warnIfLimiterMissing(undefined, "staging")).toBe(false);
+    expect(warnIfLimiterMissing(undefined, undefined)).toBe(false);
+  });
+});
+
+describe("wrangler.toml", () => {
+  it("binds AUTH_RATE_LIMITER in every named environment", () => {
+    // `unsafe` bindings are not inherited by [env.*] blocks.
+    const toml = readFileSync(join(process.cwd(), "wrangler.toml"), "utf8");
+    const envs = [...toml.matchAll(/^\[env\.([a-z0-9_-]+)\]$/gm)].map(
+      (m) => m[1],
+    );
+    expect(envs.length).toBeGreaterThan(0);
+    for (const env of envs) {
+      const re = new RegExp(
+        `\\[\\[env\\.${env}\\.unsafe\\.bindings\\]\\]\\s*\\nname = "AUTH_RATE_LIMITER"\\s*\\ntype = "ratelimit"`,
+      );
+      expect(toml, env).toMatch(re);
+    }
   });
 });

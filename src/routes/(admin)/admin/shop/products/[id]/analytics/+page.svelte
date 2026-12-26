@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { BarChart3 } from 'lucide-svelte';
+	import { BarChart3 } from '@lucide/svelte';
 	import { PageShell, PageHeader } from '$lib/components/admin';
 	import * as m from '$lib/paraglide/messages';
 	import type { PageData } from './$types';
@@ -11,6 +11,10 @@
 		return `${Math.round(x * 1000) / 10}%`;
 	}
 </script>
+
+<svelte:head>
+	<title>{m.shop_admin_analytics()} — {data.productTitle} — {m.cms_app_name()}</title>
+</svelte:head>
 
 <PageShell>
 	<PageHeader

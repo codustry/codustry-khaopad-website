@@ -4,7 +4,7 @@
 	import { slugify } from '$lib/utils';
 	import { Button } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { Blocks } from 'lucide-svelte';
+	import { Blocks } from '@lucide/svelte';
 	import type { ContentBlockRecord } from '$lib/server/content/types';
 
 	// Workaround: paraglide-generated `cms_blocks_help` is typed as
@@ -61,7 +61,7 @@
 
 	<div class="space-y-6">
 		{#if form?.error}
-			<div class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+			<div role="alert" class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
 				{form.error}
 			</div>
 		{/if}

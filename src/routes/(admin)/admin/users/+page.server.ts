@@ -2,11 +2,20 @@ import { error, fail, redirect } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { count, desc, eq } from "drizzle-orm";
 import * as schema from "$lib/server/content/schema";
-import { canManageUser, canManageUsers } from "$lib/server/auth/permissions";
+import {
+  canAssignRole,
+  canManageInvitation,
+  canManageUser,
+  canManageUsers,
+  canSeeInvitationToken,
+} from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
+import { deleteUserAccount } from "$lib/server/admin/delete-user";
 import {
   createInvitation,
+  findInvitationById,
   listInvitations,
+  listPendingInvitationsForEmail,
   revokeInvitation,
   type InvitationRole,
 } from "$lib/server/invitations";
@@ -57,14 +66,21 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
   ]);
 
   // Surface only outstanding invites — accepted ones are noise.
+  //
+  // The token IS the credential. A plain admin does not see invitations
+  // for a role they could not grant themselves (an admin invite made by
+  // a super_admin), and gets the raw token only for invitations they
+  // created; a super_admin sees every token.
   const now = Date.now();
+  const actor = locals.user;
   const outstandingInvites = invites
     .filter((i) => !i.acceptedAt && new Date(i.expiresAt).getTime() > now)
+    .filter((i) => canManageInvitation(actor, { role: i.role }))
     .map((i) => ({
       id: i.id,
       email: i.email,
       role: i.role,
-      token: i.token,
+      token: canSeeInvitationToken(actor, i) ? i.token : null,
       expiresAt: i.expiresAt,
       createdAt: i.createdAt,
     }));
@@ -133,12 +149,14 @@ export const actions: Actions = {
     const target = await findUser(platform.env.DB, id);
     if (!target) return fail(404, { error: "User not found." });
 
-    if (!canManageUser(locals.user, target)) {
+    if (!canManageUser(locals.user, target, role)) {
       return fail(403, {
         error:
           locals.user!.id === target.id
             ? "You can't change your own role."
-            : "You can't change this user's role.",
+            : !canAssignRole(locals.user, role)
+              ? "You can't grant a role at or above your own."
+              : "You can't change this user's role.",
       });
     }
 
@@ -202,19 +220,12 @@ export const actions: Actions = {
       }
     }
 
-    try {
-      const db = drizzle(platform.env.DB, { schema });
-      await db.delete(schema.users).where(eq(schema.users.id, id));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      // Foreign-key block: this user still authors articles.
-      if (/FOREIGN KEY|constraint/i.test(msg)) {
-        return fail(400, {
-          error:
-            "This user still authors articles. Reassign or delete those articles before removing the account.",
-        });
-      }
-      return fail(500, { error: msg });
+    const removed = await deleteUserAccount(
+      drizzle(platform.env.DB, { schema }),
+      id,
+    );
+    if (!removed.ok) {
+      return fail(removed.status, { error: removed.error });
     }
 
     await logAudit(platform.env.DB, locals.user!.id, "user.delete", id, {
@@ -242,10 +253,26 @@ export const actions: Actions = {
     if (!VALID_INVITE_ROLES.includes(role)) {
       return fail(400, { error: `Invalid role: ${role}` });
     }
-    // Plain admins can't invite admins (mirrors the role-management rule).
-    if (role === "admin" && locals.user!.role === "admin") {
+    // Same rule as a direct role change: only grant roles below your own
+    // (a super_admin may grant any).
+    if (!canAssignRole(locals.user, role)) {
       return fail(403, {
         error: "Admins can only invite editors and authors.",
+      });
+    }
+
+    // One live link per address: creating this invitation replaces any
+    // earlier unredeemed one. Only allowed when the actor could revoke
+    // each of those directly — a plain admin can't silently cancel an
+    // admin invitation a super_admin issued.
+    const pending = await listPendingInvitationsForEmail(
+      platform.env.DB,
+      email,
+    );
+    if (pending.some((p) => !canManageInvitation(locals.user, p))) {
+      return fail(409, {
+        error:
+          "This address already has a pending invitation you can't replace. Ask a super admin.",
       });
     }
 
@@ -255,6 +282,15 @@ export const actions: Actions = {
       createdBy: locals.user!.id,
     });
 
+    for (const p of pending) {
+      await logAudit(
+        platform.env.DB,
+        locals.user!.id,
+        "invitation.revoke",
+        p.id,
+        { replacedBy: created.id },
+      );
+    }
     await logAudit(
       platform.env.DB,
       locals.user!.id,
@@ -281,6 +317,13 @@ export const actions: Actions = {
     const form = await request.formData();
     const id = String(form.get("id") ?? "").trim();
     if (!id) return fail(400, { error: "Missing invitation id." });
+
+    // Same visibility rule as the list: a plain admin can't revoke (or
+    // probe for) an admin invitation a super_admin issued.
+    const invite = await findInvitationById(platform.env.DB, id);
+    if (!invite || !canManageInvitation(locals.user, invite)) {
+      return fail(404, { error: "Invitation not found." });
+    }
 
     await revokeInvitation(platform.env.DB, id);
     await logAudit(

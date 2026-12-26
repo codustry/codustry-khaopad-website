@@ -82,9 +82,17 @@ describe("admin design system", () => {
     expect(container).not.toMatch(/mx-auto/);
   });
 
-  it("routes every page through PageShell", () => {
+  it("routes every page through PageShell (directly or via <Page>)", () => {
+    // `Page` renders PageShell + PageHeader itself (admin redesign PR1);
+    // `TaxonomyIndex` renders `Page` for categories and tags (PR2);
+    // `ProductForm` renders it for the new and edit product pages.
     const missing = shelled
-      .filter((p) => !read(p).includes("PageShell"))
+      .filter(
+        (p) =>
+          !/PageShell|<Page[\s>]|<TaxonomyIndex[\s>]|<ProductForm[\s>]/.test(
+            read(p),
+          ),
+      )
       .map(rel);
     expect(missing).toEqual([]);
   });
@@ -136,6 +144,161 @@ describe("admin design system", () => {
   });
 });
 
+// ─── Admin redesign PR1: tokens, type floor, status labels, confirms ──
+
+/** Every admin component and route file (svelte + ts), for text rules. */
+function adminSources(): string[] {
+  const acc: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.svelte$/.test(entry.name)) acc.push(full);
+    }
+  };
+  walk(ADMIN_ROUTES);
+  walk(COMPONENTS);
+  return acc;
+}
+
+describe("document titles", () => {
+  it("every admin page sets a <title> (axe document-title)", () => {
+    // Without one the browser tab shows the URL, and screen readers
+    // announce nothing on navigation. Every shop page shipped without.
+    const offenders = pages
+      .filter(
+        (p) =>
+          !/<svelte:head>[\s\S]*?<title>[\s\S]*?<\/title>[\s\S]*?<\/svelte:head>/.test(
+            read(p),
+          ),
+      )
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("admin type floor", () => {
+  it("never sets text below 12px", () => {
+    // 10px Thai loses its tone marks (AUDIT S9); 12px is the admin floor.
+    const offenders = adminSources()
+      .filter((p) => /text-\[(?:[0-9]|1[01])px\]/.test(read(p)))
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("admin surface tokens", () => {
+  const css = readFileSync(
+    new URL("../../../app.css", import.meta.url).pathname,
+    "utf8",
+  );
+  const layout = readFileSync(join(ADMIN_ROUTES, "+layout.svelte"), "utf8");
+
+  it("scopes the admin palette to [data-surface=admin], light and dark", () => {
+    expect(css).toMatch(/\[data-surface="admin"\]\s*\{/);
+    expect(css).toMatch(/\.dark \[data-surface="admin"\]\s*\{/);
+  });
+
+  it("sets its own font, background and colour so deployment CSS cannot leak in", () => {
+    // app.head.html (deployment-owned) is shared by both surfaces, so a
+    // storefront stylesheet's `body { … }` reaches the admin unless the
+    // admin root sets these itself.
+    const block = css.slice(css.indexOf('[data-surface="admin"] {'));
+    const body = block.slice(0, block.indexOf("\n  }\n"));
+    expect(body).toMatch(/font-family:\s*var\(--font-sans\)/);
+    expect(body).toMatch(/background-color:\s*var\(--color-background\)/);
+    expect(body).toMatch(/color:\s*var\(--color-foreground\)/);
+    expect(body).toMatch(/--radius:/);
+  });
+
+  it("leaves @theme (the storefront's values) to the storefront", () => {
+    // Admin values must live only under [data-surface="admin"]; the
+    // @theme block is what (www) and operator theme tokens build on.
+    const theme = css.slice(css.indexOf("@theme {"), css.indexOf("\n}\n"));
+    expect(theme).not.toMatch(/admin/);
+    expect(theme).toMatch(/--color-background: oklch\(1 0 0\);/);
+  });
+
+  it("wraps both layout branches in the admin surface", () => {
+    expect(layout.match(/<div data-surface="admin"/g)?.length).toBe(2);
+  });
+
+  it("keeps Thai free of tracking and uppercase in the admin", () => {
+    expect(css).toMatch(/\[data-surface="admin"\]:lang\(th\) \.uppercase/);
+    expect(css).toMatch(/letter-spacing:\s*normal/);
+  });
+});
+
+/**
+ * Route files still printing a status without the status map. Only
+ * ever shrinks: each per-screen PR moves its screens onto `domain=`.
+ */
+const RAW_STATUS_ALLOWED = new Set([
+  "/admin/comments/+page.svelte",
+  "/admin/content/[collection]/[id]/+page.svelte",
+  "/admin/content/[collection]/+page.svelte",
+  "/admin/forms/[id]/+page.svelte",
+  "/admin/forms/+page.svelte",
+  "/admin/settings/connections/+page.svelte",
+  "/admin/settings/secrets/+page.svelte",
+  "/admin/subscribers/+page.svelte",
+  "/admin/webhooks/+page.svelte",
+]);
+
+describe("status labels", () => {
+  it("StatusBadge in a route resolves its label (domain= or label=)", () => {
+    // A bare <StatusBadge status={x} /> prints the database value
+    // ("active", "paid"): the inconsistency AUDIT X7 documents.
+    const offenders = pages
+      .concat(adminSources().filter((p) => !p.endsWith("+page.svelte")))
+      .filter((p) => p.includes("/routes/"))
+      .filter((p) => !RAW_STATUS_ALLOWED.has(rel(p)))
+      .filter((p) => {
+        const tags = read(p).match(/<StatusBadge\b[^>]*>/g) ?? [];
+        return tags.some((t) => !/\b(domain|label)=/.test(t));
+      })
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+});
+
+/**
+ * Route files still calling window.confirm(). Only ever shrinks; the
+ * per-screen PRs move each onto confirmAction() / ConfirmDialog.
+ */
+const CONFIRM_ALLOWED = new Set([
+  "/admin/api-keys/+page.svelte",
+  "/admin/articles/[id]/history/[versionId]/+page.svelte",
+  "/admin/blocks/+page.svelte",
+  "/admin/comments/+page.svelte",
+  "/admin/forms/[id]/+page.svelte",
+  "/admin/navigation/+page.svelte",
+  "/admin/shop/collections/[id]/+page.svelte",
+  "/admin/subscribers/+page.svelte",
+  "/admin/users/+page.svelte",
+  "/admin/webhooks/+page.svelte",
+]);
+
+describe("confirmations", () => {
+  it("routes use confirmAction()/ConfirmDialog, not window.confirm()", () => {
+    const offenders = adminSources()
+      .filter((p) => p.includes("/routes/"))
+      .filter((p) => !CONFIRM_ALLOWED.has(rel(p)))
+      .filter((p) => /(?<![\w.$])confirm\(/.test(read(p)))
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+
+  it("the allow-list holds no file that is already clean", () => {
+    // Keeps the list honest: a migrated screen must leave it.
+    const stale = [...CONFIRM_ALLOWED].filter((r) => {
+      const file = join(ADMIN_ROUTES, r.replace(/^\/admin\//, ""));
+      return !/(?<![\w.$])confirm\(/.test(readFileSync(file, "utf8"));
+    });
+    expect(stale).toEqual([]);
+  });
+});
+
 describe("barrel export cycle", () => {
   const barrel = readFileSync(join(COMPONENTS, "index.ts"), "utf8");
 
@@ -164,6 +327,13 @@ describe("barrel export cycle", () => {
       "PageHeader",
       "DataTable",
       "StatusBadge",
+      "Page",
+      "Card",
+      "ResourceLayout",
+      "SettingsLayout",
+      "ConfirmDialog",
+      "confirmAction",
+      "toast",
     ]) {
       expect(barrel).toContain(name);
     }

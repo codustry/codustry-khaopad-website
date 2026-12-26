@@ -1,0 +1,12 @@
+-- Cash on delivery (PR 7). Additive only: one column with a default.
+--
+-- shop_orders.cod_fee_satang: the part of shipping_satang that is the
+-- cash-on-delivery fee (0 for every other order). Informational, like
+-- tax_included_satang: the order total formula is unchanged
+-- (subtotal + shipping + tax - discount), so every existing reader of
+-- the totals stays right.
+--
+-- Settings live in site_settings (shop.payments.cod); COD orders use
+-- provider_name 'cod' and the existing payment ledger, so nothing else
+-- needs a schema change.
+ALTER TABLE `shop_orders` ADD `cod_fee_satang` integer DEFAULT 0 NOT NULL;

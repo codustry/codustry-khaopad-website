@@ -86,6 +86,28 @@ export const MANAGED_SECRETS: readonly SecretDef[] = [
     group: "Payments — Stripe",
   },
   {
+    key: "SLIP_VERIFY_PROVIDER",
+    label: "Slip verification service",
+    help: "Which service checks customers' transfer slips with the bank: `easyslip`, `thunder` or `slipok`. Leave unset and every slip waits for staff review. Turn uploads on under Shop → Payments.",
+    // A service name, not a credential.
+    sensitive: false,
+    group: "Payments — Slip verification",
+  },
+  {
+    key: "SLIP_VERIFY_API_KEY",
+    label: "Slip verification API key",
+    help: "API key of the service above (EasySlip / Thunder: dashboard → API key; SlipOK: branch API key). Used server-side only, never sent to the browser. Each check may be billed by the service.",
+    sensitive: true,
+    group: "Payments — Slip verification",
+  },
+  {
+    key: "SLIP_VERIFY_BRANCH_ID",
+    label: "SlipOK branch ID",
+    help: "SlipOK only: the branch ID in the API URL. Not needed for EasySlip or Thunder.",
+    sensitive: false,
+    group: "Payments — Slip verification",
+  },
+  {
     key: "TONBAB_API_KEY",
     label: "Tonbab API key",
     help: "Minted by Tonbab during pairing (Tonbab → Settings → Khao Pad sync). Authenticates future Khao Pad → Tonbab calls (catalog push, stock levels). Store-only for now — nothing reads it yet.",
@@ -96,6 +118,20 @@ export const MANAGED_SECRETS: readonly SecretDef[] = [
     key: "TONBAB_WEBHOOK_SECRET",
     label: "Tonbab webhook secret",
     help: "Minted by Tonbab during pairing. Verifies the HMAC signature on inbound POS pushes to /api/sync/tonbab — same model as the Beam webhook secret. Without it the sync endpoint answers 503.",
+    sensitive: true,
+    group: "Tonbab sync",
+  },
+  {
+    key: "TONBAB_INBOUND_SECRET",
+    label: "Tonbab inbound secret (v2)",
+    help: "Verifies the timestamped Tonbab-Signature header on inbound POS pushes to /api/sync/tonbab. Once this is stored and the older Tonbab webhook secret is removed, unsigned-timestamp (legacy) pushes are refused.",
+    sensitive: true,
+    group: "Tonbab sync",
+  },
+  {
+    key: "TONBAB_PROMOTIONS_TOKEN",
+    label: "Tonbab promotions token",
+    help: "Issued by Tonbab when it activates the connection with a promotions API. Khao Pad sends it when it reserves, commits or releases a code that counts once across every sales channel. Without it those codes are refused at checkout.",
     sensitive: true,
     group: "Tonbab sync",
   },
@@ -114,13 +150,6 @@ export const MANAGED_SECRETS: readonly SecretDef[] = [
     // only make a typo harder to spot.
     sensitive: false,
     group: "Email — Resend",
-  },
-  {
-    key: "LINE_NOTIFY_TOKEN",
-    label: "LINE Notify token",
-    help: "Pushes a LINE message to the operator on every new paid order (C4). Issue a personal access token at notify-bot.line.me → My page. Leave unset to disable the LINE channel — email notification (site settings) works independently.",
-    sensitive: true,
-    group: "Notifications — LINE",
   },
 ] as const;
 

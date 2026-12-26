@@ -23,7 +23,9 @@ import {
 } from "./index";
 import {
   BIS_NOTIFY_CAP,
+  BIS_UNCONFIRMED_TTL_MS,
   notifyBackInStock,
+  pruneUnconfirmedBackInStock,
   subscribeBackInStock,
 } from "$plugins/shop/back-in-stock";
 
@@ -308,12 +310,13 @@ describe("back-in-stock", () => {
       email: "Wait@Example.com",
       locale: "th",
     });
-    expect(first).toEqual({ ok: true, deduped: false });
+    expect(first).toMatchObject({ ok: true, deduped: false });
     const second = await subscribeBackInStock(d1, {
       variantId: "var-1",
       email: "wait@example.com",
     });
-    expect(second).toEqual({ ok: true, deduped: true });
+    expect(second).toMatchObject({ ok: true, deduped: true });
+    if (first.ok && second.ok) expect(second.token).toBe(first.token);
     expect(rows()).toHaveLength(1);
     expect(rows()[0].locale).toBe("th"); // original row untouched
   });
@@ -321,11 +324,16 @@ describe("back-in-stock", () => {
   it("notifies once, marks notifiedAt, and allows re-subscribe after", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal("fetch", fetchMock);
-    await subscribeBackInStock(d1, { variantId: "var-1", email: "a@b.co" });
+    await subscribeBackInStock(d1, {
+      variantId: "var-1",
+      email: "a@b.co",
+      confirmed: true,
+    });
     await subscribeBackInStock(d1, {
       variantId: "var-1",
       email: "c@d.co",
       locale: "th",
+      confirmed: true,
     });
 
     const env = {
@@ -360,7 +368,7 @@ describe("back-in-stock", () => {
       variantId: "var-1",
       email: "a@b.co",
     });
-    expect(resub).toEqual({ ok: true, deduped: false });
+    expect(resub).toMatchObject({ ok: true, deduped: false });
     expect(
       rows().filter((r) => r.email === "a@b.co" && r.notified_at === null),
     ).toHaveLength(1);
@@ -373,6 +381,7 @@ describe("back-in-stock", () => {
       await subscribeBackInStock(d1, {
         variantId: "var-1",
         email: `bulk${i}@example.com`,
+        confirmed: true,
       });
     }
     const sent = await notifyBackInStock(
@@ -386,10 +395,88 @@ describe("back-in-stock", () => {
     expect(rows().filter((r) => r.notified_at === null)).toHaveLength(5);
   });
 
+  // Publish applies migrations before the new Worker is live, and a
+  // rollback restores the old code but not the schema: pre-0039 code can
+  // insert rows after 0039's one-time backfill ran. It writes no token
+  // and no confirmed_at.
+  const legacyInsert = (id: string, email: string, createdAt: string) =>
+    sqlite
+      .prepare(
+        `INSERT INTO back_in_stock_subscriptions
+           (id, variant_id, email, locale, created_at, notified_at)
+         VALUES (?, 'var-1', ?, 'en', ?, NULL)`,
+      )
+      .run(id, email, createdAt);
+
+  it("mails a signup that pre-0039 code wrote after the migration ran", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetchMock);
+    legacyInsert("bis_old", "legacy@example.com", new Date().toISOString());
+
+    const sent = await notifyBackInStock(
+      {
+        RESEND_API_KEY: "re_test",
+        RESEND_FROM: "shop@example.com",
+        PUBLIC_SITE_URL: "https://shop.example.com",
+      },
+      d1,
+      "var-1",
+    );
+    expect(sent).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const row = sqlite
+      .prepare(
+        `SELECT token, confirmed_at, notified_at FROM back_in_stock_subscriptions WHERE id = 'bis_old'`,
+      )
+      .get() as {
+      token: string | null;
+      confirmed_at: string | null;
+      notified_at: string | null;
+    };
+    expect(row.token).toMatch(/^[0-9a-f]{32}$/);
+    expect(row.confirmed_at).not.toBeNull();
+    expect(row.notified_at).not.toBeNull();
+    // The mail carries a working unsubscribe link.
+    const body = JSON.parse(
+      (fetchMock.mock.calls[0][1] as RequestInit).body as string,
+    ) as { html: string };
+    expect(body.html).toContain(`token=${row.token}`);
+  });
+
+  it("the unconfirmed-signup prune keeps rows pre-0039 code wrote", async () => {
+    const old = new Date(
+      Date.now() - BIS_UNCONFIRMED_TTL_MS - 60_000,
+    ).toISOString();
+    legacyInsert("bis_old", "legacy@example.com", old);
+    // A current-code signup nobody confirmed is still pruned.
+    await subscribeBackInStock(d1, { variantId: "var-1", email: "new@b.co" });
+    sqlite
+      .prepare(
+        `UPDATE back_in_stock_subscriptions SET created_at = ? WHERE email = 'new@b.co'`,
+      )
+      .run(old);
+
+    expect(await pruneUnconfirmedBackInStock(d1)).toBe(1);
+    expect(rows().map((r) => r.email)).toEqual(["legacy@example.com"]);
+  });
+
+  it("subscribing again adopts a pre-0039 row as confirmed", async () => {
+    legacyInsert("bis_old", "legacy@example.com", new Date().toISOString());
+    const res = await subscribeBackInStock(d1, {
+      variantId: "var-1",
+      email: "legacy@example.com",
+    });
+    expect(res).toMatchObject({ ok: true, deduped: true, confirmed: true });
+  });
+
   it("leaves rows pending when Resend is unconfigured", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    await subscribeBackInStock(d1, { variantId: "var-1", email: "a@b.co" });
+    await subscribeBackInStock(d1, {
+      variantId: "var-1",
+      email: "a@b.co",
+      confirmed: true,
+    });
     const sent = await notifyBackInStock({}, d1, "var-1");
     expect(sent).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();

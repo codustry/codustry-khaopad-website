@@ -14,7 +14,7 @@
  * so they don't reintroduce the N+1 that Phase 1 removed.
  */
 import { drizzle } from "drizzle-orm/d1";
-import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import {
   attributeDefinitionLocalizations,
@@ -158,6 +158,35 @@ export type RawValueInput =
   | { kind: "multiselect"; options: string[] }
   | { kind: "boolean"; value: boolean }
   | { kind: "text"; value: string; locale?: string };
+
+/**
+ * Entity types the public specs API may expose, and the SQL that says
+ * which entities of that type a visitor can see. Kept in step with the
+ * rest of the public surface:
+ *
+ *  - `entry`: status `published` and `published_at` not in the future
+ *    (null counts as live, matching the QueryEngine's published gate);
+ *  - `shop_product`: status `active`;
+ *  - `shop_variant`: the variant and its product both `active`.
+ *
+ * Each returns a subquery selecting the visible ids (column `id`) at
+ * the given ISO time. Raw table names keep this module free of a
+ * shop-plugin import; the shop tables are created by the core
+ * migrations, so the subqueries are valid on every install.
+ */
+const PUBLIC_VISIBILITY: Record<string, (now: string) => SQL> = {
+  entry: (now) =>
+    sql`SELECT e.id AS id FROM entries e WHERE e.status = 'published' AND (e.published_at IS NULL OR e.published_at <= ${now})`,
+  shop_product: () =>
+    sql`SELECT p.id AS id FROM shop_products p WHERE p.status = 'active'`,
+  shop_variant: () =>
+    sql`SELECT v.id AS id FROM shop_product_variants v JOIN shop_products p ON p.id = v.product_id WHERE v.status = 'active' AND p.status = 'active'`,
+};
+
+/** Entity types served by `/api/public/specs/*`. */
+export const PUBLIC_SPEC_ENTITY_TYPES: ReadonlySet<string> = new Set(
+  Object.keys(PUBLIC_VISIBILITY),
+);
 
 export class AttributeService {
   private db: ReturnType<typeof drizzle>;
@@ -984,7 +1013,16 @@ export class AttributeService {
       | { kind: "range"; min?: number; max?: number; unit?: string }
       | { kind: "option"; options: string[] }
       | { kind: "boolean"; value: boolean },
-    opts: { entityType?: string; limit?: number; sort?: "asc" | "desc" } = {},
+    opts: {
+      entityType?: string;
+      limit?: number;
+      sort?: "asc" | "desc";
+      /**
+       * Public API: only entities a visitor could see (published
+       * entries, active products / variants) of the public entity types.
+       */
+      publicOnly?: boolean;
+    } = {},
   ): Promise<
     {
       entityType: string;
@@ -1003,6 +1041,17 @@ export class AttributeService {
     const conditions = [eq(attributeValues.attributeId, attr.id)];
     if (opts.entityType) {
       conditions.push(eq(attributeValues.entityType, opts.entityType));
+    }
+    if (opts.publicOnly) {
+      const now = this.now();
+      const visible = Object.entries(PUBLIC_VISIBILITY)
+        .filter(([type]) => !opts.entityType || type === opts.entityType)
+        .map(
+          ([type, isVisible]) =>
+            sql`(${attributeValues.entityType} = ${type} AND ${attributeValues.entityId} IN (${isVisible(now)}))`,
+        );
+      if (visible.length === 0) return [];
+      conditions.push(sql`(${sql.join(visible, sql` OR `)})`);
     }
 
     if (filter.kind === "range") {
@@ -1243,6 +1292,32 @@ export class AttributeService {
       case "boolean":
         return r.valueBool;
     }
+  }
+
+  /**
+   * The subset of `entityIds` a visitor may see through the public specs
+   * API, in input order. Unknown entity types see nothing.
+   */
+  async publicEntityIds(
+    entityType: string,
+    entityIds: string[],
+  ): Promise<string[]> {
+    const isVisible = Object.hasOwn(PUBLIC_VISIBILITY, entityType)
+      ? PUBLIC_VISIBILITY[entityType]
+      : undefined;
+    if (!isVisible || entityIds.length === 0) return [];
+    const now = this.now();
+    const rows = await this.loadChunked(entityIds, async (chunk) => {
+      const ids = sql.join(
+        chunk.map((id) => sql`${id}`),
+        sql`, `,
+      );
+      return this.db.all<{ id: string }>(
+        sql`SELECT x.id AS id FROM (${isVisible(now)}) x WHERE x.id IN (${ids})`,
+      );
+    });
+    const visible = new Set(rows.map((r) => r.id));
+    return entityIds.filter((id) => visible.has(id));
   }
 
   private async loadChunked<T>(

@@ -1,578 +1,955 @@
 <script lang="ts">
+	/**
+	 * Order detail (benchmark §4.3): a two-column resource page.
+	 *
+	 * Main: line items (with images) and the fulfilment state, payment
+	 * summary with refund, returns, and the timeline with staff comments.
+	 * Aside: notes, customer, shipping / billing address, sales channel,
+	 * payment risk.
+	 *
+	 * The header's primary action follows the order's state:
+	 *   unpaid           → Copy payment link (+ Cancel order in More)
+	 *   paid, unfulfilled → Fulfil items
+	 *   fulfilled        → Mark as delivered
+	 *   delivered / refunded / cancelled → none (Refund stays secondary)
+	 * On phones the same action is a full-width bar above the tab bar.
+	 *
+	 * Every action posts to the existing server actions; money rules
+	 * (refund cap, idempotency, provider capability) stay on the server.
+	 */
 	import { resolve } from '$app/paths';
-	import { enhance } from '$app/forms';
-	import { Package, RefreshCw, Truck, Undo2 } from 'lucide-svelte';
+	import { deserialize, enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import {
+		Ban,
+		Copy,
+		ExternalLink,
+		Link2,
+		MapPin,
+		MessageCircle,
+		RefreshCw,
+		Truck,
+		Undo2
+	} from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
-	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import * as Dialog from '$lib/components/ui/dialog';
+	import {
+		Page,
+		Card,
+		ResourceLayout,
+		StatusBadge,
+		Thumbnail,
+		confirmAction,
+		submitAction,
+		toast,
+		type MenuAction
+	} from '$lib/components/admin';
+	import { statusLabel } from '$lib/components/admin/status-map';
+	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatAdminDate, formatDateTime, formatMoney } from '$lib/i18n/format';
 	import { CARRIERS, carrierLabel, trackingUrl } from '$plugins/shop/carriers';
 	import type { PageData, ActionData } from './$types';
+	import PaymentsCard from './PaymentsCard.svelte';
+	import RecordPaymentForm from './RecordPaymentForm.svelte';
+	import PayLinkForm from './PayLinkForm.svelte';
+	import { payLinkHelpKind, primaryActionKind } from './order-actions';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+	const locale = getLocale();
+	const money = (satang: number) => formatMoney(satang, locale);
+
 	const order = $derived(data.order);
-	const shippingAddress = $derived(
-		order.shippingAddressJson ? JSON.parse(order.shippingAddressJson) : null,
+	type Address = {
+		name?: string;
+		line1?: string;
+		line2?: string | null;
+		city?: string;
+		region?: string | null;
+		postalCode?: string;
+		countryCode?: string;
+		phone?: string | null;
+		entityName?: string | null;
+		taxId?: string | null;
+		branchCode?: string | null;
+	};
+	function parseAddress(json: string | null): Address | null {
+		if (!json) return null;
+		try {
+			return JSON.parse(json) as Address;
+		} catch {
+			return null;
+		}
+	}
+	const shipping = $derived(parseAddress(order.shippingAddressJson));
+	const billing = $derived(parseAddress(order.billingAddressJson));
+	const billingSame = $derived(
+		!billing || JSON.stringify(billing) === JSON.stringify(shipping)
 	);
+	const addressLines = (a: Address) =>
+		[
+			a.name,
+			a.entityName,
+			a.line1,
+			a.line2,
+			[a.city, a.region, a.postalCode].filter(Boolean).join(' '),
+			a.countryCode
+		].filter((l): l is string => Boolean(l && String(l).trim()));
+
 	const fulfillment = $derived(data.fulfillment);
 	const fulfillmentTrackingUrl = $derived(
-		fulfillment ? trackingUrl(fulfillment.carrier, fulfillment.trackingNumber) : null,
+		fulfillment ? trackingUrl(fulfillment.carrier, fulfillment.trackingNumber) : null
 	);
-	// C2 timeline labels — admin stays English this phase (C6 owns the
-	// Thai sweep).
-	const EVENT_LABELS: Record<string, string> = {
-		created: 'Created',
-		paid: 'Paid',
-		fulfilled: 'Fulfilled',
-		delivered: 'Delivered',
-		cancelled: 'Cancelled',
-		refund: 'Refund',
-		note: 'Note',
-		return_requested: 'Return requested',
-		return_approved: 'Return approved',
-		return_received: 'Return received',
-		return_refunded: 'Return refunded',
-		return_rejected: 'Return rejected',
-	};
 
-	// Adjustment ledger kinds read as raw enums otherwise
-	// ("refund_partial"), which is developer vocabulary on a page staff
-	// use to answer customer questions.
-	const ADJUSTMENT_LABELS: Record<string, string> = {
-		refund_partial: 'Partial refund',
-		refund_full: 'Full refund',
-		discount: 'Discount',
-		credit: 'Credit',
-		fee: 'Fee',
-	};
-	const adjustmentLabel = (kind: string) => ADJUSTMENT_LABELS[kind] ?? kind;
+	// ── State ───────────────────────────────────────────────────────
+	const isPending = $derived(order.financialStatus === 'pending');
+	const isCancelled = $derived(order.status === 'cancelled');
+	// Cash on delivery ships before it is paid (PR 7).
+	const canFulfil = $derived(
+		order.status === 'paid' || (!!data.cod?.unpaid && order.fulfillmentStatus === 'unfulfilled')
+	);
+	const canDeliver = $derived(
+		order.status === 'fulfilled' || (!!data.cod?.unpaid && order.fulfillmentStatus === 'fulfilled')
+	);
+	const canRefund = $derived(
+		order.paidAt !== null && data.refundableSatang > 0 && Boolean(order.providerChargeId)
+	);
+	const itemCount = $derived(order.items.reduce((n, i) => n + i.quantity, 0));
 
-	// ── Status axes (#109) ──────────────────────────────────
-	// The three axes are orthogonal, so a single collapsed status cannot
-	// express "delivered but partially refunded". Showing all three
-	// unconditionally is badge soup, so the secondary axes render only
-	// when they carry information the headline status does not.
-	const FINANCIAL_LABELS: Record<string, string> = {
-		pending: 'Payment pending',
-		paid: 'Paid',
-		partially_refunded: 'Partially refunded',
-		refunded: 'Refunded',
-		cancelled: 'Payment cancelled',
-	};
-	const FULFILLMENT_LABELS: Record<string, string> = {
-		unfulfilled: 'Unfulfilled',
-		fulfilled: 'Fulfilled',
-		delivered: 'Delivered',
-	};
-	const RETURN_LABELS: Record<string, string> = {
-		requested: 'Return requested',
-		approved: 'Return approved',
-		received: 'Return received',
-		resolved: 'Return resolved',
-	};
-	/** True when the axis says something `order.status` already says. */
-	const redundant = (axis: string | null | undefined) =>
-		!axis || axis === order.status;
+	const channelLabel = (c: string) =>
+		c === 'online_store'
+			? m.shop_admin_channel_online_store()
+			: c.endsWith('_pos') || c === 'pos'
+				? m.shop_admin_channel_pos()
+				: c;
 
-	const refundedSatang = $derived(data.refundedSatang);
-	const refundableSatang = $derived(data.refundableSatang);
+	const providerName = $derived(order.providerName ?? '—');
 
-	// Client-side guard mirroring the server's ledger cap. The server
-	// stays authoritative (see ?/refund) — this only stops the trip.
-	let refundAmount = $state('');
-	const refundOverflow = $derived.by(() => {
-		const parsed = Number(refundAmount);
-		if (!refundAmount.trim() || Number.isNaN(parsed)) return false;
-		return Math.round(parsed * 100) > refundableSatang;
+	// ── Navigation ──────────────────────────────────────────────────
+	const listHref = $derived(
+		`${resolve('/(admin)/admin/shop/orders')}${data.from ? `?${data.from}` : ''}`
+	);
+	const orderHref = (id: string) =>
+		`${resolve('/(admin)/admin/shop/orders/[id]', { id })}${data.from ? `?from=${encodeURIComponent(data.from)}` : ''}`;
+
+	// ── Actions ─────────────────────────────────────────────────────
+	let fulfilOpen = $state(false);
+	let refundOpen = $state(false);
+	let busy = $state(false);
+
+	async function copy(text: string, message: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			toast.success(message);
+		} catch {
+			toast.error(m.admin_toast_error());
+		}
+	}
+
+	// PR 8: the pay link is made on request (audit-logged, valid while the
+	// order awaits payment), never rendered up front.
+	let createdPayLink = $state<string | null>(null);
+	const payLink = $derived(
+		form && 'payLink' in form && typeof form.payLink === 'string' ? form.payLink : createdPayLink
+	);
+	const lineShareHref = $derived(
+		payLink
+			? `https://line.me/R/msg/text/?${encodeURIComponent(
+					m.shop_order_pay_link_message({ number: order.orderNumber, url: payLink })
+				)}`
+			: null
+	);
+
+	/** Header action: make the link in the admin's language and copy it. */
+	async function createAndCopyPayLink() {
+		const langs = data.payLink?.locales ?? [];
+		const fd = new FormData();
+		fd.set('locale', langs.includes(locale) ? locale : (langs[0] ?? 'en'));
+		const res = await fetch('?/payLink', {
+			method: 'POST',
+			body: fd,
+			headers: { 'x-sveltekit-action': 'true' }
+		});
+		const result = deserialize(await res.text());
+		if (result.type === 'success' && typeof result.data?.payLink === 'string') {
+			createdPayLink = result.data.payLink;
+			await copy(result.data.payLink, m.shop_order_pay_link_copied());
+		} else {
+			toast.error(
+				result.type === 'failure' && typeof result.data?.payLinkError === 'string'
+					? result.data.payLinkError
+					: m.admin_toast_error()
+			);
+		}
+	}
+
+	async function run(action: string, success: string) {
+		if (busy) return;
+		busy = true;
+		try {
+			await submitAction(action, {});
+			toast.success(success);
+		} catch {
+			toast.error(m.admin_toast_error());
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function cancelOrder() {
+		const ok = await confirmAction({
+			title: m.shop_order_cancel_confirm_title({ number: order.orderNumber }),
+			body: m.shop_order_cancel_confirm_body(),
+			confirmLabel: m.shop_order_cancel(),
+			cancelLabel: m.shop_order_keep(),
+			tone: 'critical'
+		});
+		if (ok) await run('?/cancel', m.shop_order_cancelled_toast());
+	}
+
+	/**
+	 * `use:enhance` for the dialogs and inline forms: close and toast on
+	 * success; on failure keep the dialog open and show the server's
+	 * message (the server stays the authority on every rule).
+	 */
+	function submitWith(success: string, onSuccess?: () => void): SubmitFunction {
+		return () => {
+			busy = true;
+			return async ({ result, update }) => {
+				busy = false;
+				if (result.type === 'success') {
+					onSuccess?.();
+					await update();
+					toast.success(success);
+				} else if (result.type === 'failure') {
+					const err = (result.data as { error?: unknown } | undefined)?.error;
+					toast.error(typeof err === 'string' ? err : m.admin_toast_error());
+					await update({ reset: false });
+				} else {
+					await update();
+				}
+			};
+		};
+	}
+
+	const primaryAction = $derived.by<(MenuAction & { loading?: boolean }) | undefined>(() => {
+		switch (primaryActionKind({ canFulfil, canDeliver, payLinkOffered: isPending && !!data.payLink })) {
+			case 'fulfil':
+				return { label: m.shop_order_fulfil_items(), icon: Truck, onSelect: () => (fulfilOpen = true) };
+			case 'deliver':
+				return {
+					label: m.shop_order_mark_delivered(),
+					loading: busy,
+					onSelect: () => run('?/deliver', m.shop_order_delivered_toast())
+				};
+			case 'payLink':
+				return {
+					label: m.shop_order_copy_pay_link(),
+					icon: Link2,
+					onSelect: createAndCopyPayLink
+				};
+			default:
+				return undefined;
+		}
 	});
+
+	const secondaryActions = $derived<MenuAction[]>(
+		canRefund
+			? [{ label: m.shop_order_refund(), icon: RefreshCw, onSelect: () => (refundOpen = true) }]
+			: []
+	);
+	const moreActions = $derived<MenuAction[]>(
+		isPending
+			? [{ label: m.shop_order_cancel(), icon: Ban, tone: 'critical', onSelect: cancelOrder }]
+			: []
+	);
+
+	// ── Refund form ─────────────────────────────────────────────────
+	let refundAmount = $state('');
+	let refundKind = $state<'refund_partial' | 'refund_full'>('refund_partial');
+	const refundSatang = $derived.by(() => {
+		if (refundKind === 'refund_full') return data.refundableSatang;
+		const n = Number(refundAmount);
+		return refundAmount.trim() && !Number.isNaN(n) ? Math.round(n * 100) : 0;
+	});
+	const refundOverflow = $derived(refundSatang > data.refundableSatang);
+
+	/**
+	 * The dialog is the confirmation step: the button names the amount
+	 * and the dialog says it cannot be undone, so there is no second
+	 * confirm stacked on top of it.
+	 */
+	const refundEnhance: SubmitFunction = (input) => {
+		if (refundOverflow || refundSatang <= 0) {
+			input.cancel();
+			return;
+		}
+		return submitWith(m.shop_order_refunded_toast(), () => {
+			refundOpen = false;
+			refundAmount = '';
+		})(input);
+	};
+
+	// ── Labels ──────────────────────────────────────────────────────
+	const EVENT_LABELS: Record<string, () => string> = {
+		created: m.shop_order_event_created,
+		paid: m.shop_order_event_paid,
+		fulfilled: m.shop_order_event_fulfilled,
+		delivered: m.shop_order_event_delivered,
+		cancelled: m.shop_order_event_cancelled,
+		refund: m.shop_order_event_refund,
+		note: m.shop_order_event_note,
+		return_requested: m.shop_order_event_return_requested,
+		return_approved: m.shop_order_event_return_approved,
+		return_received: m.shop_order_event_return_received,
+		return_refunded: m.shop_order_event_return_refunded,
+		return_rejected: m.shop_order_event_return_rejected
+	};
+	const eventLabel = (kind: string) => EVENT_LABELS[kind]?.() ?? kind;
+
+	const ADJUSTMENT_LABELS: Record<string, () => string> = {
+		refund_partial: m.shop_order_adj_refund_partial,
+		refund_full: m.shop_order_adj_refund_full,
+		discount: m.shop_order_adj_discount,
+		credit: m.shop_order_adj_credit,
+		fee: m.shop_order_adj_fee
+	};
+	const adjustmentLabel = (kind: string) => ADJUSTMENT_LABELS[kind]?.() ?? kind;
+
+	const notes = $derived(data.events.filter((e) => e.kind === 'note').slice(0, 3));
+
+	const itemsTitle = $derived(
+		`${isCancelled ? statusLabel('order', 'cancelled') : statusLabel('fulfillment', order.fulfillmentStatus)} (${itemCount})`
+	);
+
+	const selectClass =
+		'h-11 w-full rounded-md border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9 sm:text-sm';
+	const rowClass = 'flex items-baseline justify-between gap-3';
 </script>
 
-<PageShell>
-	<PageHeader
-		title={order.orderNumber}
-		icon={Package}
-		breadcrumbs={[
-			{ label: 'Orders', href: resolve('/(admin)/admin/shop/orders') },
-			{ label: order.orderNumber }
-		]}
-	>
-		{#snippet actions()}
-			<!-- #109: all three axes, but only where they add information. -->
-			<div class="flex flex-wrap items-center justify-end gap-1.5">
-				<StatusBadge
-					status={order.status}
-					tone={order.status === 'delivered' ? 'success' : undefined}
-				/>
-				{#if !redundant(order.financialStatus)}
-					<StatusBadge
-						status={order.financialStatus}
-						label={FINANCIAL_LABELS[order.financialStatus] ?? order.financialStatus}
-					/>
-				{/if}
-				{#if !redundant(order.fulfillmentStatus)}
-					<StatusBadge
-						status={order.fulfillmentStatus}
-						label={FULFILLMENT_LABELS[order.fulfillmentStatus] ?? order.fulfillmentStatus}
-					/>
-				{/if}
-				{#if order.returnStatus}
-					<StatusBadge
-						status={order.returnStatus}
-						label={RETURN_LABELS[order.returnStatus] ?? order.returnStatus}
-					/>
-				{/if}
-			</div>
-		{/snippet}
-	</PageHeader>
+<svelte:head>
+	<title>{order.orderNumber} — {m.shop_admin_orders()} — {m.cms_app_name()}</title>
+</svelte:head>
 
-	<!--
-		LOW 16: the customer email was plain description text, so the two
-		things staff actually want to do with it — mail the customer, and
-		see their other orders — both meant retyping it.
-	-->
-	<p class="-mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-		<!-- mailto: is not an app route. -->
-		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-		<a href="mailto:{order.email}" class="underline underline-offset-2 hover:text-foreground">
-			{order.email}
-		</a>
-		<a
-			href="{resolve('/(admin)/admin/shop/orders')}?q={encodeURIComponent(order.email)}"
-			class="text-xs underline underline-offset-2 hover:text-foreground"
-		>
-			All orders from this customer
-		</a>
-		<span>·</span>
-		<span>{new Date(order.createdAt).toLocaleString()}</span>
-	</p>
-
-	<div class="space-y-6">
-	{#if form?.error}
-		<div class="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-			{form.error}
-		</div>
+{#snippet badges()}
+	<StatusBadge domain="payment" status={order.financialStatus} />
+	{#if isCancelled}
+		<StatusBadge domain="order" status="cancelled" />
+	{:else}
+		<StatusBadge domain="fulfillment" status={order.fulfillmentStatus} />
 	{/if}
-	{#if form?.success && form.message}
-		<div
-			class="rounded-md border border-green-600/50 bg-green-100 p-3 text-sm text-green-800 dark:bg-green-500/15 dark:text-green-300"
-		>
-			{form.message}
-		</div>
+	{#if order.returnStatus}
+		<StatusBadge domain="return" status={order.returnStatus} />
 	{/if}
+{/snippet}
 
-	<section class="space-y-4 rounded-lg border border-border p-4">
-		<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-			Items
-		</h2>
-		<ul class="divide-y divide-border">
-			{#each order.items as item (item.id)}
-				{@const linked = data.productByItemId[item.id]}
-				<li class="flex gap-4 py-3 text-sm">
-					<div class="flex-1 min-w-0">
-						<!--
-							HIGH 1: the visible text stays the SNAPSHOT (what was
-							actually bought, which may differ from the live product
-							title) — the link just makes it navigable, so "which
-							product is this?" stops being a SKU-copy-and-search task.
-						-->
-						{#if linked}
-							<a
-								href={resolve('/(admin)/admin/shop/products/[id]', { id: linked.productId })}
-								class="rounded-sm font-medium underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-							>
-								{item.titleSnapshot}
-							</a>
-							{#if linked.title && linked.title !== item.titleSnapshot}
-								<div class="text-xs text-muted-foreground">
-									Now titled “{linked.title}”
-								</div>
-							{/if}
-						{:else}
-							<div class="font-medium">{item.titleSnapshot}</div>
-						{/if}
-						{#if item.skuSnapshot}
-							<div class="text-xs text-muted-foreground">SKU: {item.skuSnapshot}</div>
-						{/if}
-						<div class="text-xs text-muted-foreground">
-							Qty {item.quantity} × {formatSatang(item.priceSnapshotSatang as Satang)}
-						</div>
-					</div>
-					<div class="text-right tabular-nums">
-						{formatSatang(item.lineSubtotalSatang as Satang)}
-					</div>
-				</li>
-			{/each}
-		</ul>
-	</section>
 
-	<section class="space-y-1 rounded-lg border border-border p-4 text-sm">
-		<div class="flex justify-between text-muted-foreground">
-			<span>Subtotal</span>
-			<span class="tabular-nums">{formatSatang(order.subtotalSatang as Satang)}</span>
-		</div>
-		{#if order.shippingSatang > 0}
-			<div class="flex justify-between text-muted-foreground">
-				<span>Shipping</span>
-				<span class="tabular-nums">{formatSatang(order.shippingSatang as Satang)}</span>
-			</div>
-		{/if}
-		{#if order.taxSatang > 0}
-			<div class="flex justify-between text-muted-foreground">
-				<span>Tax</span>
-				<span class="tabular-nums">{formatSatang(order.taxSatang as Satang)}</span>
-			</div>
-		{/if}
-		<div class="flex justify-between border-t border-border pt-2 font-semibold">
-			<span>Total</span>
-			<span class="tabular-nums">{formatSatang(order.totalSatang as Satang)}</span>
-		</div>
-		{#if order.adjustments.length > 0 || refundedSatang > 0}
-			<div class="mt-3 border-t border-border pt-3 space-y-1">
-				<div class="text-xs font-semibold uppercase text-muted-foreground">
-					Adjustments
+
+<Page
+	title={order.orderNumber}
+	titleMeta={badges}
+	description={m.shop_order_placed_meta({
+		date: formatDateTime(order.createdAt, locale),
+		channel: channelLabel(order.channel)
+	})}
+	backHref={listHref}
+	backLabel={m.shop_admin_orders()}
+	pagination={{
+		prevHref: data.neighbours.prev ? orderHref(data.neighbours.prev.id) : null,
+		nextHref: data.neighbours.next ? orderHref(data.neighbours.next.id) : null,
+		prevLabel: data.neighbours.prev
+			? `${m.shop_order_prev()}: ${data.neighbours.prev.orderNumber}`
+			: m.shop_order_prev(),
+		nextLabel: data.neighbours.next
+			? `${m.shop_order_next()}: ${data.neighbours.next.orderNumber}`
+			: m.shop_order_next()
+	}}
+	{primaryAction}
+	{secondaryActions}
+	{moreActions}
+	stickyPrimary
+>
+	<ResourceLayout>
+		{#snippet main()}
+			<!-- Phones: the numbers that matter before scrolling. -->
+			<Card class="lg:hidden" title={m.shop_order_summary()}>
+				<div class="{rowClass} text-base font-semibold">
+					<span>{m.shop_order_total()}</span>
+					<span class="tabular-nums">{money(order.totalSatang)}</span>
 				</div>
-				{#each order.adjustments as adj (adj.id)}
-					<div class="flex justify-between gap-3 text-xs">
-						<span>
-							<!-- MEDIUM 9: human label, not the raw ledger enum. -->
-							{adjustmentLabel(adj.kind)}{adj.reason ? ` — ${adj.reason}` : ''}
-							<span class="text-muted-foreground">
-								· {new Date(adj.createdAt).toLocaleDateString()}
+				<div class="flex flex-wrap gap-1.5">{@render badges()}</div>
+			</Card>
+
+			<Card title={itemsTitle} flush>
+				<ul class="divide-y divide-border border-t border-border">
+					{#each order.items as item (item.id)}
+						{@const linked = data.productByItemId[item.id]}
+						<li class="flex gap-3 px-4 py-3 text-sm sm:px-5">
+							<Thumbnail src={linked?.mediaId ? `/api/media/${linked.mediaId}` : null} />
+							<div class="min-w-0 flex-1">
+								<!--
+									The visible text is the SNAPSHOT (what was bought); the
+									live title is only a tooltip, and only when it differs.
+								-->
+								{#if linked}
+									<a
+										href={resolve('/(admin)/admin/shop/products/[id]', { id: linked.productId })}
+										title={linked.title && linked.title !== item.titleSnapshot
+											? m.shop_order_live_title({ title: linked.title })
+											: undefined}
+										class="rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+									>
+										{item.titleSnapshot}
+									</a>
+								{:else}
+									<span class="font-medium">{item.titleSnapshot}</span>
+								{/if}
+								{#if item.skuSnapshot}
+									<p class="text-xs text-muted-foreground">{m.shop_order_sku({ sku: item.skuSnapshot })}</p>
+								{/if}
+								<p class="text-xs text-muted-foreground tabular-nums">
+									{m.shop_order_price_qty({
+										price: money(item.priceSnapshotSatang),
+										qty: String(item.quantity)
+									})}
+								</p>
+							</div>
+							<div class="text-right tabular-nums">{money(item.lineSubtotalSatang)}</div>
+						</li>
+					{/each}
+				</ul>
+				{#if fulfillment || canFulfil || canDeliver || isPending}
+				<!-- On phones the Fulfil / Deliver button lives in the sticky bar. -->
+				<div class="space-y-3 border-t border-border px-4 py-3 text-sm sm:px-5 {fulfillment || isPending ? '' : 'hidden sm:block'}">
+					{#if fulfillment}
+						<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+							<Truck class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+							<span>
+								{fulfillment.carrier
+									? m.shop_order_shipped_with({ carrier: carrierLabel(fulfillment.carrier) })
+									: m.shop_order_shipped()}
 							</span>
-						</span>
-						<span class="shrink-0 tabular-nums {adj.amountSatang < 0 ? 'text-destructive' : ''}">
-							{formatSatang(adj.amountSatang as Satang)}
-						</span>
-					</div>
-				{/each}
-				<!--
-					Running totals. Without these the only way to answer "how
-					much can I still refund?" was to add the ledger up by hand
-					— and the refund form's placeholder actively suggested the
-					wrong (full) number.
-				-->
-				<div class="mt-2 flex justify-between border-t border-border pt-2 text-xs">
-					<span class="text-muted-foreground">Refunded to date</span>
-					<span class="tabular-nums {refundedSatang > 0 ? 'text-destructive' : ''}">
-						{formatSatang(refundedSatang as Satang)}
-					</span>
+							{#if fulfillment.trackingNumber}
+								<span class="text-muted-foreground">·</span>
+								<span class="text-muted-foreground">{m.shop_order_tracking()}</span>
+								{#if fulfillmentTrackingUrl}
+									<!-- External carrier tracking URL, not an app route. -->
+									<!-- eslint-disable svelte/no-navigation-without-resolve -->
+									<a
+										href={fulfillmentTrackingUrl}
+										target="_blank"
+										rel="noopener noreferrer"
+										class="inline-flex items-center gap-1 underline underline-offset-2 tabular-nums"
+									>
+										{fulfillment.trackingNumber}<ExternalLink class="h-3 w-3" aria-hidden="true" />
+									</a>
+									<!-- eslint-enable svelte/no-navigation-without-resolve -->
+								{:else}
+									<span class="tabular-nums">{fulfillment.trackingNumber}</span>
+								{/if}
+							{/if}
+							{#if fulfillment.notifiedAt}
+								<span class="text-xs text-muted-foreground">· {m.shop_order_customer_notified()}</span>
+							{/if}
+						</div>
+					{/if}
+					{#if canFulfil || canDeliver}
+						<div class="hidden justify-end sm:flex">
+							{#if canFulfil}
+								<Button onclick={() => (fulfilOpen = true)}>
+									<Truck aria-hidden="true" />{m.shop_order_fulfil_items()}
+								</Button>
+							{:else}
+								<Button
+									variant="outline"
+									disabled={busy}
+									onclick={() => run('?/deliver', m.shop_order_delivered_toast())}
+								>
+									{m.shop_order_mark_delivered()}
+								</Button>
+							{/if}
+						</div>
+					{:else if isPending}
+						<p class="text-muted-foreground">{m.shop_order_fulfil_after_payment()}</p>
+					{/if}
 				</div>
-				<div class="flex justify-between text-xs font-medium">
-					<span>Remaining refundable</span>
-					<span class="tabular-nums">{formatSatang(refundableSatang as Satang)}</span>
-				</div>
-			</div>
-		{/if}
-	</section>
-
-	{#if shippingAddress}
-		<section class="rounded-lg border border-border p-4 text-sm">
-			<h2 class="mb-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-				Shipping to
-			</h2>
-			<div class="space-y-1">
-				<div>{shippingAddress.name}</div>
-				<div>{shippingAddress.line1}</div>
-				{#if shippingAddress.line2}
-					<div>{shippingAddress.line2}</div>
 				{/if}
-				<div>
-					{shippingAddress.city} {shippingAddress.region ?? ''} {shippingAddress.postalCode}
-				</div>
-				<div>{shippingAddress.countryCode}</div>
-			</div>
-		</section>
-	{/if}
+			</Card>
 
-	<section class="space-y-3 rounded-lg border border-border p-4">
-		<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-			Lifecycle
-		</h2>
-		{#if fulfillment}
-			<!-- C1: recorded shipment -->
-			<div class="flex items-center gap-2 rounded-md border border-input bg-muted/30 p-3 text-sm">
-				<Truck class="h-4 w-4 text-muted-foreground" />
-				<span>
-					{fulfillment.carrier ? carrierLabel(fulfillment.carrier) : 'Shipped'}
-					{#if fulfillment.trackingNumber}
-						·
-						{#if fulfillmentTrackingUrl}
-							<!-- External carrier tracking URL, not an app route. -->
-							<!-- eslint-disable svelte/no-navigation-without-resolve -->
-							<a
-								href={fulfillmentTrackingUrl}
-								target="_blank"
-								rel="noopener noreferrer"
-								class="underline underline-offset-2 tabular-nums"
-							>
-								{fulfillment.trackingNumber}
-							</a>
-							<!-- eslint-enable svelte/no-navigation-without-resolve -->
-						{:else}
-							<span class="tabular-nums">{fulfillment.trackingNumber}</span>
-						{/if}
-					{/if}
-					{#if fulfillment.notifiedAt}
-						<span class="text-xs text-muted-foreground">· customer notified</span>
-					{/if}
-				</span>
-			</div>
-		{/if}
-		<div class="flex flex-wrap gap-2">
-			{#if order.status === 'paid'}
-				<!-- C1: fulfil with carrier + tracking. Both optional. -->
-				<form
-					method="POST"
-					action="?/fulfil"
-					use:enhance
-					class="w-full space-y-2 rounded-md border border-input bg-muted/30 p-3"
-				>
-					<div class="grid gap-3 sm:grid-cols-2">
-						<div class="space-y-1">
-							<Label for="carrier" class="text-xs">Carrier</Label>
-							<select
-								id="carrier"
-								name="carrier"
-								class="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-							>
-								<option value="">— none —</option>
-								{#each CARRIERS as carrier (carrier.id)}
-									<option value={carrier.id}>{carrier.label}</option>
-								{/each}
-							</select>
-						</div>
-						<div class="space-y-1">
-							<Label for="trackingNumber" class="text-xs">Tracking number</Label>
-							<Input
-								id="trackingNumber"
-								name="trackingNumber"
-								maxlength={64}
-								placeholder="EX123456789TH"
-								class="tabular-nums"
-							/>
-						</div>
+			<Card title={m.shop_order_payment()}>
+				<div class="space-y-1.5 text-sm">
+					<div class={rowClass}>
+						<span class="text-muted-foreground">
+							{m.shop_order_subtotal()}
+							<span class="text-xs">· {m.shop_admin_items_count({ count: String(itemCount) })}</span>
+						</span>
+						<span class="tabular-nums">{money(order.subtotalSatang)}</span>
 					</div>
-					<div class="flex justify-end">
-						<Button type="submit" size="sm">
-							<Truck class="mr-2 h-3.5 w-3.5" />
-							Mark fulfilled
+					{#if order.discountSatang > 0}
+						<div class={rowClass}>
+							<span class="text-muted-foreground">
+								{m.shop_order_discount()}
+								{#if order.discountCodeSnapshot}<span class="text-xs">· {order.discountCodeSnapshot}</span>{/if}
+							</span>
+							<span class="tabular-nums">−{money(order.discountSatang)}</span>
+						</div>
+					{/if}
+					<div class={rowClass}>
+						<span class="text-muted-foreground">{m.shop_order_shipping()}</span>
+						<span class="tabular-nums">{money(order.shippingSatang)}</span>
+					</div>
+					{#if order.taxSatang > 0}
+						<div class={rowClass}>
+							<span class="text-muted-foreground">{m.shop_order_tax()}</span>
+							<span class="tabular-nums">{money(order.taxSatang)}</span>
+						</div>
+					{/if}
+					{#if order.taxIncludedSatang > 0}
+						<div class={rowClass}>
+							<span class="text-muted-foreground">{m.shop_order_tax_included()}</span>
+							<span class="tabular-nums text-muted-foreground">{money(order.taxIncludedSatang)}</span>
+						</div>
+					{/if}
+					<div class="{rowClass} border-t border-border pt-2 font-semibold">
+						<span>{m.shop_order_total()}</span>
+						<span class="tabular-nums">{money(order.totalSatang)}</span>
+					</div>
+					<div class={rowClass}>
+						<span class="text-muted-foreground">
+							{m.shop_order_paid_by_customer()}
+							{#if order.providerName && order.paidAt}<span class="text-xs">· {m.shop_order_via({ provider: order.providerName })}</span>{/if}
+						</span>
+						<span class="tabular-nums">{money(order.paidAt ? order.totalSatang : 0)}</span>
+					</div>
+					{#each order.adjustments as adj (adj.id)}
+						<div class="{rowClass} text-[13px]">
+							<span class="text-muted-foreground">
+								{adjustmentLabel(adj.kind)}{adj.reason ? ` — ${adj.reason}` : ''}
+								<span class="text-xs">· {formatAdminDate(adj.createdAt, locale)}</span>
+							</span>
+							<span class="shrink-0 tabular-nums">{money(adj.amountSatang)}</span>
+						</div>
+					{/each}
+					{#if data.refundedSatang > 0}
+						{#if order.adjustments.length === 0}
+							<div class={rowClass}>
+								<span class="text-muted-foreground">{m.shop_order_refunded()}</span>
+								<span class="tabular-nums">−{money(data.refundedSatang)}</span>
+							</div>
+						{/if}
+						<div class="{rowClass} font-medium">
+							<span>{m.shop_order_remaining_refundable()}</span>
+							<span class="tabular-nums">{money(data.refundableSatang)}</span>
+						</div>
+					{/if}
+				</div>
+				{#if isPending && data.payLink}
+					<div class="space-y-2 border-t border-border pt-3">
+						<PayLinkForm
+							locales={data.payLink.locales}
+							link={payLink}
+							error={form && 'payLinkError' in form ? (form.payLinkError as string) : null}
+						/>
+						{#if lineShareHref}
+							<!-- External share URL, not an app route. -->
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+							<Button variant="outline" size="sm" href={lineShareHref} target="_blank" rel="noopener noreferrer">
+								<MessageCircle aria-hidden="true" />{m.shop_order_share_line()}
+							</Button>
+						{/if}
+						<p class="text-xs text-muted-foreground">
+							{payLinkHelpKind(order.providerName) === 'slip'
+								? m.shop_order_pay_link_help_slip()
+								: m.shop_order_pay_link_help()}
+						</p>
+					</div>
+				{:else if canRefund}
+					<div class="flex justify-end border-t border-border pt-3">
+						<Button variant="outline" size="sm" onclick={() => (refundOpen = true)}>
+							<RefreshCw aria-hidden="true" />{m.shop_order_refund()}
 						</Button>
 					</div>
-					<p class="text-xs text-muted-foreground">
-						Sends the customer a shipped email with the tracking link (when email is configured).
-					</p>
-				</form>
-			{/if}
-			{#if order.status === 'fulfilled'}
-				<form method="POST" action="?/deliver" use:enhance>
-					<Button type="submit" size="sm">Mark delivered</Button>
-				</form>
-			{/if}
-			{#if order.status === 'paid' || order.status === 'fulfilled' || order.status === 'delivered'}
-				<!--
-					LOW 17: a bare <summary> reads as body text. Styled as a
-					button-like disclosure so it is findable at a glance and
-					has a real focus ring, while staying a <details> (no JS,
-					works before hydration).
-				-->
-				<details class="w-full">
-					<summary
-						class="inline-flex cursor-pointer list-none items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden"
-					>
-						<RefreshCw class="h-3.5 w-3.5" />
-						Issue refund…
-					</summary>
-					<form
-						method="POST"
-						action="?/refund"
-						use:enhance={({ cancel }) => {
-							// Client guard mirroring the server's ledger cap —
-							// the server stays authoritative and returns the
-							// precise message; this just avoids a doomed
-							// round-trip through the payment provider.
-							if (refundOverflow) {
-								cancel();
-								return;
-							}
-							if (!confirm(`Issue refund for ${order.orderNumber}?`)) {
-								cancel();
-								return;
-							}
-							return async ({ update }) => {
-								await update();
-							};
-						}}
-						class="mt-3 space-y-2 rounded-md border border-input bg-muted/30 p-3"
-					>
-						<!-- #110: dedupe key minted per render — a double-submit
-						     replays the same refund instead of issuing two. -->
-						<input type="hidden" name="idempotencyKey" value={data.refundIdempotencyKey} />
-						<div class="grid grid-cols-2 gap-3">
-							<div class="space-y-1">
-								<Label for="amount" class="text-xs">Amount (฿)</Label>
-								<!--
-									MEDIUM 9: the placeholder used to be the FULL order
-									total, which reads like a default and invites
-									over-refunding. It is now the remaining refundable
-									balance, stated explicitly below and enforced by
-									`max` + the submit guard.
-								-->
-								<Input
-									id="amount"
-									name="amount"
-									inputmode="decimal"
-									pattern={'[0-9]+(\\.[0-9]{1,2})?'}
-									bind:value={refundAmount}
-									aria-describedby="amount-help"
-									aria-invalid={refundOverflow ? 'true' : undefined}
-									placeholder={(refundableSatang / 100).toFixed(2)}
-								/>
-								<p id="amount-help" class="text-xs text-muted-foreground">
-									Up to {formatSatang(refundableSatang as Satang)} remaining
-								</p>
-								{#if refundOverflow}
-									<p class="text-xs text-destructive">
-										Exceeds the remaining refundable balance of
-										{formatSatang(refundableSatang as Satang)}.
-									</p>
+				{/if}
+			</Card>
+
+			{#if data.cod?.unpaid || (form && 'codCancelled' in form && form.codCancelled)}
+				<Card title={m.shop_cod_admin_title()}>
+					{#if data.cod?.unpaid}
+						<!-- PR 7: cash on delivery ships first; the cash is recorded when
+						     the courier brings it back (Payments card, or the Admin API). -->
+						<div class="space-y-2 text-sm" role="note">
+							<p class="text-xs text-muted-foreground">
+								{m.shop_cod_admin_note({ amount: money(order.totalSatang) })}
+								{#if data.cod.feeSatang > 0}
+									{m.shop_cod_admin_fee({ fee: money(data.cod.feeSatang) })}
 								{/if}
-							</div>
-							<div class="space-y-1">
-								<Label for="kind" class="text-xs">Kind</Label>
-								<select
-									id="kind"
-									name="kind"
-									class="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+							</p>
+							<details>
+								<summary
+									class="inline-flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden"
 								>
-									<option value="refund_partial">Partial</option>
-									<option value="refund_full">Full (marks order refunded)</option>
-								</select>
-							</div>
-						</div>
-						<div class="space-y-1">
-							<Label for="reason" class="text-xs">Reason (optional)</Label>
-							<Input id="reason" name="reason" maxlength={200} placeholder="Damaged in transit" />
-						</div>
-						<div class="flex justify-end">
-							<Button type="submit" size="sm" variant="destructive" disabled={refundOverflow}>
-								<RefreshCw class="mr-2 h-3.5 w-3.5" />
-								Process refund
-							</Button>
-						</div>
-					</form>
-				</details>
-			{/if}
-		</div>
-	</section>
-
-	{#if data.returns.length > 0}
-		<!-- C10: returns queue for this order -->
-		<section class="space-y-3 rounded-lg border border-border p-4">
-			<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-				Returns
-			</h2>
-			<ul class="space-y-3">
-				{#each data.returns as ret (ret.id)}
-					<li class="space-y-2 rounded-md border border-input bg-muted/30 p-3 text-sm">
-						<div class="flex items-center justify-between gap-2">
-							<div class="flex items-center gap-2">
-								<Undo2 class="h-4 w-4 text-muted-foreground" />
-								<StatusBadge status={ret.state} />
-							</div>
-							<span class="text-xs text-muted-foreground">
-								{new Date(ret.createdAt).toLocaleString()}
-							</span>
-						</div>
-						{#if ret.reasonText}
-							<p class="text-muted-foreground">“{ret.reasonText}”</p>
-						{/if}
-						{#if ret.state === 'requested' || ret.state === 'approved' || ret.state === 'received'}
-							<div class="flex flex-wrap items-center gap-2 pt-1">
-								{#if ret.state === 'requested'}
-									<form method="POST" action="?/returnTransition" use:enhance>
-										<input type="hidden" name="returnId" value={ret.id} />
-										<input type="hidden" name="to" value="approved" />
-										<Button type="submit" size="sm">Approve</Button>
-									</form>
-								{/if}
-								{#if ret.state === 'approved'}
-									<form method="POST" action="?/returnTransition" use:enhance>
-										<input type="hidden" name="returnId" value={ret.id} />
-										<input type="hidden" name="to" value="received" />
-										<Button type="submit" size="sm">Mark received</Button>
-									</form>
-								{/if}
-								{#if ret.state === 'requested' || ret.state === 'approved'}
-									<form method="POST" action="?/returnTransition" use:enhance>
-										<input type="hidden" name="returnId" value={ret.id} />
-										<input type="hidden" name="to" value="rejected" />
-										<Button type="submit" size="sm" variant="outline">Reject</Button>
-									</form>
-								{/if}
-								{#if ret.state === 'received'}
-									<p class="text-xs text-muted-foreground">
-										Issue the refund via “Issue refund…” above — the return flips to
-										refunded automatically.
-									</p>
-								{/if}
-							</div>
-						{/if}
-					</li>
-				{/each}
-			</ul>
-		</section>
-	{/if}
-
-	<!-- C2: timeline + staff notes, newest first -->
-	<section class="space-y-3 rounded-lg border border-border p-4">
-		<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-			Timeline
-		</h2>
-		<form
-			method="POST"
-			action="?/addNote"
-			use:enhance
-			class="flex items-start gap-2"
-		>
-			<!--
-				LOW 15: placeholder-only labelling disappears on focus and is
-				not reliably announced. Visually hidden label keeps the
-				layout while giving the field a real accessible name.
-			-->
-			<Label for="note-message" class="sr-only">Note</Label>
-			<Input
-				id="note-message"
-				name="message"
-				maxlength={500}
-				placeholder="Add a note…"
-				class="flex-1"
-			/>
-			<Button type="submit" size="sm" variant="outline">Add note</Button>
-		</form>
-		{#if data.events.length === 0}
-			<p class="text-sm text-muted-foreground">No events yet.</p>
-		{:else}
-			<ol class="space-y-3">
-				{#each data.events as event (event.id)}
-					<li class="flex gap-3 text-sm">
-						<div class="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-border"></div>
-						<div class="min-w-0 flex-1">
-							<div class="flex flex-wrap items-baseline gap-x-2">
-								<span class="font-medium">{EVENT_LABELS[event.kind] ?? event.kind}</span>
-								<span class="text-xs text-muted-foreground">
-									{new Date(event.createdAt).toLocaleString()}
-									{#if event.actorEmail}
-										· {event.actorEmail}
-									{/if}
-								</span>
-							</div>
-							{#if event.message}
-								<p class="text-muted-foreground">{event.message}</p>
+									{m.shop_cod_cancel_open()}
+								</summary>
+								<form method="POST" action="?/cancelCod" use:enhance class="mt-2 space-y-2">
+									<Label for="codCancelReason" class="text-xs">{m.shop_cod_cancel_label()}</Label>
+									<Input id="codCancelReason" name="reason" maxlength={300} required />
+									<p class="text-xs text-muted-foreground">{m.shop_cod_cancel_help()}</p>
+									<Button type="submit" size="sm" variant="outline">{m.shop_cod_cancel_submit()}</Button>
+								</form>
+							</details>
+							{#if form && 'codError' in form && form.codError}
+								<p role="alert" class="text-xs text-[color:var(--admin-critical-text)]">{form.codError}</p>
 							{/if}
 						</div>
-					</li>
-				{/each}
-			</ol>
-		{/if}
-	</section>
-	</div>
-</PageShell>
+					{/if}
+					{#if form && 'codCancelled' in form && form.codCancelled}
+						<p role="status" class="text-sm text-muted-foreground">{m.shop_cod_cancel_done()}</p>
+					{/if}
+				</Card>
+			{/if}
+
+			<PaymentsCard
+				payments={data.payments}
+				events={data.paymentEvents}
+				unappliedSatang={data.unappliedSatang}
+				slipsWaiting={data.slipsWaiting}
+				error={form && 'paymentError' in form ? (form.paymentError as string) : null}
+			>
+				{#if form && 'paymentRecorded' in form && form.paymentRecorded}
+					<p role="status" class="text-xs text-muted-foreground">{m.shop_record_done()}</p>
+				{/if}
+				{#if order.financialStatus === 'pending' && order.status === 'pending'}
+					<RecordPaymentForm
+						orderNumber={order.orderNumber}
+						totalSatang={order.totalSatang}
+						nonce={data.recordPaymentNonce}
+						defaultMethod={order.providerName === 'promptpay_direct'
+							? 'promptpay'
+							: data.cod
+								? 'cod'
+								: 'bank_transfer'}
+						allowCod={!!data.cod}
+						error={form && 'recordError' in form ? (form.recordError as string) : null}
+					/>
+				{/if}
+			</PaymentsCard>
+
+			{#if data.returns.length > 0}
+				<Card title={m.shop_order_returns()}>
+					<ul class="space-y-3">
+						{#each data.returns as ret (ret.id)}
+							<li class="space-y-2 rounded-md border border-border p-3 text-sm">
+								<div class="flex items-center justify-between gap-2">
+									<div class="flex items-center gap-2">
+										<Undo2 class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+										<StatusBadge domain="return" status={ret.state} />
+									</div>
+									<span class="text-xs text-muted-foreground">{formatDateTime(ret.createdAt, locale)}</span>
+								</div>
+								{#if ret.reasonText}
+									<p class="text-muted-foreground">“{ret.reasonText}”</p>
+								{/if}
+								{#if ret.state === 'requested' || ret.state === 'approved'}
+									<div class="flex flex-wrap gap-2">
+										<form method="POST" action="?/returnTransition" use:enhance={submitWith(m.shop_order_return_updated())}>
+											<input type="hidden" name="returnId" value={ret.id} />
+											<input type="hidden" name="to" value={ret.state === 'requested' ? 'approved' : 'received'} />
+											<Button type="submit" size="sm" disabled={busy}>
+												{ret.state === 'requested' ? m.shop_order_return_approve() : m.shop_order_return_received()}
+											</Button>
+										</form>
+										<form method="POST" action="?/returnTransition" use:enhance={submitWith(m.shop_order_return_updated())}>
+											<input type="hidden" name="returnId" value={ret.id} />
+											<input type="hidden" name="to" value="rejected" />
+											<Button type="submit" size="sm" variant="outline" disabled={busy}>
+												{m.shop_order_return_reject()}
+											</Button>
+										</form>
+									</div>
+								{:else if ret.state === 'received'}
+									<p class="text-xs text-muted-foreground">{m.shop_order_return_refund_hint()}</p>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				</Card>
+			{/if}
+
+			<Card title={m.shop_order_timeline()} id="timeline">
+				<form
+					method="POST"
+					action="?/addNote"
+					use:enhance={submitWith(m.shop_order_note_added())}
+					class="flex items-start gap-2"
+				>
+					<Label for="note-message" class="sr-only">{m.shop_order_comment_label()}</Label>
+					<Input
+						id="note-message"
+						name="message"
+						maxlength={500}
+						required
+						placeholder={m.shop_order_comment_placeholder()}
+						class="flex-1"
+					/>
+					<Button type="submit" variant="outline" disabled={busy}>{m.shop_order_post()}</Button>
+				</form>
+				{#if data.events.length === 0}
+					<p class="text-sm text-muted-foreground">{m.shop_order_no_events()}</p>
+				{:else}
+					<ol class="relative space-y-4 border-l border-border pl-5">
+						{#each data.events as event (event.id)}
+							<li class="relative text-sm">
+								<span
+									class="absolute -left-[1.6rem] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-card {event.kind === 'note' ? 'bg-foreground' : 'bg-muted-foreground'}"
+									aria-hidden="true"
+								></span>
+								<div class="flex flex-wrap items-baseline gap-x-2">
+									<span class="font-medium">{eventLabel(event.kind)}</span>
+									<span class="text-xs text-muted-foreground">
+										{formatAdminDate(event.createdAt, locale)}{event.actorEmail ? ` · ${event.actorEmail}` : ''}
+									</span>
+								</div>
+								{#if event.message}
+									<p class="mt-0.5 whitespace-pre-line text-muted-foreground">{event.message}</p>
+								{/if}
+							</li>
+						{/each}
+					</ol>
+				{/if}
+			</Card>
+		{/snippet}
+
+		{#snippet aside()}
+			<Card title={m.shop_order_notes()}>
+				{#snippet action()}
+					<a href="#note-message" class="rounded px-1 text-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+						{m.shop_order_add_note()}
+					</a>
+				{/snippet}
+				{#if notes.length === 0}
+					<p class="text-sm text-muted-foreground">{m.shop_order_notes_empty()}</p>
+				{:else}
+					<ul class="space-y-2 text-sm">
+						{#each notes as note (note.id)}
+							<li>
+								<p class="whitespace-pre-line">{note.message}</p>
+								<p class="text-xs text-muted-foreground">{formatAdminDate(note.createdAt, locale)}</p>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</Card>
+
+			<Card title={m.shop_order_customer()}>
+				<div class="space-y-1 text-sm">
+					{#if shipping?.name}<p class="font-medium">{shipping.name}</p>{/if}
+					<a
+						href="{resolve('/(admin)/admin/shop/orders')}?q={encodeURIComponent(order.email)}"
+						class="inline-block rounded-sm text-sm underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					>
+						{m.shop_order_customer_orders({ count: String(data.customerOrderCount) })}
+					</a>
+				</div>
+				<div class="space-y-1.5 text-sm">
+					<div class="flex items-center justify-between gap-2">
+						<!-- mailto: is not an app route. -->
+						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+						<a href="mailto:{order.email}" class="min-w-0 truncate underline underline-offset-2">{order.email}</a>
+						<button
+							type="button"
+							onclick={() => copy(order.email, m.admin_copied())}
+							aria-label={m.shop_order_copy_email()}
+							title={m.shop_order_copy_email()}
+							class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8 sm:w-8"
+						>
+							<Copy class="h-4 w-4" aria-hidden="true" />
+						</button>
+					</div>
+					{#if shipping?.phone}
+						<!-- tel: is not an app route. -->
+						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+						<a href="tel:{shipping.phone}" class="block underline underline-offset-2 tabular-nums">{shipping.phone}</a>
+					{/if}
+				</div>
+			</Card>
+
+			<Card title={m.shop_order_shipping_address()}>
+				{#snippet action()}
+					{#if shipping}
+						<button
+							type="button"
+							onclick={() => copy(addressLines(shipping).join('\n'), m.admin_copied())}
+							aria-label={m.shop_order_copy_address()}
+							title={m.shop_order_copy_address()}
+							class="inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8 sm:w-8"
+						>
+							<Copy class="h-4 w-4" aria-hidden="true" />
+						</button>
+					{/if}
+				{/snippet}
+				{#if shipping}
+					<address class="text-sm not-italic leading-6">
+						{#each addressLines(shipping) as line, i (i)}<span class="block">{line}</span>{/each}
+					</address>
+					<!-- External maps URL, not an app route. -->
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+					<a
+						href="https://www.google.com/maps/search/?api=1&query={encodeURIComponent(addressLines(shipping).slice(1).join(', '))}"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="inline-flex items-center gap-1 text-sm underline underline-offset-2"
+					>
+						<MapPin class="h-3.5 w-3.5" aria-hidden="true" />{m.shop_order_open_maps()}
+					</a>
+				{:else}
+					<p class="text-sm text-muted-foreground">{m.shop_order_no_shipping()}</p>
+				{/if}
+			</Card>
+
+			<Card title={m.shop_order_billing_address()}>
+				{#if billingSame || !billing}
+					<p class="text-sm text-muted-foreground">{m.shop_order_billing_same()}</p>
+				{:else}
+					<address class="text-sm not-italic leading-6">
+						{#each addressLines(billing) as line, i (i)}<span class="block">{line}</span>{/each}
+					</address>
+				{/if}
+				{#if billing?.taxId}
+					<p class="text-sm">
+						{m.shop_order_tax_id({ id: billing.taxId })}{billing.branchCode ? ` · ${m.shop_order_branch({ code: billing.branchCode })}` : ''}
+					</p>
+				{/if}
+			</Card>
+
+			<Card title={m.shop_order_channel()}>
+				<p class="text-sm">{channelLabel(order.channel)}</p>
+				{#if order.discountCodeSnapshot}
+					<p class="text-sm text-muted-foreground">{m.shop_order_discount_code({ code: order.discountCodeSnapshot })}</p>
+				{/if}
+			</Card>
+
+			<Card title={m.shop_order_risk()}>
+				<p class="text-sm text-muted-foreground">{m.shop_order_risk_none()}</p>
+			</Card>
+		{/snippet}
+	</ResourceLayout>
+</Page>
+
+<Dialog.Root bind:open={fulfilOpen}>
+	<Dialog.Content size="fullscreen">
+		<form
+			method="POST"
+			action="?/fulfil"
+			use:enhance={submitWith(m.shop_order_fulfilled_toast(), () => (fulfilOpen = false))}
+			class="flex min-h-0 flex-1 flex-col"
+		>
+			<Dialog.Header>
+				<Dialog.Title>{m.shop_order_fulfil_title({ number: order.orderNumber })}</Dialog.Title>
+				<Dialog.Description>{m.shop_order_fulfil_help()}</Dialog.Description>
+			</Dialog.Header>
+			<Dialog.Body class="space-y-4">
+				<ul class="divide-y divide-border rounded-md border border-border">
+					{#each order.items as item (item.id)}
+						{@const linked = data.productByItemId[item.id]}
+						<li class="flex items-center gap-3 p-3 text-sm">
+							<Thumbnail src={linked?.mediaId ? `/api/media/${linked.mediaId}` : null} />
+							<span class="min-w-0 flex-1 truncate">{item.titleSnapshot}</span>
+							<span class="tabular-nums text-muted-foreground">× {item.quantity}</span>
+						</li>
+					{/each}
+				</ul>
+				<div class="grid gap-4 sm:grid-cols-2">
+					<div class="space-y-1.5">
+						<Label for="carrier">{m.shop_order_carrier()}</Label>
+						<select id="carrier" name="carrier" class={selectClass}>
+							<option value="">{m.shop_order_carrier_none()}</option>
+							{#each CARRIERS as carrier (carrier.id)}
+								<option value={carrier.id}>{carrier.label}</option>
+							{/each}
+						</select>
+					</div>
+					<div class="space-y-1.5">
+						<Label for="trackingNumber">
+							{m.shop_order_tracking_number()}
+							<span class="font-normal text-muted-foreground">({m.shop_order_optional()})</span>
+						</Label>
+						<Input id="trackingNumber" name="trackingNumber" maxlength={64} autocomplete="off" class="tabular-nums" />
+					</div>
+				</div>
+			</Dialog.Body>
+			<Dialog.Footer>
+				<Dialog.Close class="inline-flex h-11 items-center justify-center rounded-md border border-input px-4 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9">
+					{m.admin_cancel()}
+				</Dialog.Close>
+				<Button type="submit" disabled={busy}>
+					<Truck aria-hidden="true" />{m.shop_order_fulfil_items()}
+				</Button>
+			</Dialog.Footer>
+		</form>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root bind:open={refundOpen}>
+	<Dialog.Content size="md">
+		<form method="POST" action="?/refund" use:enhance={refundEnhance} class="flex min-h-0 flex-1 flex-col">
+			<Dialog.Header>
+				<Dialog.Title>{m.shop_order_refund_title({ number: order.orderNumber })}</Dialog.Title>
+				<Dialog.Description>{m.shop_order_refund_up_to({ amount: money(data.refundableSatang) })}</Dialog.Description>
+			</Dialog.Header>
+			<Dialog.Body class="space-y-4">
+				<!-- #110: dedupe key minted per render: a double submit replays one refund. -->
+				<input type="hidden" name="idempotencyKey" value={data.refundIdempotencyKey} />
+				{#if data.offlineRefund}
+					<p class="text-xs text-muted-foreground">{m.shop_refund_offline_note()}</p>
+				{/if}
+				<fieldset class="space-y-2">
+					<legend class="mb-1 text-sm font-medium">{m.shop_order_refund_kind()}</legend>
+					<label class="flex min-h-10 items-center gap-2 text-sm">
+						<input type="radio" name="kind" value="refund_partial" bind:group={refundKind} class="h-4 w-4 accent-primary" />
+						{m.shop_order_refund_partial()}
+					</label>
+					<label class="flex min-h-10 items-center gap-2 text-sm">
+						<input type="radio" name="kind" value="refund_full" bind:group={refundKind} class="h-4 w-4 accent-primary" />
+						{m.shop_order_refund_full()}
+					</label>
+				</fieldset>
+				{#if refundKind === 'refund_partial'}
+					<div class="space-y-1.5">
+						<Label for="amount">{m.shop_order_refund_amount()}</Label>
+						<Input
+							id="amount"
+							name="amount"
+							inputmode="decimal"
+							pattern={'[0-9]+(\\.[0-9]{1,2})?'}
+							bind:value={refundAmount}
+							aria-describedby="amount-help"
+							aria-invalid={refundOverflow ? 'true' : undefined}
+							placeholder={(data.refundableSatang / 100).toFixed(2)}
+							class="tabular-nums"
+						/>
+						<p id="amount-help" class="text-xs {refundOverflow ? 'text-destructive' : 'text-muted-foreground'}">
+							{refundOverflow
+								? m.shop_order_refund_exceeds({ amount: money(data.refundableSatang) })
+								: m.shop_order_refund_up_to({ amount: money(data.refundableSatang) })}
+						</p>
+					</div>
+				{/if}
+				<div class="space-y-1.5">
+					<Label for="reason">{m.shop_order_refund_reason()}</Label>
+					<Input id="reason" name="reason" maxlength={200} placeholder={m.shop_order_refund_reason_placeholder()} />
+				</div>
+				<p class="rounded-md bg-muted px-3 py-2 text-[13px]">
+					{m.shop_order_refund_confirm_body({ provider: providerName })}
+				</p>
+			</Dialog.Body>
+			<Dialog.Footer>
+				<Dialog.Close class="inline-flex h-11 items-center justify-center rounded-md border border-input px-4 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9">
+					{m.admin_cancel()}
+				</Dialog.Close>
+				<Button type="submit" variant="destructive" disabled={busy || refundOverflow || refundSatang <= 0}>
+					<RefreshCw aria-hidden="true" />{m.shop_order_refund_submit({ amount: money(refundSatang) })}
+				</Button>
+			</Dialog.Footer>
+		</form>
+	</Dialog.Content>
+</Dialog.Root>

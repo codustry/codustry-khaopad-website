@@ -286,7 +286,13 @@ describe("#158 — server-side shipping quotes", () => {
       subtotalSatang: 25000,
     });
     expect(quotes).toEqual([
-      { methodId: "method-flat", name: "Standard", amountSatang: 5000 },
+      {
+        methodId: "method-flat",
+        name: "Standard",
+        amountSatang: 5000,
+        // PR 7: the matched zone, so COD can be limited to zones.
+        zoneId: "zone-1",
+      },
     ]);
   });
 
@@ -337,6 +343,8 @@ describe("#158 — server-side shipping quotes", () => {
       subtotalSatang: 75000,
       totalWeightGrams: 900,
       itemCount: 3,
+      // Seeded variants keep the schema default requires_shipping = 1.
+      needsShipping: true,
     });
   });
 });
@@ -355,7 +363,7 @@ describe("checkout/start endpoint glue (source-level)", () => {
     expect(src).toContain("INVALID_SHIPPING_METHOD");
     expect(src).toContain("SHIPPING_METHOD_REQUIRED");
     // The old hardcode is gone: shippingSatang flows into the order.
-    expect(src).toMatch(/shippingSatang,/);
+    expect(src).toMatch(/shippingSatang: shippingSatang \+ codFeeSatang,/);
   });
 
   it("validates addresses through the shared validator", () => {

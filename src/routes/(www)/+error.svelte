@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { localePath, toLocale } from '$lib/i18n';
 	import * as m from '$lib/paraglide/messages';
+	import { errorPageTitle } from '$lib/seo/error-title';
 
 	// `page.error` carries the SvelteKit error message. Prefer that;
 	// fall back to a generic copy. `page.status` is the HTTP code.
@@ -9,6 +10,14 @@
 	const isNotFound = $derived(status === 404);
 	const locale = $derived(
 		toLocale(((page.data as { locale?: string }).locale as string) ?? 'en'),
+	);
+	const documentTitle = $derived(
+		errorPageTitle(
+			status,
+			(page.data as { siteSettings?: { siteName?: string } | null }).siteSettings
+				?.siteName,
+			m.site_name(),
+		),
 	);
 	const title = $derived(
 		isNotFound ? m.error_404_title() : m.error_5xx_title(),
@@ -20,7 +29,7 @@
 
 <!-- SEO is intentionally minimal — error pages should not be indexed. -->
 <svelte:head>
-	<title>{status} — {m.site_name()}</title>
+	<title>{documentTitle}</title>
 	<meta name="robots" content="noindex,nofollow" />
 </svelte:head>
 
@@ -47,6 +56,7 @@
 			method="GET"
 			action={localePath(locale, '/blog')}
 			role="search"
+			aria-label={m.search_landmark_blog()}
 			class="mx-auto mt-10 flex max-w-md gap-2"
 		>
 			<input

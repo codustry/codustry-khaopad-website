@@ -1,0 +1,103 @@
+{
+  "source": "tonbab",
+  "api_version": "2026-12-25",
+  "sent_at": "2026-12-25T04:10:05Z",
+  "items": [
+    {
+      "tonbab_product_id": "8b1d2c3e-0000-4000-8000-000000000001",
+      "revision": 7,
+      "updated_at": "2026-12-25T04:10:00Z",
+      "sell_online": true,
+      "status": "active",
+      "name": { "th": "น้ำหอม Oud Rose 50 มล.", "en": "Oud Rose Eau de Parfum 50 ml" },
+      "description": { "th": "กลิ่นกุหลาบผสมไม้กฤษณา", "en": null },
+      "brand": "Example Brand",
+      "price_includes_vat": true,
+      "category": { "id": "Perfume", "name": { "th": "น้ำหอม", "en": "Perfume" } },
+      "options": [],
+      "variants": [
+        {
+          "tonbab_variant_id": "8b1d2c3e-0000-4000-8000-000000000001",
+          "sku": "EX-OUD-50",
+          "barcode": "8850000001234",
+          "option_values": [],
+          "price_satang": 289000,
+          "cost_satang": 81050,
+          "weight_grams": 320,
+          "status": "active"
+        }
+      ],
+      "images": [
+        {
+          "id": "c0ffee00-0000-4000-8000-0000000000a1",
+          "url": "https://cdn.tonbab.example/public/product-photos/t1/2026/12/c0ffee00-0000-4000-8000-0000000000a1.webp",
+          "sha256": "9f2b5c0e1d4a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e",
+          "alt": null,
+          "position": 0
+        }
+      ]
+    },
+    {
+      "tonbab_product_id": "grp-body-mist",
+      "revision": 3,
+      "updated_at": "2026-12-25T04:09:00Z",
+      "sell_online": true,
+      "status": "active",
+      "name": { "th": "บอดี้มิสต์", "en": "Body Mist" },
+      "description": { "th": null, "en": null },
+      "brand": "Example Brand",
+      "price_includes_vat": true,
+      "category": null,
+      "options": [{ "name": "Size", "values": ["100 ml", "250 ml"] }],
+      "variants": [
+        {
+          "tonbab_variant_id": "8b1d2c3e-0000-4000-8000-000000000011",
+          "sku": "EX-MIST-100",
+          "barcode": null,
+          "option_values": ["100 ml"],
+          "price_satang": 59000,
+          "cost_satang": null,
+          "weight_grams": 180,
+          "status": "active"
+        },
+        {
+          "tonbab_variant_id": "8b1d2c3e-0000-4000-8000-000000000012",
+          "sku": "EX-MIST-250",
+          "barcode": null,
+          "option_values": ["250 ml"],
+          "price_satang": 99000,
+          "cost_satang": null,
+          "weight_grams": 360,
+          "status": "active"
+        }
+      ],
+      "images": []
+    },
+    {
+      "tonbab_product_id": "8b1d2c3e-0000-4000-8000-000000000099",
+      "revision": 12,
+      "updated_at": "2026-12-25T04:08:00Z",
+      "sell_online": false,
+      "status": "archived",
+      "name": { "th": "เทียนหอม (เลิกขาย)", "en": "Scented candle (discontinued)" },
+      "description": { "th": null, "en": null },
+      "brand": null,
+      "price_includes_vat": true,
+      "category": null,
+      "options": [],
+      "variants": [
+        {
+          "tonbab_variant_id": "8b1d2c3e-0000-4000-8000-000000000099",
+          "sku": "EX-CANDLE",
+          "barcode": null,
+          "option_values": [],
+          "price_satang": null,
+          "cost_satang": null,
+          "weight_grams": null,
+          "status": "archived"
+        }
+      ],
+      "images": []
+    }
+  ]
+}

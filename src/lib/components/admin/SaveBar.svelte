@@ -19,6 +19,17 @@
 	 * registered — useful in an editor where most keystrokes produce no
 	 * other visible state change.
 	 *
+	 * ## …except on a new record (`alwaysVisible`)
+	 *
+	 * A create page has nothing to compare against, so "dirty" never says
+	 * anything useful there, and a new article used to have no visible
+	 * save button anywhere on a 2,700px page (AUDIT X3). With
+	 * `alwaysVisible` the bar is permanent and says "Not saved yet" until
+	 * the form changes.
+	 *
+	 * `discardConfirm` asks before throwing edits away, through the
+	 * admin's own dialog rather than `window.confirm`.
+	 *
 	 * `role="status"` rather than `role="alert"`: this is informational,
 	 * and `alert` interrupts a screen reader mid-sentence, which is
 	 * actively hostile while someone is typing.
@@ -26,6 +37,7 @@
 	import { cn } from '$lib/utils';
 	import { Button } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
+	import { confirmAction } from './confirm.svelte';
 	import type { Snippet } from 'svelte';
 
 	let {
@@ -37,6 +49,8 @@
 		message,
 		extra,
 		formId,
+		alwaysVisible = false,
+		discardConfirm = false,
 		class: className = ''
 	}: {
 		dirty: boolean;
@@ -55,11 +69,36 @@
 		 * per-row inventory forms make containment impossible).
 		 */
 		formId?: string;
+		/** Keep the bar on screen while clean (create pages). */
+		alwaysVisible?: boolean;
+		/** Ask before discarding. */
+		discardConfirm?: boolean;
 		class?: string;
 	} = $props();
+
+	async function discard() {
+		if (!onDiscard) return;
+		if (
+			discardConfirm &&
+			!(await confirmAction({
+				title: m.admin_discard_confirm_title(),
+				body: m.admin_discard_confirm_body(),
+				confirmLabel: m.admin_discard(),
+				cancelLabel: m.admin_keep_editing(),
+				tone: 'critical'
+			}))
+		) {
+			return;
+		}
+		onDiscard();
+	}
+
+	const text = $derived(
+		message ?? (dirty ? m.admin_unsaved_changes() : m.admin_savebar_not_saved())
+	);
 </script>
 
-{#if dirty}
+{#if dirty || alwaysVisible}
 	<!--
 		`sticky bottom-0` inside the page's own scroll container rather than
 		`fixed`: fixed positioning would sit above the mobile sidebar
@@ -73,19 +112,19 @@
 		role="status"
 		aria-live="polite"
 		class={cn(
-			'sticky bottom-0 z-30 -mx-4 mt-6 border-t border-border bg-card/95 px-4 py-3 shadow-[0_-1px_3px_rgba(0,0,0,0.06)] backdrop-blur supports-[backdrop-filter]:bg-card/80 sm:-mx-6 sm:px-6',
+			'sticky bottom-[var(--admin-tabbar-h,0px)] z-30 -mx-4 mt-6 border-t border-border bg-card/95 px-4 py-3 shadow-[0_-1px_3px_rgba(0,0,0,0.06)] backdrop-blur supports-[backdrop-filter]:bg-card/80 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8',
 			'pb-[max(0.75rem,env(safe-area-inset-bottom))]',
 			className
 		)}
 	>
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<p class="text-sm text-muted-foreground">
-				{message ?? m.admin_unsaved_changes()}
+				{text}
 			</p>
 			<div class="flex flex-wrap items-center gap-2">
 				{#if extra}{@render extra()}{/if}
 				{#if onDiscard}
-					<Button type="button" variant="outline" onclick={onDiscard} disabled={saving}>
+					<Button type="button" variant="outline" onclick={discard} disabled={saving}>
 						{m.admin_discard()}
 					</Button>
 				{/if}

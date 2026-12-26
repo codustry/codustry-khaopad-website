@@ -24,10 +24,12 @@ describe("SaveBar", () => {
     expect(src).toMatch(/bottom-0/);
   });
 
-  it("only renders when dirty", () => {
+  it("only renders when dirty, unless the page opts in for a new record", () => {
     // A permanently visible bar costs ~64px on every page for an action
-    // that is usually irrelevant.
-    expect(src).toMatch(/\{#if dirty\}/);
+    // that is usually irrelevant. Create pages opt in (`alwaysVisible`):
+    // a new record has no "dirty" to wait for and needs a visible commit.
+    expect(src).toMatch(/\{#if dirty \|\| alwaysVisible\}/);
+    expect(src).toMatch(/alwaysVisible = false/);
   });
 
   it("announces politely rather than interrupting", () => {
@@ -118,7 +120,7 @@ describe("CommandPalette", () => {
 
   it("gives the backdrop a real focusable control", () => {
     // A bare <div onclick> to dismiss is invisible to keyboard users.
-    expect(src).toMatch(/<button[^>]*aria-label="Close"/);
+    expect(src).toMatch(/<button[^>]*aria-label=\{m\.admin_close\(\)\}/);
   });
 
   it("clamps the cursor when results shrink", () => {

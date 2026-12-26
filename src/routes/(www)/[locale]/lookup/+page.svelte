@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { Search } from 'lucide-svelte';
+	import { Search } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import type { ActionData } from './$types';
@@ -13,6 +13,8 @@
 			? m.shop_lookup_not_found()
 			: form?.errorCode === 'required'
 				? m.shop_lookup_required()
+				: form?.errorCode === 'rate_limited'
+					? m.shop_err_rate_limited()
 				: form?.errorCode
 					? m.shop_err_network()
 					: null,

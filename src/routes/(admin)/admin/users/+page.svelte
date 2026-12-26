@@ -2,10 +2,11 @@
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
 	import { formatDate } from '$lib/utils';
 	import { Avatar, Badge, Button, Card, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { Users } from 'lucide-svelte';
+	import { Users } from '@lucide/svelte';
 	import type { UserRole } from '$lib/server/auth/types';
 	import type { PageData } from './$types';
 
@@ -114,7 +115,7 @@
 	<PageHeader title={m.cms_users()} description={m.cms_users_help()} icon={Users} />
 
 	{#if form?.error}
-		<div
+		<div role="alert"
 			class="mb-6 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
 		>
 			{form.error}
@@ -198,22 +199,25 @@
 					</div>
 					<ul class="divide-y divide-border">
 						{#each data.invites as inv (inv.id)}
-							{@const url = buildInviteUrl(inv.token)}
+							{@const url = inv.token ? buildInviteUrl(inv.token) : null}
 							<li class="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
 								<span class="min-w-0 flex-1 truncate">
 									<span class="font-medium">{inv.email}</span>
 									<span class="ml-2 text-xs text-muted-foreground">
-										{roleLabel(inv.role as UserRole)} · expires {formatDate(inv.expiresAt)}
+										{roleLabel(inv.role as UserRole)} · {m.admin_users_invite_expires({ date: formatDate(inv.expiresAt, getLocale()) })}
 									</span>
 								</span>
-								<Button
-									type="button"
-									size="sm"
-									variant="outline"
-									onclick={() => copyInvite(url)}
-								>
-									{m.cms_invite_copy()}
-								</Button>
+								<!-- The link is only shown to its creator or a super admin. -->
+								{#if url}
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										onclick={() => copyInvite(url)}
+									>
+										{m.cms_invite_copy()}
+									</Button>
+								{/if}
 								<form
 									method="POST"
 									action="?/revokeInvite"
@@ -260,8 +264,8 @@
 								{/if}
 							</div>
 							<div class="truncate text-xs text-muted-foreground">{item.email}</div>
-							<div class="mt-1 text-[10px] uppercase tracking-wider text-muted-foreground/70">
-								{m.cms_user_joined()} {formatDate(item.createdAt)}
+							<div class="mt-1 text-xs uppercase tracking-wider text-muted-foreground">
+								{m.cms_user_joined()} <span class="normal-case">{formatDate(item.createdAt, getLocale())}</span>
 							</div>
 						</div>
 
@@ -285,7 +289,8 @@
 									class="h-8 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
 								>
 									{#each ROLES as role (role)}
-										{#if role !== 'super_admin' || data.me.role === 'super_admin'}
+										<!-- Only roles below your own can be granted (any for a super admin). -->
+										{#if data.me.role === 'super_admin' || (role !== 'super_admin' && role !== 'admin')}
 											<option value={role}>{roleLabel(role)}</option>
 										{/if}
 									{/each}

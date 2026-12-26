@@ -5,6 +5,7 @@ import * as schema from "$lib/server/content/schema";
 import { createAuth, authEnvFrom } from "$lib/server/auth";
 import { hasRole } from "$lib/server/auth/permissions";
 import { guardedAuthHandler } from "$lib/server/auth/rate-limit-guard";
+import { isValidAvatarUrl } from "$lib/server/auth/guards";
 import { logAudit } from "$lib/server/audit";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -216,7 +217,8 @@ export const actions: Actions = {
     // but any https origin passes it — so an unvalidated value lets any
     // account plant a tracking pixel that leaks admins' IPs when the users
     // list renders. Require https and a sane length; empty clears.
-    if (image && (!image.startsWith("https://") || image.length > 2048)) {
+    // Same rule Better Auth's own user writes enforce (auth/guards.ts).
+    if (!isValidAvatarUrl(image)) {
       return {
         ok: false,
         error: "Avatar must be an https:// URL (or blank to clear it).",

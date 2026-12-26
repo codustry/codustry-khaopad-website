@@ -1,11 +1,18 @@
 /**
- * /admin/shop/products — product list.
+ * /admin/shop/products — product index (IndexTable v2).
  *
  * Editor+ can view/list/edit; only admins can delete or archive.
- * Product list shows title (English localization), current status,
- * price-from (min variant price), and in-stock badge.
+ * Status tabs (All / Active / Draft / Archived), search (titles in every
+ * locale, slug, vendor, SKU), Status / Collection / Stock / Language /
+ * Vendor / Type filter chips, column sort, paging and the user's saved
+ * views. Every filter lives in the query string;
+ * `$lib/server/shop/admin-products` parses it and builds the rows.
  */
+import { background } from "$lib/server/background";
+import { getActiveConnectorByKind } from "$lib/server/connectors/service";
+import { productSyncEnabled } from "$lib/server/connectors/product-sync/engine";
 import { error, fail, redirect } from "@sveltejs/kit";
+import { drizzle } from "drizzle-orm/d1";
 import { hasRole } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
 import { ShopService } from "$plugins/shop/service";
@@ -16,22 +23,41 @@ import {
   parseSort,
   sortRows,
 } from "$lib/server/admin/sort";
+import { parsePage } from "$lib/pagination";
+import { listSavedViews } from "$lib/server/admin/saved-views";
 import { BULK_MAX_IDS, chunk, parseBulkIds } from "$lib/server/admin/bulk";
+import {
+  PRODUCT_PAGE_SIZE,
+  addProductsToCollection,
+  distinctValues,
+  filterProductRows,
+  listCollectionOptions,
+  loadProductIndex,
+  parseProductListQuery,
+  productViewCounts,
+  type ProductListRow,
+} from "$lib/server/shop/admin-products";
 import type { Actions, PageServerLoad } from "./$types";
 
-/** Sortable columns (#160 C5). The `sort` param never reaches SQL —
- * it only selects one of these literal comparators. */
-const SORTABLE = ["title", "status", "price"] as const;
-
-type ProductRow = Awaited<ReturnType<ShopService["listProducts"]>>[number];
+/** Sortable columns. `sort` never reaches SQL — comparator map only. */
+const SORTABLE = ["title", "status", "price", "inventory", "updated"] as const;
 
 const COMPARATORS = {
-  title: byString<ProductRow>((p) => p.title),
-  status: byString<ProductRow>((p) => p.status),
-  price: byNumber<ProductRow>((p) => p.priceFromSatang),
+  title: byString<ProductListRow>((p) => p.title),
+  status: byString<ProductListRow>((p) => p.status),
+  price: byNumber<ProductListRow>((p) => p.priceFromSatang),
+  // Untracked products sort after every tracked count.
+  inventory: byNumber<ProductListRow>((p) => (p.tracked ? p.available : null)),
+  updated: byString<ProductListRow>((p) => p.updatedAt),
 };
 
-const BULK_OPS = ["activate", "draft", "archive", "delete"] as const;
+const BULK_OPS = [
+  "activate",
+  "draft",
+  "archive",
+  "delete",
+  "add_to_collection",
+] as const;
 type BulkOp = (typeof BULK_OPS)[number];
 
 export const load: PageServerLoad = async ({ locals, platform, url }) => {
@@ -44,35 +70,48 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
   }
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
-  const svc = new ShopService(env.DB);
-  const statusFilter = url.searchParams.get("status") as
-    | "draft"
-    | "active"
-    | "archived"
-    | null;
-  let products = await svc.listProducts({
-    status: statusFilter ?? undefined,
-    limit: 100,
-  });
+  const db = drizzle(env.DB);
 
-  // ShopService.listProducts has no search option — filter here over
-  // the loaded page instead. The admin list is capped at 100 rows, so
-  // an in-memory substring match is fine.
-  const search = url.searchParams.get("q")?.trim();
-  if (search) {
-    const needle = search.toLowerCase();
-    products = products.filter(
-      (p) =>
-        p.title.toLowerCase().includes(needle) ||
-        p.slug.toLowerCase().includes(needle),
-    );
-  }
-  // Sorting happens over the same in-memory page the search filter
-  // already works on (capped at 100 rows) — see $lib/server/admin/sort.
+  const query = parseProductListQuery(url.searchParams);
+  const page = parsePage(url.searchParams.get("page"));
   const { sort, dir } = parseSort(url, SORTABLE);
-  products = sortRows(products, COMPARATORS, sort, dir);
 
-  return { products, statusFilter, search: search ?? "", sort, dir };
+  const [all, collections, savedViews] = await Promise.all([
+    loadProductIndex(db),
+    listCollectionOptions(db),
+    listSavedViews(env.DB, locals.user.id, "products"),
+  ]);
+
+  // Default order is newest edit first (the index load order).
+  const matching = sortRows(
+    filterProductRows(all, query),
+    COMPARATORS,
+    sort,
+    dir,
+  );
+  const rows = matching
+    .slice((page - 1) * PRODUCT_PAGE_SIZE, page * PRODUCT_PAGE_SIZE)
+    // The search haystack stays on the server.
+    .map(({ search: _search, ...row }) => row);
+
+  // "Import from Tonbab" shows only while product sync is on.
+  const tonbab = await getActiveConnectorByKind(env.DB, "tonbab").catch(
+    () => null,
+  );
+  return {
+    tonbabImport: productSyncEnabled(tonbab),
+    products: rows,
+    total: matching.length,
+    page,
+    pageSize: PRODUCT_PAGE_SIZE,
+    counts: productViewCounts(all),
+    collections,
+    vendors: distinctValues(all, "vendor"),
+    productTypes: distinctValues(all, "productType"),
+    savedViews,
+    sort,
+    dir,
+  };
 };
 
 export const actions: Actions = {
@@ -91,10 +130,13 @@ export const actions: Actions = {
       change: "archived",
     });
     // #113: fire the registered product.updated event on the write path.
-    void dispatchEvent(locals.content, {
-      event: "product.updated",
-      payload: { id, change: "status", status: "archived" },
-    });
+    background(
+      platform,
+      dispatchEvent(locals.content, {
+        event: "product.updated",
+        payload: { id, change: "status", status: "archived" },
+      }),
+    );
     return { success: true };
   },
   delete: async ({ request, locals, platform }) => {
@@ -119,8 +161,9 @@ export const actions: Actions = {
    * single-item service methods in bounded chunks — D1 has no
    * cross-statement transaction, so each id lands independently.
    *
-   * Roles mirror the single-item actions: status flips are editor+
-   * (product editing is editor+), archive/delete are admin-only.
+   * Roles mirror the single-item actions: status flips and adding to a
+   * collection are editor+ (product editing is editor+), archive/delete
+   * are admin-only.
    * Delete additionally requires `confirmCount` == ids.length, set by
    * the typed-confirm prompt client-side and re-checked here so a
    * hand-rolled POST gets no weaker guarantee.
@@ -154,6 +197,26 @@ export const actions: Actions = {
       }
     }
 
+    if (op === "add_to_collection") {
+      const collectionId = String(fd.get("collectionId") ?? "");
+      const added = await addProductsToCollection(
+        drizzle(env.DB),
+        collectionId,
+        ids,
+      );
+      if (added === null) {
+        return fail(400, { error: "Choose a manual collection" });
+      }
+      await logAudit(
+        env.DB,
+        locals.user.id,
+        "shop.collection.update",
+        collectionId,
+        { bulk: op, count: added, ids },
+      );
+      return { success: true, added };
+    }
+
     const svc = new ShopService(env.DB);
     const status =
       op === "activate" ? "active" : op === "draft" ? "draft" : "archived";
@@ -167,10 +230,13 @@ export const actions: Actions = {
             await svc.updateProductStatus(id, status);
             // #113: product.updated fires per id, same as the single
             // archive action.
-            void dispatchEvent(locals.content, {
-              event: "product.updated",
-              payload: { id, change: "status", status },
-            });
+            background(
+              platform,
+              dispatchEvent(locals.content, {
+                event: "product.updated",
+                payload: { id, change: "status", status },
+              }),
+            );
           }
         }),
       );

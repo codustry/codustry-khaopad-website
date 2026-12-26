@@ -4,6 +4,7 @@
 	import type { Locale } from '$lib/server/content/types';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import { browseTitle, type BrowseProduct } from './browse';
+	import ShopImage from './ShopImage.svelte';
 
 	let { product, locale }: { product: BrowseProduct; locale: Locale } = $props();
 
@@ -18,10 +19,12 @@
 	<div class="relative aspect-square bg-muted">
 		{#if product.featuredMediaId}
 			<!-- Same media URL convention as the cart thumbnails (#152). -->
-			<img
-				src={`/api/media/${product.featuredMediaId}`}
+			<ShopImage
+				mediaId={product.featuredMediaId}
 				alt={title}
-				loading="lazy"
+				sizes="(min-width: 1024px) 25vw, (min-width: 640px) 33vw, 50vw"
+				width={320}
+				height={320}
 				class="h-full w-full object-cover"
 			/>
 		{:else}

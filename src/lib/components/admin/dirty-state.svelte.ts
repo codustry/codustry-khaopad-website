@@ -20,8 +20,10 @@
  * The caller supplies the serialiser, because only the page knows which
  * fields are content and which are incidental UI state.
  */
-import { beforeNavigate } from "$app/navigation";
+import { beforeNavigate, goto } from "$app/navigation";
 import { onMount } from "svelte";
+import * as m from "$lib/paraglide/messages";
+import { confirmAction, confirmState } from "./confirm.svelte";
 
 export class DirtyState {
   #baseline = $state("");
@@ -100,13 +102,38 @@ export function guardUnsavedChanges(
 
   // Client-side navigation, which `beforeunload` never sees. Here the
   // message IS ours to choose, so it can name what is at stake.
+  //
+  // With the layout's ConfirmHost mounted, the question is the admin's
+  // own dialog (translated, styled, focus-trapped) rather than
+  // `window.confirm`. A dialog cannot answer synchronously, so the
+  // navigation is cancelled first and replayed with `goto` when the user
+  // chooses to leave; `leaving` lets that replay through.
+  let leaving = false;
   beforeNavigate((navigation) => {
-    if (!isDirty()) return;
+    if (leaving || !isDirty()) return;
     // A programmatic redirect after a successful save must not prompt;
     // `commit()` clears dirty before the redirect, so reaching here with
     // dirty still true means the user is genuinely leaving mid-edit.
-    if (!confirm(confirmMessage)) {
-      navigation.cancel();
+    const target = navigation.to?.url;
+    if (navigation.type === "leave" || !target || confirmState.hosts === 0) {
+      if (!confirm(confirmMessage)) navigation.cancel();
+      return;
     }
+    navigation.cancel();
+    void confirmAction({
+      title: confirmMessage,
+      tone: "critical",
+      confirmLabel: m.admin_leave_page(),
+      cancelLabel: m.admin_keep_editing(),
+    }).then((ok) => {
+      if (!ok) return;
+      leaving = true;
+      // Same-origin URL taken from SvelteKit's own navigation object;
+      // there is no route id to resolve().
+      // eslint-disable-next-line svelte/no-navigation-without-resolve
+      goto(target).finally(() => {
+        leaving = false;
+      });
+    });
   });
 }

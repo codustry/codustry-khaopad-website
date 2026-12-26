@@ -17,7 +17,12 @@
   <h1 class="text-3xl font-bold mb-4">{m.shop_search_page_title()}</h1>
 
   <!-- Plain GET so the URL is shareable — same rationale as /blog?q=. -->
-  <form method="GET" class="mb-8 flex flex-wrap gap-2" role="search">
+  <form
+    method="GET"
+    class="mb-8 flex flex-wrap gap-2"
+    role="search"
+    aria-label={m.search_landmark_page()}
+  >
     <input
       type="search"
       name="q"

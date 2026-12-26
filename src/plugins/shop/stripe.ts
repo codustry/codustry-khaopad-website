@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Stripe adapter — the second PaymentProvider (#160 E-3, #116),
  * covering card payments where Beam's hosted link is not wanted.
@@ -99,6 +100,7 @@ type StripeCheckoutSession = {
   payment_intent?: string | null;
   client_reference_id?: string | null;
   amount_total?: number | null;
+  currency?: string | null;
   payment_status?: string;
 };
 
@@ -238,7 +240,7 @@ export class StripePaymentProvider implements PaymentProvider {
       }
       return { ok: true, providerChargeId: body.id, paymentUrl: body.url };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }
@@ -264,11 +266,17 @@ export class StripePaymentProvider implements PaymentProvider {
       };
     }
     try {
-      const res = await this.post("/v1/refunds", {
-        [idField]: id,
-        amount: String(input.amount),
-        ...(input.reason ? { "metadata[reason]": input.reason } : {}),
-      });
+      const res = await this.post(
+        "/v1/refunds",
+        {
+          [idField]: id,
+          amount: String(input.amount),
+          ...(input.reason ? { "metadata[reason]": input.reason } : {}),
+        },
+        // A resubmitted refund replays the first instead of refunding
+        // twice (Stripe keeps keys for 24h).
+        input.idempotencyKey ? `refund:${input.idempotencyKey}` : undefined,
+      );
       if (!res.ok) {
         return {
           ok: false,
@@ -293,7 +301,7 @@ export class StripePaymentProvider implements PaymentProvider {
       }
       return { ok: true, providerRefundId: body.id };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }
@@ -418,6 +426,7 @@ export class StripePaymentProvider implements PaymentProvider {
       referenceId: session.client_reference_id ?? undefined,
       status,
       amount: session.amount_total ?? undefined,
+      currency: session.currency ?? undefined,
       raw: event,
     };
   }

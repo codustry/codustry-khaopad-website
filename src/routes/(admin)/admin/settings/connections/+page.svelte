@@ -1,13 +1,14 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { Plug } from "lucide-svelte";
+  import { Plug } from "@lucide/svelte";
   import { PageShell, PageHeader, StatusBadge } from "$lib/components/admin";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
 
   const paired =
-    data.apiKeyConfigured && data.webhookSecretConfigured;
+    data.apiKeyConfigured &&
+    (data.webhookSecretConfigured || data.inboundSecretConfigured);
 </script>
 
 <svelte:head><title>Connections — Khao Pad</title></svelte:head>
@@ -62,6 +63,16 @@
         </div>
 
         <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+          <div class="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-3 py-2">
+            <dt class="font-mono text-xs">TONBAB_INBOUND_SECRET</dt>
+            <dd>
+              {#if data.inboundSecretConfigured}
+                <StatusBadge status="ok" tone="success" label="Configured" />
+              {:else}
+                <StatusBadge status="missing" tone="neutral" label="Not set" />
+              {/if}
+            </dd>
+          </div>
           <div class="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-3 py-2">
             <dt class="font-mono text-xs">TONBAB_WEBHOOK_SECRET</dt>
             <dd>
@@ -139,13 +150,19 @@
           >
         </li>
         <li>
-          Tonbab signs every push: HMAC-SHA256 over the raw request body
-          with the webhook secret, base64 digest in the
+          Tonbab signs every push. Preferred: the timestamped
+          <code class="rounded bg-muted px-1 font-mono text-xs"
+            >Tonbab-Signature</code
+          >
+          header (HMAC-SHA256 of the timestamp and raw body, keyed with the
+          inbound secret; requests more than 5 minutes old are refused).
+          The older
           <code class="rounded bg-muted px-1 font-mono text-xs"
             >X-Tonbab-Signature</code
           >
-          header. Unsigned or mis-signed requests are rejected with 401;
-          until the secret is stored the endpoint answers 503.
+          header is still accepted while the webhook secret is stored.
+          Unsigned or mis-signed requests are rejected with 401; until a
+          secret is stored the endpoint answers 503.
         </li>
       </ol>
       <p class="mt-3 text-xs text-muted-foreground">

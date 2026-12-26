@@ -45,7 +45,7 @@ Do registrations at **module load** (top of `index.ts`), not inside `onInit`. Th
 ```ts
 import { registerNavGroup } from "$lib/components/admin/sidebar-nav";
 import { registerWebhookEvent } from "$lib/server/content/types";
-import { CircleHelp } from "lucide-svelte";
+import { CircleHelp } from "@lucide/svelte";
 
 registerNavGroup({
   id: "hello",
@@ -84,7 +84,7 @@ export const helloPings = sqliteTable("hello_pings", {
 drizzle/<NNNN>_plugin_<slug>_<desc>.sql
 ```
 
-Check the latest numeric prefix in `drizzle/`, add 1, use that. Also add a matching entry to `drizzle/meta/_journal.json` so drizzle-kit tracks it:
+Check the latest numeric prefix in `drizzle/`, add 1, use that. Also add a matching entry to `drizzle/meta/_journal.json` so drizzle-kit tracks it. Its `idx` must equal the file's numeric prefix (drizzle-kit numbers the next generated migration `last idx + 1`; `drizzle-snapshot.node.test.ts` enforces this):
 
 ```json
 {
@@ -96,7 +96,9 @@ Check the latest numeric prefix in `drizzle/`, add 1, use that. Also add a match
 }
 ```
 
-Run `pnpm run db:migrate` (local) or `pnpm run db:migrate:remote` (prod) to apply.
+Plugin schema files are not in `drizzle.config.ts`, so a plugin-only migration needs no snapshot. If the migration also changes a table in `src/lib/server/content/schema.ts`, create it with `pnpm db:generate --custom --name <desc>` instead (see docs/CONTENT-MODEL.md), so the snapshot stays in step.
+
+Run `pnpm run db:migrate` (local) or `pnpm run db:migrate:remote:production` (prod) to apply.
 
 ## Routes
 
@@ -196,7 +198,7 @@ SSR and hydration filter the same static registry with the same array.
 
 Also add the slug to `OPTIONAL_PLUGIN_SLUGS` in
 `src/lib/plugins/optional.ts`. That list is a hand-maintained mirror of
-the manifests (it must stay free of `lucide-svelte` so the client bundle
+the manifests (it must stay free of `@lucide/svelte` so the client bundle
 and unit tests can import it); `optional-plugins.node.test.ts` pins the
 two in sync.
 

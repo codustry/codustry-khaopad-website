@@ -9,6 +9,14 @@ import type {
   MediaListFilter,
   MediaFolderRecord,
 } from "./types";
+import { buildMediaKey, cdnUrlForKey } from "./keys";
+
+export interface R2MediaServiceOptions {
+  /** `MEDIA_KEY_PREFIX` — prepended to NEW object keys only. */
+  keyPrefix?: string;
+  /** `MEDIA_PUBLIC_BASE_URL` — bucket custom domain serving keys directly. */
+  cdnBaseUrl?: string;
+}
 
 export class R2MediaService implements MediaService {
   private db: DrizzleD1Database<typeof schema>;
@@ -25,6 +33,7 @@ export class R2MediaService implements MediaService {
      * already-warm cache entry until its TTL expired.
      */
     private onMediaChanged?: () => void,
+    private options: R2MediaServiceOptions = {},
   ) {
     this.db = drizzle(d1, { schema });
   }
@@ -59,7 +68,7 @@ export class R2MediaService implements MediaService {
 
   async upload(input: MediaUploadInput): Promise<MediaRecord> {
     const id = nanoid();
-    const r2Key = `media/${id}/${input.filename}`;
+    const r2Key = buildMediaKey(this.options.keyPrefix, id, input.filename);
 
     // Upload to R2
     await this.bucket.put(r2Key, input.data, {
@@ -104,7 +113,11 @@ export class R2MediaService implements MediaService {
   }
 
   getPublicUrl(r2Key: string): string {
-    return `${this.publicBaseUrl}/${r2Key}`;
+    return this.getCdnUrl(r2Key) ?? `${this.publicBaseUrl}/${r2Key}`;
+  }
+
+  getCdnUrl(r2Key: string): string | null {
+    return cdnUrlForKey(this.options.cdnBaseUrl, r2Key);
   }
 
   async getFile(r2Key: string): Promise<ReadableStream | null> {

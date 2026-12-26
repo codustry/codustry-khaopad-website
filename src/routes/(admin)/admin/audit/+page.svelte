@@ -2,7 +2,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { Avatar, Badge, Button, Card } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { ScrollText } from 'lucide-svelte';
+	import { ScrollText } from '@lucide/svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -58,7 +58,7 @@
 							</div>
 							{#if row.metadata && typeof row.metadata === 'object' && Object.keys(row.metadata).length > 0}
 								<pre
-									class="mt-2 overflow-x-auto rounded-md border border-border bg-muted/40 px-2 py-1 text-[11px] font-mono text-muted-foreground">{JSON.stringify(
+									class="mt-2 overflow-x-auto rounded-md border border-border bg-muted/40 px-2 py-1 text-xs font-mono text-muted-foreground">{JSON.stringify(
 										row.metadata,
 										null,
 										2,

@@ -1,12 +1,37 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { emailOTP } from "better-auth/plugins";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../content/schema";
 import { createKvRateLimitStorage } from "./kv-rate-limit";
 import { sendSignInOtpEmail } from "./otp-email";
 import { sendResetPasswordEmail } from "./reset-email";
 import { claimResetSlot, emailThrottleKey } from "./reset-throttle";
+import {
+  findRoleByEmail,
+  isOtpBlockedForRole,
+  isValidAvatarUrl,
+} from "./guards";
+
+/**
+ * Better Auth endpoints that create a session (or set a password) from an
+ * emailed code alone. Staff must not be able to use them: see the
+ * `hooks.before` note in createAuth.
+ */
+const OTP_SESSION_PATHS = new Set([
+  "/sign-in/email-otp",
+  "/email-otp/reset-password",
+]);
+
+/** Refuse an invalid avatar before Better Auth writes the user row. */
+function assertValidImage(data: { image?: unknown }): void {
+  if ("image" in data && !isValidAvatarUrl(data.image)) {
+    throw new APIError("BAD_REQUEST", {
+      message: "Avatar must be an https:// URL (or blank to clear it).",
+    });
+  }
+}
 
 /**
  * D1 + Better Auth date binding workaround.
@@ -208,10 +233,10 @@ export function createAuth(
      * its default rules (sign-in / sign-up / change-password /
      * change-email: 3 per 10s; OTP send / password reset: 3 per 60s;
      * everything else: 100 per 60s), keyed `${ip}|${path}` from
-     * `x-forwarded-for` (Cloudflare sets it from the real client, and
-     * IPv6 is grouped by /64 subnet so one phone can't dodge the limiter
-     * by rotating within its allocation). Tightening specific paths is a
-     * separate, evidence-driven change.
+     * `cf-connecting-ip` (see `advanced.ipAddress` below; IPv6 is grouped
+     * by /64 subnet so one phone can't dodge the limiter by rotating
+     * within its allocation). Tightening specific paths is a separate,
+     * evidence-driven change.
      *
      * ## Storage (#182)
      *
@@ -237,31 +262,66 @@ export function createAuth(
     },
     user: {
       additionalFields: {
-        role: { type: "string", defaultValue: "author", input: false },
+        // Least privilege. Staff roles are granted only AFTER creation,
+        // by the server code that owns the decision: the first-admin
+        // bootstrap (atomic promotion to super_admin) and invitation
+        // accept (the invite's role). See the create hook below.
+        role: { type: "string", defaultValue: "customer", input: false },
       },
     },
-    /**
-     * Customer role assignment (v3.17 D1).
-     *
-     * The email-OTP sign-in auto-creates a user row for unknown emails.
-     * Without this hook that row would inherit the `author` default —
-     * an ADMIN role (authors can enter /admin and write articles). The
-     * create-path hook keys off the endpoint that triggered the insert:
-     * only `/sign-in/email-otp` (the customer flow) mints `customer`;
-     * every admin path (invite signup, bootstrap signup, admin-created
-     * users) keeps the `author` default and its explicit role writes.
-     */
     databaseHooks: {
       user: {
         create: {
-          before: async (user, ctx) => {
-            if (ctx?.path === "/sign-in/email-otp") {
-              return { data: { ...user, role: "customer" } };
-            }
-            return { data: user };
+          /**
+           * Every user Better Auth creates starts as `customer`.
+           *
+           * Fail closed: whichever endpoint caused the insert (the
+           * customer email-OTP sign-in, or `auth.api.signUpEmail` from the
+           * bootstrap / invite actions), the row never carries a staff
+           * role on its own. Previously the default was `author` and only
+           * the OTP path was rewritten, so any other way of reaching user
+           * creation minted a CMS account.
+           *
+           * The avatar rule matches the profile page: Better Auth's own
+           * endpoints accept `image` and never ran that form's check.
+           */
+          before: async (user) => {
+            assertValidImage(user);
+            return { data: { ...user, role: "customer" } };
+          },
+        },
+        update: {
+          before: async (data) => {
+            // `/update-user` takes `image` straight from the client.
+            assertValidImage(data);
+            return { data };
           },
         },
       },
+    },
+    /**
+     * Staff sign in with a password, never with an emailed code.
+     *
+     * The email-OTP endpoints are the storefront customer flow. For a
+     * staff address they would hand out a session (or a password reset)
+     * to whoever can read that mailbox, bypassing the password and its
+     * rate limit. The refusal reuses the wrong-code error so the answer
+     * does not reveal whether an address belongs to staff. Customers are
+     * unaffected, including first-time OTP sign-up.
+     */
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (!OTP_SESSION_PATHS.has(ctx.path)) return;
+        const email = String(
+          (ctx.body as { email?: unknown } | undefined)?.email ?? "",
+        );
+        if (isOtpBlockedForRole(await findRoleByEmail(d1, email))) {
+          throw new APIError("BAD_REQUEST", {
+            message: "Invalid OTP",
+            code: "INVALID_OTP",
+          });
+        }
+      }),
     },
     plugins: [
       /**
@@ -279,6 +339,10 @@ export function createAuth(
         storeOTP: "hashed",
         async sendVerificationOTP({ email, otp, type }) {
           if (type !== "sign-in") return; // only the customer flow sends mail
+          // Staff use their password; never mail them a login code. Silent
+          // (Better Auth still answers success), so the endpoint can't be
+          // used to tell staff addresses from customer ones.
+          if (isOtpBlockedForRole(await findRoleByEmail(d1, email))) return;
           await sendSignInOtpEmail(
             {
               RESEND_API_KEY: env.RESEND_API_KEY,
@@ -291,6 +355,21 @@ export function createAuth(
       }),
     ],
     advanced: {
+      /**
+       * Client IP for Better Auth's rate limiter and `sessions.ip_address`.
+       *
+       * Better Auth defaults to the FIRST `x-forwarded-for` entry. On
+       * Cloudflare that entry is whatever the client sent (Cloudflare
+       * appends the real address to a client-supplied header), so a
+       * rotating fake value gave every request a fresh rate-limit bucket
+       * and a forged session IP. `cf-connecting-ip` is set by Cloudflare
+       * and cannot be supplied by the client. Without it (bare `vite dev`,
+       * tests) Better Auth falls back to 127.0.0.1 in development and
+       * skips IP-keyed limiting otherwise.
+       */
+      ipAddress: {
+        ipAddressHeaders: ["cf-connecting-ip"],
+      },
       /**
        * Session cookie name — deliberately WITHOUT a `__Host-` prefix.
        *

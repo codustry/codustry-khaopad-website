@@ -7,16 +7,21 @@
  * later (v3.5+), a small post-install step will copy their `routes/`
  * folder here. Same runtime behavior either way.
  */
-import { error, redirect, fail } from "@sveltejs/kit";
+import { error, fail } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { desc } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { logAudit } from "$lib/server/audit";
+import { requireAuthor } from "$lib/server/auth/require";
+import { requirePluginEnabled } from "$lib/server/plugins/enabled";
 import { helloPings } from "$plugins/hello/schema";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, platform }) => {
-  if (!locals.user) throw redirect(302, "/admin/login");
+  requireAuthor(locals);
+  // Opt-in (#193): the reference plugin is off until an operator
+  // enables it in Settings → Features, so it stays out of real admins.
+  await requirePluginEnabled(locals.content, "hello");
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   const db = drizzle(env.DB);
@@ -31,7 +36,8 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 
 export const actions: Actions = {
   ping: async ({ request, locals, platform }) => {
-    if (!locals.user) throw redirect(302, "/admin/login");
+    const user = requireAuthor(locals);
+    await requirePluginEnabled(locals.content, "hello");
     const env = platform?.env;
     if (!env) return fail(503, { error: "Platform not ready" });
 
@@ -48,12 +54,12 @@ export const actions: Actions = {
       id,
       message,
       createdAt: new Date().toISOString(),
-      userId: locals.user.id,
+      userId: user.id,
       count: 1,
     });
 
     // Uses the audit action registered as a plugin (open string via 1a)
-    await logAudit(env.DB, locals.user.id, "hello.pinged", id, { message });
+    await logAudit(env.DB, user.id, "hello.pinged", id, { message });
 
     return { success: true, id };
   },

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { PageSeo } from '$lib/seo';
+	import { jsonForScript, type PageSeo } from '$lib/seo';
 	import type { Locale } from '$lib/server/content/types';
 
 	type Props = {
@@ -91,12 +91,12 @@
 	<!-- JSON-LD: one <script> per entry for maximum tooling compatibility.
 		 Using {@html} is required to emit a literal <script> tag (Svelte
 		 strips them in normal markup). The payload is server-built JSON
-		 from our own typed builders ($lib/seo) — never user input — and
-		 we escape any "</script>" sequence before injection so a JSON
-		 value can't break out of the tag. -->
+		 from our own typed builders ($lib/seo), but its values (titles,
+		 descriptions) are author-written, so jsonForScript escapes every
+		 "<" — not just "</script>" — and a value can't break out of the tag. -->
 	{#each jsonLd as ld, i (i)}
-		{@const safeJson = JSON.stringify(ld).replace(/<\/script>/gi, '<\\/script>')}
-		<!-- eslint-disable-next-line svelte/no-at-html-tags -- trusted: server-built JSON-LD with </script> escaped -->
+		{@const safeJson = jsonForScript(ld)}
+		<!-- eslint-disable-next-line svelte/no-at-html-tags -- server-built JSON-LD, every "<" escaped by jsonForScript -->
 		{@html '<script type="application/ld+json">' + safeJson + '<' + '/script>'}
 	{/each}
 

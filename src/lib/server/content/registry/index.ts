@@ -19,12 +19,12 @@ import {
   type CollectionDef,
 } from "../query/registry";
 import type { EntryRow, FindQuery, FindResult } from "../query/types";
-import { toCollectionDef } from "./adapter";
+import { attachInverseRelations, toCollectionDef } from "./adapter";
 import { RegistryService } from "./service";
 
 export { RegistryService } from "./service";
 export { PromotionService, MAX_PROMOTED_FIELDS } from "./promote";
-export { toCollectionDef } from "./adapter";
+export { toCollectionDef, attachInverseRelations } from "./adapter";
 export {
   RegistryError,
   assertValidApiId,
@@ -123,6 +123,8 @@ export function createRegistryQuery(env: App.Platform["env"]): RegistryQuery {
             roots.set(collection.apiId, def);
           }
         }
+        // Inverse edges need every def to exist first.
+        attachInverseRelations(all, collections);
         return { all, roots };
       });
     }

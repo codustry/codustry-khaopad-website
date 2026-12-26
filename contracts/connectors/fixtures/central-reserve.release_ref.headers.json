@@ -1,0 +1,14 @@
+{
+  "_method": "POST",
+  "_path": "/api/v1/promotions/codes/release",
+  "Content-Type": "application/json",
+  "Authorization": "Bearer <TONBAB_PROMOTIONS_TOKEN>",
+  "Idempotency-Key": "khaopad:con_tonbab01:cart:cart_Hq3m:NY-7KQ2M9TA:release",
+  "Khaopad-Signature": "t=1798250700,v1=cff0a9ac23718ea17734e804a0235b31a49da9ca1ed9284add781b497cf7b4e4",
+  "User-Agent": "Khaopad-Promotions/1",
+  "_test": {
+    "secret": "whsec_test_9c1d7e2a4b6f8011aa22bb33cc44dd55",
+    "t": 1798250700,
+    "signed_string_prefix": "1798250700."
+  }
+}

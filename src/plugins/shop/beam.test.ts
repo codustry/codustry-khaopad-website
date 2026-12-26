@@ -24,6 +24,7 @@ const CONFIG = {
   merchantId: "codustry-ova1t0",
   apiKey: "sk_test_abc123",
   webhookSecret: btoa("webhook-key-bytes"), // Beam stores this base64
+  retryDelayMs: 0,
 };
 
 /** Matches ChargeInput in payment.ts — kept in one place so a shape change breaks once. */
@@ -408,6 +409,14 @@ describe("Beam refunds (refunds-api)", () => {
     // currency field (the refund inherits the charge's currency).
     expect(body).not.toHaveProperty("charge_id");
     expect(body).not.toHaveProperty("currency");
+  });
+
+  it("forwards the refund's idempotency key so a resubmission cannot refund twice", async () => {
+    const spy = mockFetch({ refundId: "rf_1" });
+    await provider.refund({ ...REFUND, idempotencyKey: "nonce-1" });
+    const headers = spy.mock.calls[0][1].headers as Record<string, string>;
+    expect(headers["x-beam-idempotency-key"]).toBe("refund:nonce-1");
+    expect(headers["idempotency-key"]).toBe("refund:nonce-1");
   });
 
   it("ALWAYS sends an explicit amount — omitted/0 means 'max refundable' on Beam", async () => {

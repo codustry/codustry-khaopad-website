@@ -33,10 +33,11 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { listNavGroups, type NavItem } from './sidebar-nav';
+	import { OPEN_PALETTE_EVENT } from './palette-event';
 	import * as m from '$lib/paraglide/messages';
-	import { FileText, Package, Search, ShoppingCart } from 'lucide-svelte';
+	import { FileText, Package, Search, ShoppingCart, X } from '@lucide/svelte';
 	import { onMount, tick } from 'svelte';
-	import type { ComponentType } from 'svelte';
+	import type { LucideIcon } from '@lucide/svelte';
 
 	let {
 		role,
@@ -109,7 +110,7 @@
 		label: string;
 		detail: string;
 		section: string;
-		icon: ComponentType;
+		icon: LucideIcon;
 	};
 
 	type SearchResponse = {
@@ -194,7 +195,11 @@
 		if (activeIndex >= rows.length) activeIndex = Math.max(0, rows.length - 1);
 	});
 
+	/** Element focused before the palette opened; focus returns there. */
+	let returnFocus: HTMLElement | null = null;
+
 	async function show() {
+		returnFocus = document.activeElement as HTMLElement | null;
 		open = true;
 		query = '';
 		activeIndex = 0;
@@ -203,12 +208,19 @@
 		inputEl?.focus();
 	}
 
-	function hide() {
+	function hide(restoreFocus = true) {
 		open = false;
+		// Without this, closing dropped focus to <body> and a writer lost
+		// their caret in the editor.
+		if (restoreFocus && returnFocus?.isConnected) {
+			const target = returnFocus;
+			queueMicrotask(() => target.focus());
+		}
+		returnFocus = null;
 	}
 
 	function select(row: Row) {
-		hide();
+		hide(false);
 		// Nav `href` comes from the nav registry, where it is already a
 		// typed `Pathname` produced by SvelteKit; content hit hrefs are
 		// built with resolve() above. Resolving again here would
@@ -219,6 +231,9 @@
 	onMount(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+				// A focused widget that already handled ⌘K (the markdown
+				// editor inserts a link) wins; don't also open the palette.
+				if (event.defaultPrevented) return;
 				event.preventDefault();
 				if (open) hide();
 				else show();
@@ -239,8 +254,18 @@
 				select(rows[activeIndex]);
 			}
 		};
+		// The top bar's "Search or jump to…" button opens the palette by
+		// dispatching this event, so the trigger needs no handle on this
+		// component (and the palette stays out of the barrel; see index.ts).
+		const onOpenRequest = () => {
+			if (!open) show();
+		};
 		window.addEventListener('keydown', onKey);
-		return () => window.removeEventListener('keydown', onKey);
+		window.addEventListener(OPEN_PALETTE_EVENT, onOpenRequest);
+		return () => {
+			window.removeEventListener('keydown', onKey);
+			window.removeEventListener(OPEN_PALETTE_EVENT, onOpenRequest);
+		};
 	});
 </script>
 
@@ -250,15 +275,15 @@
 		an interactive div: a div with onclick is invisible to keyboard and
 		screen-reader users, and this needs a real focusable escape hatch.
 	-->
-	<div class="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4 pt-[10vh]">
-		<button type="button" class="absolute inset-0 cursor-default" aria-label="Close" onclick={hide}
+	<div class="fixed inset-0 z-50 flex items-start justify-center bg-black/40 sm:p-4 sm:pt-[10vh]">
+		<button type="button" class="absolute inset-0 cursor-default" aria-label={m.admin_close()} onclick={() => hide()}
 		></button>
 
 		<div
 			role="dialog"
 			aria-modal="true"
 			aria-label={m.admin_command_palette()}
-			class="relative w-full max-w-lg overflow-hidden rounded-xl border border-border bg-popover shadow-2xl"
+			class="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-popover pt-[env(safe-area-inset-top)] shadow-2xl sm:h-auto sm:max-w-lg sm:rounded-xl sm:border sm:border-border sm:pt-0"
 		>
 			<div class="flex items-center gap-2 border-b border-border px-3">
 				<Search class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -273,8 +298,17 @@
 						? `command-option-${activeIndex}`
 						: undefined}
 					placeholder={m.admin_command_search()}
-					class="h-12 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+					class="h-12 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm"
 				/>
+				<!-- Full-screen on phones, where the backdrop is not reachable. -->
+				<button
+					type="button"
+					onclick={() => hide()}
+					class="grid h-11 w-11 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+					aria-label={m.admin_close()}
+				>
+					<X class="h-5 w-5" aria-hidden="true" />
+				</button>
 			</div>
 
 			{#if rows.length === 0}
@@ -282,7 +316,7 @@
 					{m.admin_command_empty()}
 				</p>
 			{:else}
-				<ul id="command-results" role="listbox" class="max-h-80 overflow-y-auto p-1">
+				<ul id="command-results" role="listbox" class="min-h-0 flex-1 overflow-y-auto p-1 sm:max-h-80 sm:flex-none">
 					{#each rows as row, i (row.kind === 'nav' ? `nav:${row.entry.item.href}` : `hit:${row.hit.href}`)}
 						{#if row.kind === 'hit' && (i === 0 || rows[i - 1].kind === 'nav' || (rows[i - 1] as { kind: 'hit'; hit: ContentHit }).hit.section !== row.hit.section)}
 							<li
@@ -301,7 +335,7 @@
 								aria-selected={i === activeIndex}
 								onclick={() => select(row)}
 								onmouseenter={() => (activeIndex = i)}
-								class="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm {i ===
+								class="flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm sm:min-h-0 {i ===
 								activeIndex
 									? 'bg-accent text-accent-foreground'
 									: 'text-foreground'}"

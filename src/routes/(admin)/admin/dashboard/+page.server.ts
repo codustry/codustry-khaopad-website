@@ -1,12 +1,13 @@
 import { redirect, error } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
-import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import * as schema from "$lib/server/content/schema";
 import { canManageUsers, hasRole } from "$lib/server/auth/permissions";
 import { AnalyticsService } from "$lib/server/analytics";
 import { isPluginEnabled } from "$lib/plugins/optional";
 import { getEnabledPlugins } from "$lib/server/plugins/enabled";
 import { shopOrders } from "$plugins/shop/schema-cart";
+import { collectedOrderTotals } from "$plugins/shop/finance-report";
 import {
   shopInventoryItems,
   shopInventoryLevels,
@@ -52,8 +53,9 @@ type ShopSection = {
  * site that doesn't sell anything gets no empty commerce section.
  *
  * "Today" is the UTC calendar day: createdAt ISO strings compare
- * lexically, and 'YYYY-MM-DDT…' > 'YYYY-MM-DD'. Cancelled orders are
- * excluded from both counts and revenue.
+ * lexically, and 'YYYY-MM-DDT…' > 'YYYY-MM-DD'. Counts and revenue cover
+ * orders that collected money only (net of their refunds) — never
+ * pending or cancelled ones.
  */
 async function loadShopSection(
   d1: D1Database,
@@ -64,17 +66,11 @@ async function loadShopSection(
   const weekStart = new Date(
     now.getTime() - 7 * 24 * 60 * 60 * 1000,
   ).toISOString();
-  const notCancelled = ne(shopOrders.status, "cancelled");
-
-  const aggregate = (cutoff: string) =>
-    db
-      .select({
-        orders: sql<number>`count(*)`,
-        revenueSatang: sql<number>`coalesce(sum(${shopOrders.totalSatang}), 0)`,
-      })
-      .from(shopOrders)
-      .where(and(gte(shopOrders.createdAt, cutoff), notCancelled))
-      .get();
+  // Revenue is money actually collected — the finance report's rule
+  // (collectedOrderTotals): paid orders only, net of their refunds.
+  // Pending orders are not revenue: anyone can create one from the
+  // storefront without paying.
+  const aggregate = (cutoff: string) => collectedOrderTotals(d1, cutoff);
 
   const available = sql<number>`${shopInventoryLevels.onHand} - ${shopInventoryLevels.reserved}`;
 
@@ -257,10 +253,22 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
   // Best-effort — empty arrays if the queries fail (fresh install,
   // no data yet, etc.).
   const analytics = new AnalyticsService(platform.env.DB);
-  const [topArticles, topSearchTerms, noResultTerms] = await Promise.all([
+  const [
+    topArticles,
+    topSearchTerms,
+    noResultTerms,
+    dailyViews,
+    viewsCompared,
+  ] = await Promise.all([
     analytics.topArticles(30, 5).catch(() => []),
     analytics.topSearchTerms(30, 5).catch(() => []),
     analytics.topNoResultTerms(30, 5).catch(() => []),
+    analytics.dailyViews(30).catch(() => []),
+    // `null` (not `{current: 0}`) so the tile can distinguish "the
+    // analytics tables aren't there" from "nobody visited".
+    analytics
+      .viewsWithPrevious(30)
+      .catch(() => null as { current: number; previous: number | null } | null),
   ]);
 
   // Resolve refIds → article titles + slugs in one pass so the tile
@@ -288,13 +296,22 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
       });
     }
   }
-  const topArticlesResolved = topArticles.map((r) => {
+  // A 14-day sparkline per top article: "steady, spiking or dying?" is
+  // a different question from "how many", and the ranking alone cannot
+  // answer it. Capped at the 5 rows already fetched, so this is at most
+  // 5 more indexed reads.
+  const sparklines = await Promise.all(
+    topArticles.map((r) => analytics.sparkline(r.path, 14).catch(() => [])),
+  );
+
+  const topArticlesResolved = topArticles.map((r, i) => {
     const meta = r.refId ? articleById.get(r.refId) : null;
     return {
       path: r.path,
       total: r.total,
       title: meta?.title ?? r.path,
       articleId: meta?.id ?? null,
+      spark: sparklines[i].map((p) => p.count),
     };
   });
 
@@ -354,6 +371,8 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
     topArticles: topArticlesResolved,
     topSearchTerms,
     noResultTerms,
+    dailyViews,
+    viewsCompared,
   };
 };
 

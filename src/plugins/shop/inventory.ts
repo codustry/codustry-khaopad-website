@@ -24,6 +24,7 @@
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq } from "drizzle-orm";
 import { shopInventoryItems, shopInventoryLevels } from "./schema";
+import { markVariantChanged } from "$lib/server/shop/cache-purge";
 
 export type ReservationOutcome =
   | { ok: true; onHand: number; reserved: number }
@@ -51,6 +52,7 @@ export async function reserveVariant(
   variantId: string,
   qty: number,
 ): Promise<ReservationOutcome> {
+  markVariantChanged(variantId);
   if (qty <= 0 || !Number.isInteger(qty)) {
     throw new Error(
       `reserveVariant: qty must be a positive integer, got ${qty}`,
@@ -130,6 +132,7 @@ export async function releaseVariant(
   variantId: string,
   qty: number,
 ): Promise<{ onHand: number; reserved: number }> {
+  markVariantChanged(variantId);
   if (qty <= 0 || !Number.isInteger(qty)) {
     throw new Error(
       `releaseVariant: qty must be a positive integer, got ${qty}`,
@@ -176,6 +179,7 @@ export async function commitVariantSale(
   variantId: string,
   qty: number,
 ): Promise<{ onHand: number; reserved: number }> {
+  markVariantChanged(variantId);
   if (qty <= 0 || !Number.isInteger(qty)) {
     throw new Error(
       `commitVariantSale: qty must be a positive integer, got ${qty}`,
@@ -250,7 +254,13 @@ export async function deductVariantOnHand(
   d1: D1Database,
   variantId: string,
   qty: number,
-): Promise<{ onHand: number; reserved: number }> {
+): Promise<{
+  onHand: number;
+  reserved: number;
+  /** Units the clamp swallowed — on_hand was below `qty`. 0 normally. */
+  shortBy: number;
+}> {
+  markVariantChanged(variantId);
   if (qty <= 0 || !Number.isInteger(qty)) {
     throw new Error(
       `deductVariantOnHand: qty must be a positive integer, got ${qty}`,
@@ -298,7 +308,11 @@ export async function deductVariantOnHand(
     .all<{ onHand: number; reserved: number }>();
   const after = rows.results?.[0];
   if (!after) throw new Error(`No inventory level for variant ${variantId}`);
-  return { onHand: after.onHand, reserved: after.reserved };
+  return {
+    onHand: after.onHand,
+    reserved: after.reserved,
+    shortBy: pre ? Math.max(qty - pre.onHand, 0) : 0,
+  };
 }
 
 /**
@@ -314,6 +328,7 @@ export async function restoreVariantOnHand(
   variantId: string,
   qty: number,
 ): Promise<{ onHand: number; reserved: number }> {
+  markVariantChanged(variantId);
   if (qty <= 0 || !Number.isInteger(qty)) {
     throw new Error(
       `restoreVariantOnHand: qty must be a positive integer, got ${qty}`,

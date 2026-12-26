@@ -20,7 +20,7 @@
  * work; this is additive.
  */
 import { json } from "@sveltejs/kit";
-import { authenticate, hasScope } from "$lib/server/api-auth";
+import { apiCacheHeaders, authenticate, hasScope } from "$lib/server/api-auth";
 import {
   createQueryEngine,
   getCollection,
@@ -125,7 +125,7 @@ export const GET: RequestHandler = async ({
     });
     return json(
       { data: result.data, meta: result.meta },
-      { headers: { "cache-control": "public, max-age=60" } },
+      { headers: apiCacheHeaders(60) },
     );
   } catch (err) {
     if (err instanceof QueryError) {

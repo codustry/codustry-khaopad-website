@@ -17,7 +17,15 @@ export interface RelationFieldConfig {
   cardinality: RelationCardinality;
   /**
    * Optional inverse name. When set, the target collection can populate
-   * back along this edge without declaring its own field.
+   * back along this edge without declaring its own field:
+   * `product_line.brand → brand` with `inverseOf: "product_lines"` lets
+   * `find("brand", { populate: { product_lines: true } })` return each
+   * brand's product lines.
+   *
+   * The inverse is always a list, whatever this field's cardinality.
+   * It must be a valid apiId, must not collide with a field on the
+   * target, and must be unique per target (enforced by `addField`; at
+   * read time a field the target owns always wins).
    */
   inverseOf?: string;
 }

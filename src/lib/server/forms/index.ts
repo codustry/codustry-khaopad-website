@@ -1,6 +1,7 @@
 /**
  * Helpers for form submission validation + rate limiting (v2.0a).
  */
+import { isValidEmail } from "$lib/email";
 import type { FormField, FormRecord } from "$lib/server/content/types";
 import {
   HONEYPOT_FIELD,
@@ -14,18 +15,86 @@ import {
 // without pulling a server-only module into the client bundle.
 export { HONEYPOT_FIELD, RATE_LIMIT_MAX_PER_WINDOW, RATE_LIMIT_WINDOW_SECONDS };
 
-/**
- * Hash an IP address with SHA-256 + truncate to 16 hex chars. We never
- * store the raw IP — only the hash, used as a coarse cluster key for
- * rate limiting + spam detection.
- */
-export async function hashIp(ip: string): Promise<string> {
-  const enc = new TextEncoder().encode(ip);
-  const buf = await crypto.subtle.digest("SHA-256", enc);
+/** HKDF `info` label for the IP-hash key; bump the version to rotate. */
+const IP_HASH_INFO = "khaopad:ip-hash:v1";
+
+const ipHashKeys = new Map<string, Promise<CryptoKey>>();
+
+/** HMAC-SHA256 key derived from the app secret with HKDF (cached). */
+function ipHashKey(secret: string): Promise<CryptoKey> {
+  let key = ipHashKeys.get(secret);
+  if (!key) {
+    key = (async () => {
+      const base = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(secret),
+        "HKDF",
+        false,
+        ["deriveKey"],
+      );
+      return crypto.subtle.deriveKey(
+        {
+          name: "HKDF",
+          hash: "SHA-256",
+          salt: new Uint8Array(0),
+          info: new TextEncoder().encode(IP_HASH_INFO),
+        },
+        base,
+        { name: "HMAC", hash: "SHA-256", length: 256 },
+        false,
+        ["sign"],
+      );
+    })();
+    ipHashKeys.set(secret, key);
+  }
+  return key;
+}
+
+function hex16(buf: ArrayBuffer): string {
   return Array.from(new Uint8Array(buf))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("")
     .slice(0, 16);
+}
+
+/**
+ * Hash an IP address to 16 hex chars. We never store the raw IP — only
+ * the hash, used as a coarse cluster key for rate limiting + spam
+ * detection.
+ *
+ * Pass `secret` (`env.BETTER_AUTH_SECRET`): the hash is then
+ * HMAC-SHA256 under a key derived from it with HKDF. A plain SHA-256 of
+ * an IPv4 address is reversible by trying all 2^32 addresses, so a
+ * leaked table of unsalted hashes was a table of IPs. Without a secret
+ * (unit tests, a misconfigured install) it falls back to plain SHA-256
+ * so callers keep working. The output format is unchanged; hashes
+ * written before this change simply stop matching, which only resets
+ * the short rate-limit windows.
+ */
+export async function hashIp(ip: string, secret?: string): Promise<string> {
+  const data = new TextEncoder().encode(ip);
+  if (secret) {
+    const key = await ipHashKey(secret);
+    return hex16(await crypto.subtle.sign("HMAC", key, data));
+  }
+  return hex16(await crypto.subtle.digest("SHA-256", data));
+}
+
+/**
+ * Hash the requester's IP for a public endpoint, or undefined when the
+ * address is unknown (`getClientAddress` throws in some dev servers).
+ */
+export async function requestIpHash(
+  getClientAddress: () => string,
+  secret: string | undefined,
+): Promise<string | undefined> {
+  let ip: string;
+  try {
+    ip = getClientAddress();
+  } catch {
+    return undefined;
+  }
+  return ip ? hashIp(ip, secret) : undefined;
 }
 
 /**
@@ -68,10 +137,9 @@ export function validateSubmission(
     }
 
     if (field.kind === "email" && value) {
-      // Cheap validity check; we deliberately don't run a full RFC
-      // parser. Stops obviously-bad submissions; real validation is
-      // the editor's job.
-      if (!/.+@.+\..+/.test(value)) {
+      // Pragmatic check (no full RFC parser): shape, plus no invisible,
+      // bidi, control or combining characters. See $lib/email.
+      if (!isValidEmail(value)) {
         return { ok: false, error: `"${field.label}" is not a valid email.` };
       }
     }

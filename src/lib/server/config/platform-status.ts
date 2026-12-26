@@ -2,8 +2,7 @@ import type { ContentProvider } from "$lib/server/content/types";
 import type { MediaService } from "$lib/server/media/types";
 
 export type PlatformValidation =
-  | { ok: true }
-  | { ok: false; missing: string[]; message: string };
+  { ok: true } | { ok: false; missing: string[]; message: string };
 
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === "string" && v.trim().length > 0;

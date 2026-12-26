@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * GET /api/public/specs/[entityType]/[entityId] — one entity's datasheet.
  *
@@ -14,7 +15,7 @@
  * and still print "0.1 mbar" rather than "10 Pa".
  */
 import { json } from "@sveltejs/kit";
-import { authenticate, hasScope } from "$lib/server/api-auth";
+import { apiCacheHeaders, authenticate, hasScope } from "$lib/server/api-auth";
 import { createAttributeService } from "$lib/server/content/attributes";
 import type { RequestHandler } from "./$types";
 
@@ -75,6 +76,15 @@ export const GET: RequestHandler = async ({
   const locale = url.searchParams.get("locale") ?? undefined;
   const service = createAttributeService(env);
 
+  // Drafts, scheduled entries and inactive products have no public
+  // datasheet: 404, the same as an id that doesn't exist.
+  const visible = await service.publicEntityIds(params.entityType, [
+    params.entityId,
+  ]);
+  if (visible.length === 0) {
+    return json({ error: "Not found" }, { status: 404 });
+  }
+
   try {
     const groups = await service.datasheet(
       params.entityType,
@@ -89,11 +99,14 @@ export const GET: RequestHandler = async ({
           groups,
         },
       },
-      { headers: { "cache-control": "public, max-age=60" } },
+      { headers: apiCacheHeaders(60) },
     );
   } catch (err) {
     return json(
-      { error: err instanceof Error ? err.message : "Failed to load specs" },
+      {
+        error:
+          err instanceof Error ? dbErrorMessage(err) : "Failed to load specs",
+      },
       { status: 400 },
     );
   }

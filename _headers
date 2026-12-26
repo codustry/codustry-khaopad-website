@@ -1,0 +1,15 @@
+# Security headers for STATIC files served straight from Workers Assets
+# (/_app/*, /favicon.png, anything else in static/). It lives in the
+# project root: adapter-cloudflare 6 refuses static/_headers. These responses
+# never reach the Worker, so hooks.server.ts cannot add headers to them.
+# Keep the values in step with SECURITY_HEADERS_STATIC in src/hooks.server.ts,
+# which covers every response the Worker renders.
+#
+# adapter-cloudflare copies this file into .svelte-kit/cloudflare/ and
+# then APPENDS its own /_app/* cache rules; Cloudflare applies every
+# matching rule, so both blocks take effect.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()

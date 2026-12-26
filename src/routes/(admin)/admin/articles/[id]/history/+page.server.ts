@@ -1,4 +1,5 @@
-import { error, redirect } from "@sveltejs/kit";
+import { error } from "@sveltejs/kit";
+import { requireAuthor } from "$lib/server/auth/require";
 import { drizzle } from "drizzle-orm/d1";
 import { inArray } from "drizzle-orm";
 import * as schema from "$lib/server/content/schema";
@@ -6,7 +7,7 @@ import { canEditArticle } from "$lib/server/auth/permissions";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, params, platform }) => {
-  if (!locals.user) throw redirect(302, "/admin/login");
+  requireAuthor(locals);
   const article = await locals.content.getArticle(params.id);
   if (!article) throw error(404, "Article not found");
   if (!canEditArticle(locals.user, article.authorId)) {

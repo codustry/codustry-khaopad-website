@@ -7,7 +7,10 @@
  * Date.now(), no Math.random() — so cache-key stability is preserved.
  *
  * Canonical URL rules (must-fix from #56 design review):
- *   - Product pages canonicalize to /products/<slug> (no variant params)
+ *   - Product pages canonicalize to /{locale}/products/<slug> (no variant
+ *     params). The caller passes the page's own canonical URL in, so the
+ *     markup can never disagree with <link rel="canonical"> or point at a
+ *     path the router doesn't serve.
  *   - Variant selection uses ?variant=<sku> but SEO consolidates to
  *     the base URL — one canonical per product, not per variant
  *
@@ -27,8 +30,8 @@ export type ProductJsonLdVariant = {
 };
 
 export type ProductJsonLdInput = {
-  siteOrigin: string; // e.g. "https://example.com"
-  slug: string;
+  /** The page's absolute canonical URL, e.g. https://example.com/th/products/kit */
+  canonicalUrl: string;
   title: string;
   description?: string | null;
   brand?: string | null;
@@ -61,7 +64,10 @@ export type ProductJsonLdInput = {
  * in the JSON structure it landed.
  */
 function escapeForScriptTag(json: string): string {
-  return json.replace(/</g, "\\u003c");
+  return json
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 /**
@@ -71,7 +77,7 @@ function escapeForScriptTag(json: string): string {
  * both shapes.
  */
 export function buildProductJsonLd(input: ProductJsonLdInput): string {
-  const canonicalUrl = `${input.siteOrigin}/products/${input.slug}`;
+  const canonicalUrl = input.canonicalUrl;
   const currency = input.currency ?? "THB";
   const brand = input.brand ?? input.vendor ?? null;
 
@@ -139,8 +145,10 @@ export function buildProductJsonLd(input: ProductJsonLdInput): string {
 }
 
 export type CollectionJsonLdInput = {
-  siteOrigin: string;
-  slug: string;
+  /** The collection page's absolute canonical URL. */
+  canonicalUrl: string;
+  /** Absolute URL of a product page in the same locale as the collection. */
+  productUrl: (slug: string) => string;
   title: string;
   description?: string | null;
   productSlugs: string[]; // for ItemList
@@ -148,11 +156,11 @@ export type CollectionJsonLdInput = {
 
 /** ItemList JSON-LD for collection pages. Helps Google understand catalog structure. */
 export function buildCollectionJsonLd(input: CollectionJsonLdInput): string {
-  const canonicalUrl = `${input.siteOrigin}/collections/${input.slug}`;
+  const canonicalUrl = input.canonicalUrl;
   const items = input.productSlugs.map((slug, i) => ({
     "@type": "ListItem",
     position: i + 1,
-    url: `${input.siteOrigin}/products/${slug}`,
+    url: input.productUrl(slug),
   }));
   return escapeForScriptTag(
     JSON.stringify({

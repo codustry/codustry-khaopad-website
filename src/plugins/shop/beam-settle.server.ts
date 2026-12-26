@@ -6,14 +6,17 @@
  * Every side effect is gated on markPaid's CAS winner (`justPaid`) or is
  * idempotent on its own, so the two paths racing — webhook and poller
  * landing in the same second — still send one receipt, one operator
- * notification, and record one redemption.
+ * notification, and record one redemption (markPaid finalises it).
  *
  * Extracted verbatim from the webhook route's `case "succeeded"` block
  * (v4.6.0); the comments below are the originals.
  */
+import { flushConversions } from "$lib/server/marketing/conversions";
+import { background, type BackgroundPlatform } from "$lib/server/background";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, desc } from "drizzle-orm";
 import { OrderService } from "./order-service";
+import type { ManualPaymentInput } from "./payment-ledger";
 import { sendOrderReceipt } from "./email";
 import { notifyNewOrder } from "./notify";
 import { shopCarts, shopOrders } from "./schema-cart";
@@ -28,6 +31,12 @@ export type SettleContext = {
   content: ContentProvider;
   url: URL;
   request: Request;
+  /**
+   * The request's platform, so webhook dispatch and analytics run under
+   * `waitUntil` instead of being cancelled with the response. Optional:
+   * a caller without one still settles, the events are just best-effort.
+   */
+  platform?: BackgroundPlatform;
 };
 
 /**
@@ -35,10 +44,26 @@ export type SettleContext = {
  * both the signed webhook and the direct status check. Each field is
  * compared only when the provider reported it.
  */
+/** Currency every order is charged in (see checkout/pay). */
+export const ORDER_CURRENCY = "THB";
+
 export function checkSettlement(
   order: Pick<ShopOrderRow, "totalSatang" | "orderNumber">,
-  reported: { amount?: number; referenceId?: string },
+  reported: { amount?: number; referenceId?: string; currency?: string },
 ): { ok: true } | { ok: false; reason: string } {
+  // Orders are charged in THB (checkout sends currency "THB"). The
+  // amount comparison alone is unit-blind: 25000 in another currency
+  // is not 25000 satang.
+  if (
+    reported.currency !== undefined &&
+    reported.currency !== "" &&
+    reported.currency.toUpperCase() !== ORDER_CURRENCY
+  ) {
+    return {
+      ok: false,
+      reason: `currency ${reported.currency.toUpperCase()} != ${ORDER_CURRENCY}`,
+    };
+  }
   if (reported.amount !== undefined && reported.amount !== order.totalSatang) {
     return {
       ok: false,
@@ -58,14 +83,26 @@ export function checkSettlement(
 }
 
 export async function settleBeamPayment(
-  { env, content, url, request }: SettleContext,
+  { env, content, url, request, platform }: SettleContext,
   order: ShopOrderRow,
   providerChargeId: string,
+  /** Payment method Beam reported, when it did (ledger + order column). */
+  opts: {
+    method?: string | null;
+    /**
+     * Who took the money. Default "beam". Staff "Record payment" passes
+     * "manual" with `manual` set; every winner-only side effect below
+     * (receipt, notification, redemption, purchase event) is the same.
+     */
+    provider?: string;
+    manual?: ManualPaymentInput | null;
+  } = {},
 ) {
+  const provider = opts.provider ?? "beam";
   const db = drizzle(env.DB);
   const orderSvc = new OrderService(env.DB, {
     emitEvent: (event, payload) =>
-      void dispatchEvent(content, { event, payload }),
+      background(platform, dispatchEvent(content, { event, payload })),
   });
   const paid = await orderSvc.markPaid({
     orderId: order.id,
@@ -73,13 +110,22 @@ export async function settleBeamPayment(
     // checkout stored (#151) — refunds need the charge id. On the
     // rare event without one, keep whatever is already stored.
     providerChargeId: providerChargeId || (order.providerChargeId ?? ""),
+    provider,
+    method: opts.method ?? null,
+    manual: opts.manual ?? null,
   });
-  if (!paid.justPaid && paid.status !== "paid") {
+  // On the financial axis: a paid order that has since shipped (legacy
+  // status "fulfilled"/"delivered") is still paid, not "no longer payable".
+  if (
+    !paid.justPaid &&
+    paid.financialStatus !== "paid" &&
+    paid.financialStatus !== "partially_refunded"
+  ) {
     // Money arrived for an order that is no longer payable (cancelled
     // by the reservation sweep, or refunded). markPaid ignores it, so
     // say so loudly: the operator must refund or reinstate by hand.
     console.error(
-      `[shop.settle] PAYMENT ON ${paid.status.toUpperCase()} ORDER ${paid.orderNumber}: Beam reports it paid (charge ${providerChargeId || order.providerChargeId || "?"}) — refund or reinstate it`,
+      `[shop.settle] PAYMENT ON ${paid.status.toUpperCase()} ORDER ${paid.orderNumber}: ${provider} reports it paid (charge ${providerChargeId || order.providerChargeId || "?"}) — refund or reinstate it`,
     );
     return paid;
   }
@@ -87,10 +133,16 @@ export async function settleBeamPayment(
   // (mirrors the Stripe route): a crossed retry can leave the
   // order stamped with the OTHER provider, and refunds dispatch on
   // providerName — mislabeling guarantees a wrong-provider 4xx.
-  if ((order.providerName ?? "beam") !== "beam") {
+  // Only for the capture that actually paid the order (0059): a second
+  // payment on an order another provider settled must not relabel it.
+  if (
+    (order.providerName ?? "beam") !== provider &&
+    (paid.justPaid ||
+      (providerChargeId !== "" && paid.providerChargeId === providerChargeId))
+  ) {
     await db
       .update(shopOrders)
-      .set({ providerName: "beam", updatedAt: new Date().toISOString() })
+      .set({ providerName: provider, updatedAt: new Date().toISOString() })
       .where(eq(shopOrders.id, order.id));
   }
   // Fire the receipt email. Never awaited-blocking — Beam should
@@ -100,23 +152,31 @@ export async function settleBeamPayment(
   // RETRIES land here too, and each one used to re-send the
   // customer their receipt.
   if (paid.justPaid) {
-    sendOrderReceipt(env, paid).catch(() => {
-      /* email module already logs failures */
-    });
+    background(
+      platform,
+      sendOrderReceipt(env, paid).catch(() => {
+        /* email module already logs failures */
+      }),
+    );
+    // Consent-gated server-side conversions, off the webhook's path.
+    background(platform, flushConversions(env, { orderId: order.id }));
   }
-  // C4: operator notification (email + LINE Notify) — winner-only
-  // via markPaid's CAS flag, so Beam retries never re-notify. Both
-  // channels are best-effort and must never fail the webhook; the
+  // C4: operator notification (email) — winner-only
+  // via markPaid's CAS flag, so Beam retries never re-notify. It is
+  // best-effort and must never fail the webhook; the
   // settings read is wrapped for the same reason.
   if (paid.justPaid) {
-    void (async () => {
-      const settings = await content.getSettings().catch(() => null);
-      await notifyNewOrder(env, paid, {
-        notifyEmail: settings?.shopNotifyEmail ?? null,
-      });
-    })().catch(() => {
-      /* notify module already logs failures */
-    });
+    background(
+      platform,
+      (async () => {
+        const settings = await content.getSettings().catch(() => null);
+        await notifyNewOrder(env, paid, {
+          notifyEmail: settings?.shopNotifyEmail ?? null,
+        });
+      })().catch(() => {
+        /* notify module already logs failures */
+      }),
+    );
   }
   // Fire analytics purchase event. Look up the cart that was
   // ordered to reuse the visitor's session id — otherwise the
@@ -126,6 +186,10 @@ export async function settleBeamPayment(
   // repurposes as `attribution:<articleId>` for article →
   // purchase attribution tracking. Real discountCode ships in
   // v3.5 with its own table.
+  //
+  // 0038: the order names its own cart. Only orders from before that
+  // link existed fall back to "newest ordered cart with this email" —
+  // which could read ANOTHER order's cart.
   const cartRow = await db
     .select({
       sessionId: shopCarts.sessionId,
@@ -133,7 +197,9 @@ export async function settleBeamPayment(
     })
     .from(shopCarts)
     .where(
-      and(eq(shopCarts.email, paid.email), eq(shopCarts.status, "ordered")),
+      paid.cartId
+        ? eq(shopCarts.id, paid.cartId)
+        : and(eq(shopCarts.email, paid.email), eq(shopCarts.status, "ordered")),
     )
     .orderBy(desc(shopCarts.updatedAt))
     .limit(1)
@@ -150,9 +216,11 @@ export async function settleBeamPayment(
       discountRedemption = { discountId: id, code: rest.join(":") };
     }
   }
-  // v3.5 record discount redemption on payment success. Idempotent
-  // via composite PK — webhook retries insert nothing new.
-  if (discountRedemption && paid.discountSatang > 0) {
+  // Pre-0038 orders only: the redemption was recorded from the cart's
+  // `<discountId>:<code>` stash. Orders with a discount_id have it
+  // finalised by markPaid itself, for every provider. Idempotent via the
+  // composite PK — webhook retries insert nothing new.
+  if (discountRedemption && !paid.discountId && paid.discountSatang > 0) {
     try {
       const { recordRedemption } = await import("./discount-service");
       await recordRedemption(env.DB, {

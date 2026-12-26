@@ -6,17 +6,22 @@ on:
   push:
     branches: [main]
 
+# Least privilege for GITHUB_TOKEN: CI only reads the repo. It holds no
+# Cloudflare secrets either.
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 9
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Must be >= 22: better-sqlite3@13 (integration tests) declares
           # `engines: node >=22`. On Node 20 it does not fail cleanly —
@@ -27,8 +32,19 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      # Install scripts stay ON here: better-sqlite3 (integration tests)
+      # needs its native build. This job has no secrets in its env.
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # Report known advisories in dependencies that ship to the Worker or
+      # browser. Non-blocking for now: some advisories have no fix inside
+      # the current major versions (see .github/dependabot.yml, which
+      # opens the upgrade PRs). Remove `continue-on-error` once the
+      # remaining high-severity advisories are cleared.
+      - name: Audit production dependencies
+        continue-on-error: true
+        run: pnpm audit --prod --audit-level high
 
       - name: Compile Paraglide messages
         run: pnpm exec paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide

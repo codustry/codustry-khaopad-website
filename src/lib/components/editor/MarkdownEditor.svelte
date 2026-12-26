@@ -1,7 +1,10 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
-	import { marked } from 'marked';
+	import { renderMarkdown } from '$lib/markdown';
 	import MediaPicker from './MediaPicker.svelte';
+	// Lucide icons, not emoji: 🔗 and 🖼 render as empty boxes where the
+	// system emoji font lacks them (X18).
+	import { ImagePlus, Link } from '@lucide/svelte';
 	import type { MediaRecord } from '$lib/server/media/types';
 
 	let {
@@ -16,6 +19,10 @@
 		 * re-open. Pass `null` to disable (e.g. for ephemeral forms).
 		 */
 		draftKey = null as string | null,
+		/** id for the textarea, so a parent `<label for>` can name it. */
+		id = undefined as string | undefined,
+		/** Accessible name when no `<label for={id}>` exists. */
+		label = undefined as string | undefined,
 	}: {
 		value?: string;
 		name: string;
@@ -23,6 +30,8 @@
 		required?: boolean;
 		placeholder?: string;
 		draftKey?: string | null;
+		id?: string;
+		label?: string;
 	} = $props();
 
 	type Mode = 'write' | 'split' | 'preview';
@@ -31,11 +40,12 @@
 	let textarea = $state<HTMLTextAreaElement | null>(null);
 
 	// ─── Preview ─────────────────────────────────────────
-	// marked is safe to call on trusted author input. We run it client-side
-	// so the preview pane stays in sync with every keystroke — no network.
+	// Same sanitising renderer as the public site, so the preview shows
+	// what will be published and another author's raw HTML cannot run in
+	// the admin. Client-side, so it tracks every keystroke — no network.
 	const rendered = $derived.by(() => {
 		try {
-			return marked.parse(value ?? '', { async: false }) as string;
+			return renderMarkdown(value ?? '');
 		} catch {
 			return '';
 		}
@@ -180,7 +190,10 @@
 				surround('*', '*', m.cms_editor_ph_italic());
 				break;
 			case 'k':
+				// The editor owns ⌘K while the caret is here (insert link);
+				// stopPropagation keeps the global command palette closed.
 				e.preventDefault();
+				e.stopPropagation();
 				surround('[', '](https://)', m.cms_editor_ph_link());
 				break;
 		}
@@ -193,7 +206,11 @@
 	}
 </script>
 
-<div class="border border-input rounded-md bg-background overflow-hidden">
+<!-- focus-within ring: the textarea itself has no outline (it sits flush in
+     the pane), so the visible focus indicator lives on the frame. -->
+<div
+	class="border border-input rounded-md bg-card overflow-hidden focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-1"
+>
 	{#if draftAvailable}
 		<div
 			class="flex items-center justify-between gap-3 flex-wrap px-3 py-2 border-b border-border bg-amber-50 dark:bg-amber-950/30 text-sm"
@@ -231,86 +248,94 @@
 				type="button"
 				onclick={() => surround('**', '**', m.cms_editor_ph_bold())}
 				title="{m.cms_editor_btn_bold()} (⌘B)"
-				class="px-2 py-1 rounded hover:bg-muted text-sm font-bold"
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-bold"
 			>
-				B
+				<span aria-hidden="true">B</span>
+				<span class="sr-only">{m.cms_editor_btn_bold()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => surround('*', '*', m.cms_editor_ph_italic())}
 				title="{m.cms_editor_btn_italic()} (⌘I)"
-				class="px-2 py-1 rounded hover:bg-muted text-sm italic"
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring italic"
 			>
-				I
+				<span aria-hidden="true">I</span>
+				<span class="sr-only">{m.cms_editor_btn_italic()}</span>
 			</button>
 			<span class="mx-1 h-5 w-px bg-border"></span>
 			<button
 				type="button"
 				onclick={() => prefixLine('# ')}
 				title={m.cms_editor_btn_h1()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				H1
+				<span aria-hidden="true">H1</span>
+				<span class="sr-only">{m.cms_editor_btn_h1()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => prefixLine('## ')}
 				title={m.cms_editor_btn_h2()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				H2
+				<span aria-hidden="true">H2</span>
+				<span class="sr-only">{m.cms_editor_btn_h2()}</span>
 			</button>
 			<span class="mx-1 h-5 w-px bg-border"></span>
 			<button
 				type="button"
 				onclick={() => surround('[', '](https://)', m.cms_editor_ph_link())}
 				title="{m.cms_editor_btn_link()} (⌘K)"
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
-				aria-label={m.cms_editor_btn_link()}
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				🔗
+				<Link class="h-4 w-4" aria-hidden="true" />
+				<span class="sr-only">{m.cms_editor_btn_link()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => (pickerOpen = true)}
 				title={m.cms_editor_btn_image()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
-				aria-label={m.cms_editor_btn_image()}
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				🖼
+				<ImagePlus class="h-4 w-4" aria-hidden="true" />
+				<span class="sr-only">{m.cms_editor_btn_image()}</span>
 			</button>
 			<span class="mx-1 h-5 w-px bg-border"></span>
 			<button
 				type="button"
 				onclick={() => prefixLine('- ')}
 				title={m.cms_editor_btn_ul()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				• list
+				<span aria-hidden="true">• list</span>
+				<span class="sr-only">{m.cms_editor_btn_ul()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => prefixLine('1. ')}
 				title={m.cms_editor_btn_ol()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				1. list
+				<span aria-hidden="true">1. list</span>
+				<span class="sr-only">{m.cms_editor_btn_ol()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => surround('`', '`', 'code')}
 				title={m.cms_editor_btn_code()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm font-mono"
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono"
 			>
-				&lt;/&gt;
+				<span aria-hidden="true">&lt;/&gt;</span>
+				<span class="sr-only">{m.cms_editor_btn_code()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => prefixLine('> ')}
 				title={m.cms_editor_btn_quote()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				“ ”
+				<span aria-hidden="true">“ ”</span>
+				<span class="sr-only">{m.cms_editor_btn_quote()}</span>
 			</button>
 		</div>
 
@@ -319,14 +344,14 @@
 			<button
 				type="button"
 				onclick={() => (mode = 'write')}
-				class="px-2 py-1 {mode === 'write' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}"
+				class="min-h-9 px-2 py-1 {mode === 'write' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}"
 			>
 				{m.cms_editor_mode_write()}
 			</button>
 			<button
 				type="button"
 				onclick={() => (mode = 'split')}
-				class="px-2 py-1 border-x border-border {mode === 'split'
+				class="min-h-9 px-2 py-1 border-x border-border {mode === 'split'
 					? 'bg-primary text-primary-foreground'
 					: 'hover:bg-muted'}"
 			>
@@ -335,7 +360,7 @@
 			<button
 				type="button"
 				onclick={() => (mode = 'preview')}
-				class="px-2 py-1 {mode === 'preview'
+				class="min-h-9 px-2 py-1 {mode === 'preview'
 					? 'bg-primary text-primary-foreground'
 					: 'hover:bg-muted'}"
 			>
@@ -354,6 +379,8 @@
 				{required}
 				{rows}
 				{placeholder}
+				id={id ?? name}
+				aria-label={label}
 				onkeydown={onKeydown}
 				class="w-full px-3 py-2 bg-background text-sm font-mono resize-y focus:outline-none
 					{mode === 'split' ? 'border-r border-border' : ''}"
@@ -362,7 +389,7 @@
 
 		{#if mode !== 'write'}
 			<div
-				class="prose prose-sm max-w-none px-3 py-2 overflow-auto bg-muted/10"
+				class="prose prose-sm max-w-none dark:prose-invert px-3 py-2 overflow-auto bg-muted/10"
 				style="min-height: {rows * 1.5}rem;"
 			>
 				{#if (value ?? '').trim().length === 0}
@@ -370,7 +397,7 @@
 						{m.cms_editor_preview_empty()}
 					</p>
 				{:else}
-					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+					<!-- eslint-disable-next-line svelte/no-at-html-tags -- sanitised by renderMarkdown -->
 					{@html rendered}
 				{/if}
 			</div>

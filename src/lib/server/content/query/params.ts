@@ -43,6 +43,28 @@ const OPERATORS = new Set<string>([
   "$notNull",
 ]);
 
+/**
+ * Keys that would reach `Object.prototype` through a plain-object tree
+ * (`?populate=__proto__.x`, `?filters[__proto__][$eq]=1`). Writing
+ * through one polluted the prototype for the whole isolate, so every
+ * later query in it misbehaved. They are refused outright, and the trees
+ * built below are prototype-less as a second line of defence.
+ */
+const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function assertSafeKey(key: string, param: string): void {
+  if (RESERVED_KEYS.has(key)) {
+    throw new QueryError(`"${key}" is not allowed in ${param}`, "INVALID_KEY");
+  }
+}
+
+/**
+ * Highest `?page=` accepted. Deep OFFSETs are slow in SQLite anyway, and
+ * an unbounded value (`page=1e20`, `page=Infinity`) used to overflow the
+ * bound OFFSET and fail as a 500 instead of a 400.
+ */
+export const MAX_PAGE = 10_000;
+
 /** Guards against a pathological `?populate=a.b.c.d.e.f…` blowing the parser. */
 const MAX_PATH_SEGMENTS = 8;
 
@@ -60,9 +82,13 @@ export function parsePopulate(
   if (!trimmed) return undefined;
 
   // `populate=*` — every relation, one level. Matches Strapi.
-  if (trimmed === "*") return { "*": true };
+  if (trimmed === "*") {
+    const all: Record<string, PopulateSpec> = Object.create(null);
+    all["*"] = true;
+    return all;
+  }
 
-  const tree: Record<string, PopulateSpec> = {};
+  const tree: Record<string, PopulateSpec> = Object.create(null);
   for (const path of trimmed.split(",")) {
     const segments = path.trim().split(".").filter(Boolean);
     if (segments.length === 0) continue;
@@ -72,21 +98,26 @@ export function parsePopulate(
         "DEPTH_EXCEEDED",
       );
     }
+    for (const segment of segments) assertSafeKey(segment, "populate");
 
     let cursor = tree;
     segments.forEach((segment, i) => {
       const last = i === segments.length - 1;
       if (last) {
         // Don't clobber a branch already created by a sibling path.
-        if (cursor[segment] === undefined) cursor[segment] = true;
+        if (!Object.hasOwn(cursor, segment)) cursor[segment] = true;
         return;
       }
-      const existing = cursor[segment];
+      const existing = Object.hasOwn(cursor, segment)
+        ? cursor[segment]
+        : undefined;
       const node: PopulateNode =
         existing && typeof existing === "object" ? existing : {};
-      if (!node.populate) node.populate = {};
+      if (!Object.hasOwn(node, "populate") || !node.populate) {
+        node.populate = Object.create(null) as Record<string, PopulateSpec>;
+      }
       cursor[segment] = node;
-      cursor = node.populate;
+      cursor = node.populate!;
     });
   }
   return Object.keys(tree).length ? tree : undefined;
@@ -120,7 +151,7 @@ export function parseSort(raw: string | null): string[] | undefined {
  * `filters[id][$in]=a&filters[id][$in]=b` works as expected.
  */
 export function parseFilters(params: URLSearchParams): Filters | undefined {
-  const filters: Filters = {};
+  const filters: Filters = Object.create(null);
   let found = false;
 
   for (const [key, value] of params.entries()) {
@@ -135,6 +166,7 @@ export function parseFilters(params: URLSearchParams): Filters | undefined {
     }
 
     const [field, op] = path;
+    assertSafeKey(field, "filters");
     found = true;
 
     if (op === undefined) {
@@ -145,14 +177,16 @@ export function parseFilters(params: URLSearchParams): Filters | undefined {
       throw new QueryError(`Unknown operator "${op}"`, "UNKNOWN_OPERATOR");
     }
 
-    const existing = filters[field];
+    const existing = Object.hasOwn(filters, field) ? filters[field] : undefined;
     const bucket: Partial<Record<FilterOperator, unknown>> =
       existing && typeof existing === "object" && !Array.isArray(existing)
         ? (existing as Partial<Record<FilterOperator, unknown>>)
-        : {};
+        : Object.create(null);
 
     const operator = op as FilterOperator;
-    const prior = bucket[operator];
+    const prior = Object.hasOwn(bucket, operator)
+      ? bucket[operator]
+      : undefined;
     if (prior === undefined) {
       bucket[operator] = coerce(value);
     } else if (Array.isArray(prior)) {
@@ -204,6 +238,24 @@ function coerce(value: string): string | number | boolean | null {
   return value;
 }
 
+/**
+ * `?page=` → a 1-based page number. Missing, empty, zero or non-numeric
+ * values mean page 1 (as before); a finite value above {@link MAX_PAGE},
+ * or a non-finite one, is a 400.
+ */
+export function parsePage(raw: string | null): number {
+  if (!raw) return 1;
+  const n = Number(raw);
+  if (Number.isNaN(n) || n === 0) return 1;
+  if (!Number.isFinite(n) || n > MAX_PAGE) {
+    throw new QueryError(
+      `page must be an integer between 1 and ${MAX_PAGE}`,
+      "INVALID_PARAM",
+    );
+  }
+  return n;
+}
+
 /** Parse a full `FindQuery` off a request URL. */
 export function parseFindQuery(
   url: URL,
@@ -220,6 +272,6 @@ export function parseFindQuery(
     populate: parsePopulate(p.get("populate")),
     locale: p.get("locale") ?? undefined,
     limit: limitRaw ? Number(limitRaw) || defaults.limit : defaults.limit,
-    page: pageRaw ? Number(pageRaw) || 1 : 1,
+    page: parsePage(pageRaw),
   };
 }

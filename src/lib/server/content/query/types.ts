@@ -128,7 +128,9 @@ export class QueryError extends Error {
       | "UNKNOWN_OPERATOR"
       | "DEPTH_EXCEEDED"
       | "INVALID_LOCALE"
-      | "INVALID_SORT",
+      | "INVALID_SORT"
+      | "INVALID_KEY"
+      | "INVALID_PARAM",
   ) {
     super(message);
     this.name = "QueryError";

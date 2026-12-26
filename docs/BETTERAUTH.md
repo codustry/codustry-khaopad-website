@@ -32,7 +32,7 @@ export function createAuth(d1: D1Database, env: { BETTER_AUTH_SECRET, BETTER_AUT
     session: { expiresIn: 7d, updateAge: 1d },
     user: {
       additionalFields: {
-        role: { type: "string", defaultValue: "author", input: false },
+        role: { type: "string", defaultValue: "customer", input: false },
       },
     },
   });
@@ -42,7 +42,10 @@ export function createAuth(d1: D1Database, env: { BETTER_AUTH_SECRET, BETTER_AUT
 Key choices:
 
 - **Drizzle adapter over the Drizzle D1 instance** — Better Auth reads/writes through the same schema our content provider uses, so there's one source of truth in `src/lib/server/content/schema.ts`.
-- **`input: false` on `role`** — the field exists on the user row but can't be set via the public sign-up API. Role changes only happen server-side (our `promoteToSuperAdmin` helper).
+- **`input: false` on `role`** — the field exists on the user row but can't be set through any Better Auth endpoint.
+- **Least-privilege default.** Every user Better Auth creates starts as `customer` (a `databaseHooks.user.create` hook forces it, whatever endpoint caused the insert). Staff roles are granted only afterwards, by server code: the first-admin bootstrap (`claimFirstSuperAdmin`) and invitation accept (the invite's role).
+- **Client IP.** `advanced.ipAddress.ipAddressHeaders` is `["cf-connecting-ip"]`. Better Auth's default is the first `x-forwarded-for` entry, which a client can set freely on Cloudflare; that would give every request a fresh rate-limit bucket and a forged `sessions.ip_address`.
+- **Avatar rule.** The `user.create` / `user.update` hooks reject an `image` that is not blank or an `https://` URL (max 2048 chars), so `/update-user` and the OTP sign-in obey the same rule as the profile page.
 - **`createAuth` is a factory, not a singleton** — because `env.DB` only exists at request time in Workers. We rebuild it per request. It's cheap (no DB connection, just wiring).
 
 ### 2. HTTP handler — `src/routes/api/auth/[...all]/+server.ts`
@@ -63,7 +66,8 @@ export const POST = handleAuth;
 The `[...all]` catchall means **every** URL under `/api/auth/` hits this handler. Better Auth routes internally:
 
 - `POST /api/auth/sign-in/email` — used by our login page
-- `POST /api/auth/sign-up/email` — used by `/signup`'s server action (via `auth.api.signUpEmail`, not HTTP)
+- `POST /api/auth/sign-up/*` — **refused with 403** by `guardedAuthHandler`. Public self-registration is closed; `/admin/signup` and `/admin/invite/[token]` create accounts in-process with `auth.api.signUpEmail`, which never goes through the HTTP handler. Customers get accounts from the email-OTP sign-in.
+- `POST /api/auth/sign-in/email-otp`, `/email-otp/*` — the customer flow. Staff accounts (author and above) are refused here (same error as a wrong code) and are never mailed a code: staff always sign in with their password.
 - `GET /api/auth/get-session` — used by `getSession()` below
 - plus `/sign-out`, `/reset-password`, OAuth routes (dormant), etc.
 
@@ -121,10 +125,10 @@ Sign-up is normally the wrong thing to expose on an admin panel. We expose it **
 ```ts
 // src/lib/server/auth/bootstrap.ts
 export async function hasAnySuperAdmin(d1: D1Database): Promise<boolean> { ... }
-export async function promoteToSuperAdmin(d1, userId): Promise<void> { ... }
+export async function claimFirstSuperAdmin(d1, userId): Promise<boolean> { ... }
 ```
 
-`/signup`'s load function 403s if any super_admin already exists. The action calls `auth.api.signUpEmail()` (which creates the user with the default `author` role), then immediately promotes them. After the first account, the route is locked forever. Login shows a "No admin exists yet" banner when `hasAnySuperAdmin()` returns false, so a fresh clone is self-guiding.
+`/signup`'s load function 403s if any super_admin already exists. The action calls `auth.api.signUpEmail()` (which creates the user as `customer`), then promotes them with `claimFirstSuperAdmin()`: a single conditional `UPDATE … WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'super_admin')`. If several first sign-ups race, exactly one wins; the others' new accounts are deleted and they get a 403. After the first account, the route is locked forever. Login shows a "No admin exists yet" banner when `hasAnySuperAdmin()` returns false, so a fresh clone is self-guiding.
 
 ## Request flow — logging in
 

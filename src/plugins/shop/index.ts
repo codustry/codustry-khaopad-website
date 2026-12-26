@@ -27,11 +27,20 @@
  * up a placeholder route so the sidebar entry doesn't 404. The real
  * shop tables + admin CRUD land in follow-up sub-PRs.
  */
-import { ShoppingCart, Package, Boxes, Ticket, BarChart3 } from "lucide-svelte";
+import {
+  ShoppingCart,
+  Package,
+  Boxes,
+  Ticket,
+  Wallet,
+  ReceiptText,
+  BarChart3,
+  Megaphone,
+} from "@lucide/svelte";
 import { defineKhaopadPlugin } from "$lib/plugins/types";
 import {
   registerNavGroup,
-  registerNavItem,
+  shopGroupOrder,
 } from "$lib/components/admin/sidebar-nav";
 import * as m from "$lib/paraglide/messages";
 import { registerWebhookEvent } from "$lib/plugins/webhook-events";
@@ -55,6 +64,12 @@ registerWebhookEvent("order.fulfilled");
 registerWebhookEvent("order.delivered");
 registerWebhookEvent("order.cancelled");
 registerWebhookEvent("order.refunded");
+// Promotions v2 (0071): uses of connector-managed codes, and local
+// pauses of connector-managed promotions.
+registerWebhookEvent("discount.reserved");
+registerWebhookEvent("discount.redeemed");
+registerWebhookEvent("discount.released");
+registerWebhookEvent("discount.updated");
 
 // Module-load registration — runs before the first render in both
 // client and server bundles. See docs/plugin-authoring.md.
@@ -64,47 +79,69 @@ registerNavGroup({
   // it the /admin/reviews item the reviews plugin appends here. That is
   // correct: reviews are reviews OF shop products.
   id: "shop",
-  title: () => "Shop",
+  title: m.nav_shop,
+  // Between the core Content (20) and Site (40) groups, rather than the
+  // plugin default (1000) below them: on a store, selling is a primary
+  // task. A function call, not a constant, for TDZ safety.
+  order: shopGroupOrder(),
   items: [
     {
+      href: "/admin/shop/orders",
+      label: m.shop_admin_orders,
+      icon: ShoppingCart,
+      roles: ["super_admin", "admin"],
+    },
+    {
       href: "/admin/shop/products",
-      label: () => "Products",
+      label: m.shop_admin_products,
       icon: Package,
       roles: ["super_admin", "admin", "editor"],
     },
     {
       href: "/admin/shop/collections",
-      label: () => "Collections",
+      label: m.shop_admin_collections,
       icon: Boxes,
       roles: ["super_admin", "admin", "editor"],
     },
     {
-      href: "/admin/shop/orders",
-      label: () => "Orders",
-      icon: ShoppingCart,
-      roles: ["super_admin", "admin"],
-    },
-    {
       href: "/admin/shop/discounts",
-      label: () => "Discounts",
+      label: m.shop_report_discounts,
       icon: Ticket,
       roles: ["super_admin", "admin"],
     },
+    {
+      // PR 4: direct PromptPay (merchant ID, account name, hold).
+      href: "/admin/shop/payments",
+      label: m.shop_admin_payments,
+      icon: Wallet,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // PR 5: transfer slips waiting for staff review.
+      href: "/admin/shop/payments/slips",
+      label: m.shop_slips_nav,
+      icon: ReceiptText,
+      roles: ["super_admin", "admin"],
+    },
+    {
+      // D5: the finance report. It used to sit in the core "main" group
+      // beside the dashboard; the redesigned nav puts it with the rest of
+      // the store. Hiding the shop group hides it too.
+      href: "/admin/reports",
+      label: m.shop_report_title,
+      icon: BarChart3,
+      roles: ["super_admin", "admin"],
+      plugin: "shop",
+    },
+    {
+      // Revenue by channel / campaign / discount code (0053 attribution).
+      href: "/admin/reports/marketing",
+      label: m.shop_mkt_title,
+      icon: Megaphone,
+      roles: ["super_admin", "admin"],
+      plugin: "shop",
+    },
   ],
-});
-
-// D5: finance report lives in the MAIN group beside the dashboard (it
-// reports on the whole store, not just the shop plugin's admin CRUD).
-// registerNavItem appends after the core "main" items and is idempotent
-// on href, so repeated plugin boots are safe.
-registerNavItem("main", {
-  href: "/admin/reports",
-  label: m.shop_report_title,
-  icon: BarChart3,
-  roles: ["super_admin", "admin"],
-  // #193: this item lives in a CORE group, so hiding the "shop" group
-  // would not hide it. Tagging the owner is what gates it.
-  plugin: "shop",
 });
 
 export default defineKhaopadPlugin({

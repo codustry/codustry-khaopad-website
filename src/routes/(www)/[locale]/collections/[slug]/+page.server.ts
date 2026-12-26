@@ -14,9 +14,17 @@
 import { error } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
-import { marked } from "marked";
+import { renderMarkdown } from "$lib/markdown";
 import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
-import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
+import * as m from "$lib/paraglide/messages";
+import {
+  breadcrumbJsonLd,
+  canonicalUrl,
+  resolveOrigin,
+  type PageSeo,
+} from "$lib/seo";
+import { metaDescriptionFromMarkdown } from "$lib/seo/text";
+import { applyTitleTemplate } from "$lib/seo/title-template";
 import type { Locale } from "$lib/server/content/types";
 import {
   shopCollectionLocalizations,
@@ -36,7 +44,12 @@ import {
 import { loadBrowseProducts } from "$lib/server/shop/browse";
 import type { PageServerLoad } from "./$types";
 
-export const load: PageServerLoad = async ({ params, url, platform }) => {
+export const load: PageServerLoad = async ({
+  params,
+  url,
+  platform,
+  locals,
+}) => {
   const locale = toLocale(params.locale);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
@@ -105,12 +118,12 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
   }
 
   const descriptionHtml = localization.descriptionMarkdown
-    ? await marked.parse(localization.descriptionMarkdown, { async: true })
+    ? renderMarkdown(localization.descriptionMarkdown)
     : null;
 
   const jsonLd = buildCollectionJsonLd({
-    siteOrigin: origin,
-    slug: collection.slug,
+    canonicalUrl: canonical,
+    productUrl: (slug) => canonicalUrl(origin, `/${locale}/products/${slug}`),
     title: localization.title,
     description: localization.descriptionMarkdown,
     productSlugs: filtered.map((p) => p.slug),
@@ -139,13 +152,45 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
     (k) => !KNOWN_NON_FACET_PARAMS.has(k),
   );
 
+  // Search listing: per-locale override (0051) → legacy collection-level
+  // override (English only) → title / plain-text description, then the site title
+  // template. Same rules as the product page.
+  const settings = await locals.content.getSettings().catch(() => null);
+  const siteName = settings?.siteName ?? "Khao Pad";
+  // Legacy collection-level override = the English one (see 0051).
+  const legacy = localization.locale === "en" ? collection : null;
+  const seoTitle =
+    localization.seoTitle?.trim() ||
+    legacy?.seoTitle?.trim() ||
+    localization.title;
   const seo: PageSeo = {
-    title: collection.seoTitle ?? localization.title,
+    title: applyTitleTemplate(seoTitle, {
+      template: settings?.seoTitleTemplate,
+      siteName,
+    }),
     description:
-      collection.seoDescription ??
-      (localization.descriptionMarkdown
-        ? localization.descriptionMarkdown.slice(0, 200)
-        : undefined),
+      localization.seoDescription?.trim() ||
+      legacy?.seoDescription?.trim() ||
+      metaDescriptionFromMarkdown(
+        localization.descriptionMarkdown,
+        localization.locale,
+      ),
+    image: collection.featuredMediaId
+      ? `${origin}/api/media/${collection.featuredMediaId}`
+      : undefined,
+    jsonLd: [
+      breadcrumbJsonLd([
+        {
+          name: m.nav_home({}, { locale }),
+          url: canonicalUrl(origin, `/${locale}`),
+        },
+        {
+          name: m.shop_browse_collections({}, { locale }),
+          url: canonicalUrl(origin, `/${locale}/collections`),
+        },
+        { name: localization.title, url: canonical },
+      ]),
+    ],
     canonical,
     locale,
     alternates,

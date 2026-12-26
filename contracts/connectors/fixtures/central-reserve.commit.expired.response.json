@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "reservation_expired",
+    "message": "The reservation lapsed before commit."
+  }
+}

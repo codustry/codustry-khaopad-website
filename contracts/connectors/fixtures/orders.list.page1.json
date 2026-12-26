@@ -1,0 +1,232 @@
+{
+  "data": [
+    {
+      "id": "ord_Vb3k9QzP1",
+      "order_number": "KHP-2026-00042",
+      "channel": "online_store",
+      "origin_connector": null,
+      "external_source": null,
+      "external_id": null,
+      "currency": "THB",
+      "email": "buyer@example.com",
+      "customer": {
+        "name": "สมชาย ใจดี",
+        "phone": "+66812345678",
+        "user_id": "usr_19dk"
+      },
+      "financial_status": "paid",
+      "fulfillment_status": "unfulfilled",
+      "return_status": null,
+      "tax_mode": "inclusive",
+      "amounts": {
+        "subtotal_satang": 219000,
+        "discount_satang": 21900,
+        "shipping_satang": 5000,
+        "tax_satang": 0,
+        "tax_included_satang": 13221,
+        "total_satang": 202100,
+        "refunded_satang": 0,
+        "net_paid_satang": 202100,
+        "paid_satang": 202100,
+        "unapplied_satang": 0,
+        "cod_fee_satang": 0
+      },
+      "discount": {
+        "code": "XMAS10",
+        "kind": "percentage",
+        "value": 10
+      },
+      "attribution": null,
+      "lines": [
+        {
+          "id": "oli_1",
+          "sku": "BT-TEE-M-BLK",
+          "variant_id": "var_a1",
+          "title": "Bactrack tee — M / Black",
+          "quantity": 2,
+          "unit_price_satang": 45000,
+          "line_subtotal_satang": 90000,
+          "discount_allocated_satang": 9000,
+          "line_tax_satang": 5299,
+          "taxable": true,
+          "requires_shipping": true
+        },
+        {
+          "id": "oli_2",
+          "sku": "BT-JKT-L",
+          "variant_id": "var_b7",
+          "title": "Trail jacket — L",
+          "quantity": 1,
+          "unit_price_satang": 129000,
+          "line_subtotal_satang": 129000,
+          "discount_allocated_satang": 12900,
+          "line_tax_satang": 7595,
+          "taxable": true,
+          "requires_shipping": true
+        }
+      ],
+      "tax_lines": [
+        {
+          "name": "VAT",
+          "rate_bps": 700,
+          "amount_satang": 13221,
+          "inclusive": true
+        }
+      ],
+      "shipping": {
+        "method": "Kerry Express",
+        "amount_satang": 5000,
+        "address": {
+          "name": "สมชาย ใจดี",
+          "line1": "99/1 ถ.สุขุมวิท",
+          "line2": null,
+          "district": "คลองเตย",
+          "province": "กรุงเทพมหานคร",
+          "postal_code": "10110",
+          "country": "TH",
+          "phone": "+66812345678"
+        },
+        "tax_satang": 327
+      },
+      "billing_address": null,
+      "tax_invoice_request": null,
+      "payment": {
+        "provider": "beam",
+        "charge_id": "chg_test_77f1",
+        "method": "promptpay",
+        "paid_at": "2026-12-25T04:12:09Z"
+      },
+      "payments": [
+        {
+          "id": "ptx_Lp1n0",
+          "kind": "charge",
+          "provider": "beam",
+          "method": "promptpay",
+          "status": "succeeded",
+          "amount_satang": 202100,
+          "currency": "THB",
+          "fee_satang": null,
+          "provider_charge_id": "chg_test_77f1",
+          "reference": "KHP-2026-00042",
+          "settlement_ref": null,
+          "captured_at": "2026-12-25T04:12:09Z",
+          "created_at": "2026-12-25T04:10:00Z",
+          "resolved_at": null
+        }
+      ],
+      "fulfillments": [],
+      "refunds": [],
+      "created_at": "2026-12-25T04:10:00Z",
+      "updated_at": "2026-12-25T04:12:09Z",
+      "paid_at": "2026-12-25T04:12:09Z",
+      "fulfilled_at": null,
+      "delivered_at": null,
+      "cancelled_at": null,
+      "refunded_at": null
+    },
+    {
+      "id": "ord_Pq1x5",
+      "order_number": "KHP-2026-00044",
+      "channel": "online_store",
+      "origin_connector": null,
+      "external_source": null,
+      "external_id": null,
+      "currency": "THB",
+      "email": "buyer@example.com",
+      "customer": {
+        "name": "สมชาย ใจดี",
+        "phone": "+66812345678",
+        "user_id": "usr_19dk"
+      },
+      "financial_status": "cancelled",
+      "fulfillment_status": "unfulfilled",
+      "return_status": null,
+      "tax_mode": "inclusive",
+      "amounts": {
+        "subtotal_satang": 219000,
+        "discount_satang": 21900,
+        "shipping_satang": 5000,
+        "tax_satang": 0,
+        "tax_included_satang": 13221,
+        "total_satang": 202100,
+        "refunded_satang": 0,
+        "net_paid_satang": 0,
+        "paid_satang": 0,
+        "unapplied_satang": 0,
+        "cod_fee_satang": 0
+      },
+      "discount": {
+        "code": "XMAS10",
+        "kind": "percentage",
+        "value": 10
+      },
+      "attribution": null,
+      "lines": [
+        {
+          "id": "oli_1",
+          "sku": "BT-TEE-M-BLK",
+          "variant_id": "var_a1",
+          "title": "Bactrack tee — M / Black",
+          "quantity": 2,
+          "unit_price_satang": 45000,
+          "line_subtotal_satang": 90000,
+          "discount_allocated_satang": 9000,
+          "line_tax_satang": 5299,
+          "taxable": true,
+          "requires_shipping": true
+        },
+        {
+          "id": "oli_2",
+          "sku": "BT-JKT-L",
+          "variant_id": "var_b7",
+          "title": "Trail jacket — L",
+          "quantity": 1,
+          "unit_price_satang": 129000,
+          "line_subtotal_satang": 129000,
+          "discount_allocated_satang": 12900,
+          "line_tax_satang": 7595,
+          "taxable": true,
+          "requires_shipping": true
+        }
+      ],
+      "tax_lines": [
+        {
+          "name": "VAT",
+          "rate_bps": 700,
+          "amount_satang": 13221,
+          "inclusive": true
+        }
+      ],
+      "shipping": {
+        "method": "Kerry Express",
+        "amount_satang": 5000,
+        "address": {
+          "name": "สมชาย ใจดี",
+          "line1": "99/1 ถ.สุขุมวิท",
+          "line2": null,
+          "district": "คลองเตย",
+          "province": "กรุงเทพมหานคร",
+          "postal_code": "10110",
+          "country": "TH",
+          "phone": "+66812345678"
+        },
+        "tax_satang": 327
+      },
+      "billing_address": null,
+      "tax_invoice_request": null,
+      "payment": null,
+      "payments": [],
+      "fulfillments": [],
+      "refunds": [],
+      "created_at": "2026-12-25T04:10:00Z",
+      "updated_at": "2026-12-25T05:00:00Z",
+      "paid_at": null,
+      "fulfilled_at": null,
+      "delivered_at": null,
+      "cancelled_at": "2026-12-25T05:00:00Z",
+      "refunded_at": null
+    }
+  ],
+  "has_more": true,
+  "next_cursor": "eyJ1IjoiMjAyNi0xMi0yNVQwNTowMDowMFoiLCJpIjoib3JkX1BxMXg1In0"
+}

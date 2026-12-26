@@ -11,9 +11,10 @@ import type { BetterAuthOptions } from "better-auth";
  * slowed, and a legitimate CGNAT-shared IP is only ever throttled inside
  * one hot isolate.
  *
- * This adapter implements Better Auth 1.6's `rateLimit.customStorage`
- * hook ({ get, set } — see BetterAuthRateLimitStorage in
- * @better-auth/core) on top of a Workers KV namespace.
+ * This adapter implements Better Auth 1.7's `rateLimit.customStorage`
+ * hook (`consume(key, { window, max })` — see BetterAuthRateLimitStorage
+ * in @better-auth/core) on top of a Workers KV namespace. Better Auth 1.7
+ * dropped the older separate `{ get, set }` shape.
  *
  * ## Why `customStorage` and not `secondaryStorage`
  *
@@ -48,9 +49,14 @@ import type { BetterAuthOptions } from "better-auth";
  * Entries are stored with a fixed 120s TTL — comfortably above both KV's
  * 60s minimum and the longest built-in window (60s for OTP send /
  * password reset; 10s for sign-in / change-password). A stale entry that
- * outlives its window is harmless: the limiter resets `count` whenever
- * `now - lastRequest > window`, so TTL only bounds storage, never
- * correctness.
+ * outlives its window is harmless: `consume` starts a fresh window
+ * whenever `now - windowStart >= window`, so TTL only bounds storage,
+ * never correctness.
+ *
+ * KV has no compare-and-swap, so read-then-write inside `consume` is not
+ * atomic: concurrent requests in the same second can each see the old
+ * count. That matches the "approximate on purpose" trade above; the
+ * AUTH_RATE_LIMITER binding (rate-limit-guard.ts) is the hard backstop.
  *
  * ## Failure mode
  *
@@ -63,8 +69,12 @@ type RateLimitStorage = NonNullable<
   NonNullable<BetterAuthOptions["rateLimit"]>["customStorage"]
 >;
 
-/** Awaited element type of storage.get — { key, count, lastRequest }. */
-type RateLimitEntry = NonNullable<Awaited<ReturnType<RateLimitStorage["get"]>>>;
+/** What we persist per key: request count inside the current window. */
+interface RateLimitEntry {
+  count: number;
+  /** Epoch ms at which the current window started. */
+  windowStart: number;
+}
 
 /**
  * Namespaced prefix inside CONTENT_CACHE. Pinned by tests — changing it
@@ -108,38 +118,65 @@ export interface RateLimitKV {
   ): Promise<void>;
 }
 
+function parseEntry(raw: string | null): RateLimitEntry | null {
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as Partial<RateLimitEntry> | null;
+  // Defensive shape check — a corrupt entry must not throttle or 500.
+  if (
+    typeof parsed?.count !== "number" ||
+    typeof parsed?.windowStart !== "number"
+  ) {
+    return null;
+  }
+  return parsed as RateLimitEntry;
+}
+
 /**
  * Build a Better Auth `rateLimit.customStorage` backed by Workers KV.
+ *
+ * `now` is injectable for tests; production uses the wall clock.
  */
-export function createKvRateLimitStorage(kv: RateLimitKV): RateLimitStorage {
+export function createKvRateLimitStorage(
+  kv: RateLimitKV,
+  now: () => number = Date.now,
+): RateLimitStorage {
   return {
-    async get(key) {
+    async consume(key, rule) {
+      const kvKey = AUTH_RATE_LIMIT_KEY_PREFIX + key;
+      const windowMs = rule.window * 1000;
+      const t = now();
+
+      let entry: RateLimitEntry | null;
       try {
-        const raw = await kv.get(AUTH_RATE_LIMIT_KEY_PREFIX + key);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw) as RateLimitEntry;
-        // Defensive shape check — a corrupt entry must not throttle or 500.
-        if (
-          typeof parsed?.count !== "number" ||
-          typeof parsed?.lastRequest !== "number"
-        ) {
-          return null;
-        }
-        return parsed;
+        entry = parseEntry(await kv.get(kvKey));
       } catch (error) {
         logKvErrorOnce("get", error);
-        return null; // fail-open: no data means no throttle
+        // fail-open: no data means no throttle
+        return { allowed: true, retryAfter: null };
       }
-    },
-    async set(key, value) {
+
+      let next: RateLimitEntry;
+      if (!entry || t - entry.windowStart >= windowMs) {
+        next = { count: 1, windowStart: t };
+      } else if (entry.count >= rule.max) {
+        const retryAfter = Math.max(
+          1,
+          Math.ceil((entry.windowStart + windowMs - t) / 1000),
+        );
+        return { allowed: false, retryAfter };
+      } else {
+        next = { count: entry.count + 1, windowStart: entry.windowStart };
+      }
+
       try {
-        await kv.put(AUTH_RATE_LIMIT_KEY_PREFIX + key, JSON.stringify(value), {
+        await kv.put(kvKey, JSON.stringify(next), {
           expirationTtl: AUTH_RATE_LIMIT_TTL_SECONDS,
         });
       } catch (error) {
         logKvErrorOnce("put", error);
         // Swallow: losing one counter update degrades the limiter, not auth.
       }
+      return { allowed: true, retryAfter: null };
     },
   };
 }

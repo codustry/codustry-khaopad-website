@@ -8,7 +8,13 @@
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import type { PageData } from './$types';
 
-	let { data, form }: { data: PageData; form: { error?: string } | null } = $props();
+	let {
+		data,
+		form,
+	}: {
+		data: PageData;
+		form: { error?: string; consentSaved?: boolean; withdrawn?: boolean } | null;
+	} = $props();
 
 	// ─── OTP sign-in (two steps) ───────────────────────────
 	let email = $state('');
@@ -320,6 +326,56 @@
 						<Button type="submit" size="sm">{m.account_address_save()}</Button>
 					</div>
 				</form>
+			{/if}
+		</section>
+
+		<!-- Privacy and marketing (PDPA consent v2) -->
+		<section class="mt-10" aria-labelledby="account-privacy-title">
+			<h2 id="account-privacy-title" class="mb-1 text-lg font-medium">
+				{m.account_privacy_title()}
+			</h2>
+			<p class="mb-4 text-sm text-muted-foreground">{m.account_privacy_help()}</p>
+			<form
+				method="POST"
+				action="?/marketingConsent"
+				use:enhance={() =>
+					async ({ update }) => {
+						await update({ reset: false });
+					}}
+				class="space-y-3 rounded-lg border border-border p-4"
+			>
+				{#each [{ name: 'email', label: m.account_marketing_email(), checked: data.account.marketing.email }, { name: 'line', label: m.account_marketing_line(), checked: data.account.marketing.line }, { name: 'sms', label: m.account_marketing_sms(), checked: data.account.marketing.sms }] as channel (channel.name)}
+					<label class="flex items-center gap-2 text-sm">
+						<input
+							type="checkbox"
+							name={channel.name}
+							checked={channel.checked}
+							class="h-4 w-4 rounded border-input accent-primary"
+						/>
+						{channel.label}
+					</label>
+				{/each}
+				<div class="flex flex-wrap items-center gap-3 pt-1">
+					<Button type="submit" size="sm">{m.account_marketing_save()}</Button>
+					{#if form?.consentSaved}
+						<span class="text-sm text-muted-foreground" role="status"
+							>{m.account_marketing_saved()}</span
+						>
+					{/if}
+				</div>
+			</form>
+			<div class="mt-4 flex flex-wrap items-center gap-3">
+				<Button type="button" variant="outline" size="sm" data-consent-manage="account">
+					{m.account_cookie_settings()}
+				</Button>
+				<!-- No enhance: a full reload lets the layout re-read the rewritten consent cookie. -->
+				<form method="POST" action="?/withdrawAll">
+					<Button type="submit" variant="outline" size="sm">{m.account_withdraw_all()}</Button>
+				</form>
+			</div>
+			<p class="mt-2 text-xs text-muted-foreground">{m.account_withdraw_all_help()}</p>
+			{#if form?.withdrawn}
+				<p class="mt-2 text-sm text-muted-foreground" role="status">{m.account_withdrawn()}</p>
 			{/if}
 		</section>
 	{/if}

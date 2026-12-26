@@ -18,7 +18,7 @@ import {
  * Behavioural assertions on the pure gate; STRUCTURAL assertions on the
  * wiring, following the precedent in `sidebar-nav.node.test.ts`:
  * importing the plugin manifests or the nav registry would drag
- * `lucide-svelte` (Svelte-aware resolution) into unit tests, and
+ * `@lucide/svelte` (Svelte-aware resolution) into unit tests, and
  * vitest's module ordering does not reproduce the production bundle
  * anyway.
  */
@@ -34,6 +34,12 @@ describe("the gate itself", () => {
     expect(isPluginEnabled("shop", [])).toBe(false);
   });
 
+  it("keeps the hello demo out of a fresh install's admin", () => {
+    expect(isPluginEnabled("hello", undefined)).toBe(false);
+    expect(isPluginEnabled("hello", [])).toBe(false);
+    expect(isPluginEnabled("hello", ["hello"])).toBe(true);
+  });
+
   it("enables an optional plugin only when its slug is in the set", () => {
     expect(isPluginEnabled("shop", ["shop"])).toBe(true);
     expect(isPluginEnabled("shop", ["careers"])).toBe(false);
@@ -42,13 +48,13 @@ describe("the gate itself", () => {
   it("leaves NON-optional plugins always active", () => {
     // The gate speaks only about optional slugs, so callers can ask
     // about any slug without checking first.
-    expect(isPluginEnabled("hello", [])).toBe(true);
+    expect(isPluginEnabled("reviews", undefined)).toBe(true);
     expect(isPluginEnabled("reviews", [])).toBe(true);
     expect(isPluginEnabled("careers", undefined)).toBe(true);
   });
 
-  it("lists shop as the optional plugin in this build", () => {
-    expect([...OPTIONAL_PLUGIN_SLUGS]).toEqual(["shop"]);
+  it("lists shop and the hello demo as the optional plugins in this build", () => {
+    expect([...OPTIONAL_PLUGIN_SLUGS]).toEqual(["shop", "hello"]);
   });
 
   it("stores the set under a stable settings key", () => {
@@ -89,7 +95,7 @@ describe("the manifest declares optionality (not a downstream sidebar edit)", ()
 
   it("keeps OPTIONAL_PLUGIN_SLUGS in sync with the manifests", () => {
     // The slug list is a hand-maintained mirror (it must stay free of
-    // lucide-svelte imports). This is the pin that keeps it honest.
+    // @lucide/svelte imports). This is the pin that keeps it honest.
     const optionalManifests = ["shop", "hello", "reviews", "careers"].filter(
       (slug) => /optional:\s*true/.test(read(`../../plugins/${slug}/index.ts`)),
     );
@@ -97,7 +103,7 @@ describe("the manifest declares optionality (not a downstream sidebar edit)", ()
   });
 
   it("does NOT mark core-adjacent plugins optional", () => {
-    for (const slug of ["hello", "reviews", "careers"]) {
+    for (const slug of ["reviews", "careers"]) {
       expect(read(`../../plugins/${slug}/index.ts`)).not.toMatch(
         /optional:\s*true/,
       );
@@ -143,11 +149,15 @@ describe("nav registration is gated at RENDER, not at registration", () => {
 describe("the shop's /admin/reports item is gated too", () => {
   const shopIndex = read("../../plugins/shop/index.ts");
 
-  it("tags the owning plugin on the item in the CORE 'main' group", () => {
-    // Hiding the "shop" GROUP does not hide an item registered into a
-    // core group, so the item carries its own owner.
-    const block = shopIndex.slice(shopIndex.indexOf('registerNavItem("main"'));
-    expect(block).toContain('"/admin/reports"');
-    expect(block.slice(0, block.indexOf("});"))).toMatch(/plugin:\s*"shop"/);
+  it("lives in the shop group and still tags its owning plugin", () => {
+    // The redesigned nav (admin redesign PR1) moved Reports from the core
+    // "main" group into the shop group, so hiding the group hides it.
+    // The item keeps its own owner tag as well: if it is ever moved back
+    // into a core group, hiding the "shop" GROUP would not hide it.
+    const block = shopIndex.slice(shopIndex.indexOf('href: "/admin/reports"'));
+    expect(shopIndex.indexOf('href: "/admin/reports"')).toBeGreaterThan(
+      shopIndex.indexOf('id: "shop"'),
+    );
+    expect(block.slice(0, block.indexOf("}"))).toMatch(/plugin:\s*"shop"/);
   });
 });

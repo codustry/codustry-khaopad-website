@@ -7,10 +7,11 @@
 	 * point: a content type added by inserting registry rows gets a
 	 * working editor with no new code.
 	 */
+	import * as m from '$lib/paraglide/messages';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { Save, History, Trash2 } from 'lucide-svelte';
+	import { Save, History, Trash2 } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
 	import RegistryField from '$lib/components/admin/registry/RegistryField.svelte';
@@ -80,6 +81,10 @@
 	{/if}
 {/snippet}
 
+<svelte:head>
+	<title>{data.isNew ? 'New entry' : (data.entry?.slug ?? 'Entry')} — {c.apiId} — {m.cms_app_name()}</title>
+</svelte:head>
+
 <PageShell width="form">
 	<PageHeader
 		title={data.isNew ? 'New entry' : (data.entry?.slug ?? 'Entry')}
@@ -103,7 +108,7 @@
 		</div>
 	{/if}
 	{#if form?.error}
-		<div
+		<div role="alert"
 			class="mb-6 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
 		>
 			{form.error}

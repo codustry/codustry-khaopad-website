@@ -1,14 +1,20 @@
+import { background } from "$lib/server/background";
 import { error, json } from "@sveltejs/kit";
 import {
   HONEYPOT_FIELD,
   RATE_LIMIT_MAX_PER_WINDOW,
   RATE_LIMIT_WINDOW_SECONDS,
-  hashIp,
+  requestIpHash,
 } from "$lib/server/forms";
+import { isValidEmail } from "$lib/email";
 import { logAudit } from "$lib/server/audit";
 import { commentsAllowedForArticle } from "$lib/server/comments";
-import { track, buildEventContext } from "$lib/server/analytics/track";
-import { ensureCartSession } from "$plugins/shop/cart-cookie";
+import {
+  ANONYMOUS_SESSION_ID,
+  buildEventContext,
+  track,
+} from "$lib/server/analytics/track";
+import { readCartSession } from "$plugins/shop/cart-cookie";
 import type { RequestHandler } from "./$types";
 
 const MAX_NAME = 80;
@@ -60,7 +66,7 @@ export const POST: RequestHandler = async ({
 
   if (!articleId) throw error(400, "Missing article id.");
   if (!authorName) throw error(400, "Name is required.");
-  if (!authorEmail || !/.+@.+\..+/.test(authorEmail)) {
+  if (!authorEmail || !isValidEmail(authorEmail)) {
     throw error(400, "A valid email is required.");
   }
   if (!body) throw error(400, "Comment body is required.");
@@ -80,32 +86,29 @@ export const POST: RequestHandler = async ({
     throw error(410, "Comments are disabled for this article.");
   }
 
-  // Per-IP-hash rate limit. Same threshold as v2.0a (3 / minute).
-  let ipHash: string | undefined;
-  try {
-    const ip = getClientAddress();
-    if (ip) ipHash = await hashIp(ip);
-  } catch {
-    // ignore — getClientAddress may throw in dev preview
-  }
-  if (ipHash) {
-    const recent = await locals.content.countRecentComments(
-      article.id,
+  // Per-IP-hash rate limit. Same threshold as v2.0a (3 / minute). The
+  // count and the insert are one statement, so a parallel burst cannot
+  // all pass the check before any of them writes.
+  const ipHash = await requestIpHash(
+    getClientAddress,
+    platform?.env?.BETTER_AUTH_SECRET,
+  );
+  const comment = await locals.content.createCommentWithinLimit(
+    {
+      articleId: article.id,
+      authorName,
+      authorEmail,
+      body,
       ipHash,
-      RATE_LIMIT_WINDOW_SECONDS,
-    );
-    if (recent >= RATE_LIMIT_MAX_PER_WINDOW) {
-      throw error(429, "Too many comments. Try again in a minute.");
-    }
+    },
+    {
+      max: RATE_LIMIT_MAX_PER_WINDOW,
+      windowSeconds: RATE_LIMIT_WINDOW_SECONDS,
+    },
+  );
+  if (!comment) {
+    throw error(429, "Too many comments. Try again in a minute.");
   }
-
-  const comment = await locals.content.createComment({
-    articleId: article.id,
-    authorName,
-    authorEmail,
-    body,
-    ipHash,
-  });
 
   if (platform?.env?.DB) {
     await logAudit(
@@ -117,18 +120,22 @@ export const POST: RequestHandler = async ({
       { articleId: article.id, slug: article.slug },
     );
     // Fire comment_submit analytics event — feeds the per-article
-    // engagement metrics.
-    const sessionId = ensureCartSession(cookies);
-    void track(
-      platform.env.DB,
-      "comment_submit",
-      { articleId: article.id },
-      buildEventContext({
-        url,
-        request,
-        sessionId,
-        userId: locals.user?.id ?? null,
-      }),
+    // engagement metrics. Reads the cart cookie as the visitor id but
+    // never mints one: a comment is no reason to set a tracking cookie.
+    const sessionId = readCartSession(cookies) ?? ANONYMOUS_SESSION_ID;
+    background(
+      platform,
+      track(
+        platform.env.DB,
+        "comment_submit",
+        { articleId: article.id },
+        buildEventContext({
+          url,
+          request,
+          sessionId,
+          userId: locals.user?.id ?? null,
+        }),
+      ),
     );
   }
 

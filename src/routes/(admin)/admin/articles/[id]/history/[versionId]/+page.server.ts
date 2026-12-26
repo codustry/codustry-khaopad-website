@@ -1,11 +1,12 @@
 import { error, fail, redirect } from "@sveltejs/kit";
+import { requireAuthor } from "$lib/server/auth/require";
 import { canEditArticle } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
 import { diffLines } from "$lib/server/content/diff";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, params }) => {
-  if (!locals.user) throw redirect(302, "/admin/login");
+  requireAuthor(locals);
   const article = await locals.content.getArticle(params.id);
   if (!article) throw error(404, "Article not found");
   if (!canEditArticle(locals.user, article.authorId)) {
@@ -46,10 +47,10 @@ export const actions: Actions = {
    * history with the restored content.
    */
   restore: async ({ locals, params, platform }) => {
-    if (!locals.user) throw redirect(302, "/admin/login");
+    const user = requireAuthor(locals);
     const article = await locals.content.getArticle(params.id);
     if (!article) throw error(404, "Article not found");
-    if (!canEditArticle(locals.user, article.authorId)) {
+    if (!canEditArticle(user, article.authorId)) {
       return fail(403, {
         error: "You're not allowed to restore this version.",
       });
@@ -61,7 +62,7 @@ export const actions: Actions = {
     }
 
     await locals.content.updateArticle(params.id, {
-      actorId: locals.user.id,
+      actorId: user.id,
       localizations: {
         [version.locale]: {
           title: version.title,
@@ -74,18 +75,12 @@ export const actions: Actions = {
     });
 
     if (platform?.env?.DB) {
-      await logAudit(
-        platform.env.DB,
-        locals.user.id,
-        "article.update",
-        params.id,
-        {
-          slug: article.slug,
-          restoredFrom: version.id,
-          restoredVersion: version.version,
-          locale: version.locale,
-        },
-      );
+      await logAudit(platform.env.DB, user.id, "article.update", params.id, {
+        slug: article.slug,
+        restoredFrom: version.id,
+        restoredVersion: version.version,
+        locale: version.locale,
+      });
     }
 
     throw redirect(303, `/admin/articles/${params.id}`);

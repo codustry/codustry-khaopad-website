@@ -167,6 +167,18 @@ describe("Stripe refunds", () => {
     expect(res).toEqual({ ok: true, providerRefundId: "re_1" });
   });
 
+  it("sends the refund's idempotency key as Stripe's Idempotency-Key", async () => {
+    const spy = mockFetch({ id: "re_1", status: "succeeded" });
+    await provider.refund({
+      providerChargeId: "pi_123",
+      amount: 5000,
+      currency: "THB",
+      idempotencyKey: "nonce-1",
+    });
+    const headers = spy.mock.calls[0][1]!.headers as Record<string, string>;
+    expect(headers["idempotency-key"]).toBe("refund:nonce-1");
+  });
+
   it("uses the `charge` field for a ch_... id", async () => {
     const spy = mockFetch({ id: "re_2", status: "succeeded" });
     await provider.refund({

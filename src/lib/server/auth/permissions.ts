@@ -41,6 +41,18 @@ export function canManageSecrets(user: AuthUser | null): boolean {
   return hasRole(user, "super_admin");
 }
 
+/**
+ * Check if user can see and run engine updates (super_admin ONLY).
+ *
+ * The updater dispatches GitHub Actions workflows in the site's own repo
+ * that merge engine code and deploy it to production. That is a code
+ * change to the running site, so it sits with the narrowest role, like
+ * credentials.
+ */
+export function canManageUpdates(user: AuthUser | null): boolean {
+  return hasRole(user, "super_admin");
+}
+
 /** Check if user can manage categories/tags (editor+) */
 export function canManageTaxonomy(user: AuthUser | null): boolean {
   return hasRole(user, "editor");
@@ -56,7 +68,8 @@ export function canEditArticle(
   user: AuthUser | null,
   articleAuthorId: string,
 ): boolean {
-  if (!user) return false;
+  // Staff only: a customer never edits content, even if an id lined up.
+  if (!user || !hasRole(user, "author")) return false;
   // Editor+ can edit any article, authors can only edit their own
   if (hasRole(user, "editor")) return true;
   return user.id === articleAuthorId;
@@ -72,7 +85,7 @@ export function canDeleteArticle(
   user: AuthUser | null,
   articleAuthorId: string,
 ): boolean {
-  if (!user) return false;
+  if (!user || !hasRole(user, "author")) return false;
   if (hasRole(user, "admin")) return true;
   return user.id === articleAuthorId;
 }
@@ -88,6 +101,9 @@ export function canDeleteArticle(
  *      super_admin to a lower role.
  *   3. A regular admin can only manage author/editor accounts, not other
  *      admins (prevents lateral demotions).
+ *   4. For a role change, pass `newRole`: the actor must also be allowed
+ *      to GRANT it (`canAssignRole`). Without this a plain admin could
+ *      promote an editor straight to admin or super_admin.
  *
  * The "at least one super_admin must remain" rule is enforced at the
  * action-handler level, where it can read the live row count.
@@ -95,6 +111,7 @@ export function canDeleteArticle(
 export function canManageUser(
   actor: AuthUser | null,
   target: { id: string; role: UserRole },
+  newRole?: UserRole,
 ): boolean {
   if (!actor) return false;
   if (!canManageUsers(actor)) return false;
@@ -103,5 +120,49 @@ export function canManageUser(
     return false;
   }
   if (actor.role === "admin" && target.role === "admin") return false;
+  if (newRole !== undefined && !canAssignRole(actor, newRole)) return false;
   return true;
+}
+
+/**
+ * May `actor` grant `role` to someone (role change or invitation)?
+ *
+ * A super_admin may grant any role. Every other user manager may grant
+ * only roles strictly BELOW their own: an admin hands out editor and
+ * author, never admin or super_admin.
+ */
+export function canAssignRole(actor: AuthUser | null, role: UserRole): boolean {
+  if (!actor) return false;
+  if (!canManageUsers(actor)) return false;
+  if (!Object.hasOwn(ROLE_LEVEL, role)) return false;
+  if (actor.role === "super_admin") return true;
+  return ROLE_LEVEL[role] < ROLE_LEVEL[actor.role];
+}
+
+/**
+ * May `actor` see (and revoke) a pending invitation?
+ *
+ * An invitation link is a bearer credential for an account at its role,
+ * so it follows the same rule as granting that role directly: a plain
+ * admin neither sees nor revokes an admin invitation a super_admin made.
+ */
+export function canManageInvitation(
+  actor: AuthUser | null,
+  invite: { role: UserRole },
+): boolean {
+  return canAssignRole(actor, invite.role);
+}
+
+/**
+ * May `actor` see the raw token (the link itself) of an invitation?
+ * Only its creator or a super_admin: other admins can see that it is
+ * pending and revoke it, but cannot copy someone else's credential.
+ */
+export function canSeeInvitationToken(
+  actor: AuthUser | null,
+  invite: { role: UserRole; createdBy: string | null },
+): boolean {
+  if (!actor || !canManageInvitation(actor, invite)) return false;
+  if (actor.role === "super_admin") return true;
+  return invite.createdBy !== null && invite.createdBy === actor.id;
 }

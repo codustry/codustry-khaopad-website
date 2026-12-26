@@ -125,9 +125,7 @@ describe("upsertLocalization", () => {
     });
     const product = await svc.getProduct(productId);
     expect(product!.localizations["th"].title).toBe("เสื้อยืดพรีเมียม");
-    expect(ftsTitles(productId).map((r) => r.title)).toContain(
-      "เสื้อยืดพรีเมียม",
-    );
+    expect(ftsTitles(productId).map((r) => r.title)).toContain("เสื้อยืดพรีเมียม");
   });
 
   it("clearing a non-English title removes the row AND its index entry", async () => {
@@ -164,6 +162,29 @@ describe("updateVariant", () => {
     product = await svc.getProduct(productId);
     expect(product!.variants[0].compareAtSatang).toBeNull();
     expect(product!.variants[0].sku).toBeNull();
+  });
+
+  it("persists barcode and variant image, and clears them with null", async () => {
+    await svc.updateVariant(variantId, {
+      barcode: " 8850000000001 ",
+      mediaId: "media_1",
+    });
+    let product = await svc.getProduct(productId);
+    expect(product!.variants[0].barcode).toBe("8850000000001");
+    expect(product!.variants[0].mediaId).toBe("media_1");
+
+    await svc.updateVariant(variantId, { barcode: null, mediaId: null });
+    product = await svc.getProduct(productId);
+    expect(product!.variants[0].barcode).toBeNull();
+    expect(product!.variants[0].mediaId).toBeNull();
+  });
+
+  it("leaves barcode and image alone when the keys are absent", async () => {
+    await svc.updateVariant(variantId, { barcode: "B-1", mediaId: "m-1" });
+    await svc.updateVariant(variantId, { priceSatang: 19900 });
+    const product = await svc.getProduct(productId);
+    expect(product!.variants[0].barcode).toBe("B-1");
+    expect(product!.variants[0].mediaId).toBe("m-1");
   });
 
   it("rejects a non-positive price", async () => {

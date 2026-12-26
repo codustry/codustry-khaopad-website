@@ -41,7 +41,7 @@
 		</div>
 		{#if data.descriptionHtml}
 			<div class="prose prose-sm max-w-none dark:prose-invert">
-				<!-- eslint-disable-next-line svelte/no-at-html-tags -- admin-authored markdown rendered server-side by marked; same trust model as blog/pages bodies (authoring is role-gated). Not visitor input. -->
+				<!-- eslint-disable-next-line svelte/no-at-html-tags -- admin-authored markdown rendered server-side by renderMarkdown ($lib/markdown), which reduces raw HTML to an allowlist. -->
 				{@html data.descriptionHtml}
 			</div>
 		{/if}
@@ -77,6 +77,8 @@
 				</div>
 			{:else}
 				<!-- 2-col mobile → 4-col desktop -->
+				<!-- Product cards use h3; this keeps the heading outline unbroken. -->
+				<h2 class="sr-only">{m.shop_products_grid_heading()}</h2>
 				<div class="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
 					{#each data.products as product (product.id)}
 						<ProductCard {product} {locale} />

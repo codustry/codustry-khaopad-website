@@ -96,6 +96,7 @@
   method="GET"
   action={localePath(locale, "/search")}
   role="search"
+  aria-label={m.search_landmark_site()}
   class="relative"
 >
   <input

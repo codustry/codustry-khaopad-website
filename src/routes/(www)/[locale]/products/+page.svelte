@@ -61,6 +61,8 @@
 				</div>
 			{:else}
 				<!-- 2-col mobile → 4-col desktop -->
+				<!-- Product cards use h3; this keeps the heading outline unbroken. -->
+				<h2 class="sr-only">{m.shop_products_grid_heading()}</h2>
 				<div class="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
 					{#each data.products as product (product.id)}
 						<ProductCard {product} {locale} />

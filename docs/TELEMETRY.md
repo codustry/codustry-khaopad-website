@@ -80,7 +80,7 @@ It identifies an install, not a person and not a domain. It exists so that a tho
 
 ## When it is sent
 
-From the **weekly cron tick only** — `/api/telemetry/cron`, guarded by `CRON_SECRET` like the shop sweep.
+From the **weekly cron tick only** — `/api/telemetry/cron`, guarded by `CRON_SECRET` like the shop sweep. The Worker has no `scheduled` handler, so the tick comes from an external scheduler that sends the secret in the `X-Cron-Secret` header (see the cron notes in `wrangler.toml`). `CRON_SECRET` is a secret: set it with `wrangler secret put CRON_SECRET --env <env>`, not in `[vars]`.
 
 Never from a page render, an admin action, a build, or a deploy. No visitor and no editor ever waits on it, and a slow or dead collector cannot surface as a slow site. The request has a hard 3-second timeout and every failure path is swallowed: if telemetry breaks, the outcome is that no data was collected, never an error page.
 

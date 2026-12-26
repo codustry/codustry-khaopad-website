@@ -34,12 +34,16 @@ describe("managed secret registry", () => {
       "BEAM_API_KEY",
       "BEAM_MERCHANT_ID",
       "BEAM_WEBHOOK_SECRET",
-      "LINE_NOTIFY_TOKEN",
       "RESEND_API_KEY",
       "RESEND_FROM",
+      "SLIP_VERIFY_API_KEY",
+      "SLIP_VERIFY_BRANCH_ID",
+      "SLIP_VERIFY_PROVIDER",
       "STRIPE_SECRET_KEY",
       "STRIPE_WEBHOOK_SECRET",
       "TONBAB_API_KEY",
+      "TONBAB_INBOUND_SECRET",
+      "TONBAB_PROMOTIONS_TOKEN",
       "TONBAB_WEBHOOK_SECRET",
     ]);
   });
@@ -49,7 +53,12 @@ describe("managed secret registry", () => {
     // stores them. TONBAB_WEBHOOK_SECRET verifies inbound POS pushes on
     // /api/sync/tonbab; TONBAB_API_KEY is store-only until outbound
     // calls ship. Both are credentials → sensitive, one group.
-    for (const key of ["TONBAB_API_KEY", "TONBAB_WEBHOOK_SECRET"]) {
+    // TONBAB_INBOUND_SECRET verifies v2 (timestamped) pushes.
+    for (const key of [
+      "TONBAB_API_KEY",
+      "TONBAB_INBOUND_SECRET",
+      "TONBAB_WEBHOOK_SECRET",
+    ]) {
       expect(isManagedSecret(key), key).toBe(true);
       const def = MANAGED_SECRETS.find((s) => s.key === key);
       expect(def?.sensitive, `${key}.sensitive`).toBe(true);
@@ -72,7 +81,14 @@ describe("managed secret registry", () => {
     // against the Lighthouse dashboard), and RESEND_FROM is the From
     // header stamped on every outbound email — visible to every
     // recipient, so masking it in the admin hides nothing from anyone.
-    const PUBLIC_KEYS = new Set(["BEAM_MERCHANT_ID", "RESEND_FROM"]);
+    // The slip service name and the SlipOK branch id are identifiers, not
+    // credentials; the slip API key stays masked.
+    const PUBLIC_KEYS = new Set([
+      "BEAM_MERCHANT_ID",
+      "RESEND_FROM",
+      "SLIP_VERIFY_PROVIDER",
+      "SLIP_VERIFY_BRANCH_ID",
+    ]);
     for (const def of MANAGED_SECRETS) {
       const expected = !PUBLIC_KEYS.has(def.key);
       expect(def.sensitive, `${def.key}.sensitive`).toBe(expected);

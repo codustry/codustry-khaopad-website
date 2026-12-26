@@ -1,0 +1,9 @@
+{
+  "tonbab_product_id": "8b1d2c3e-0000-4000-8000-000000000042",
+  "revision": 2,
+  "result": "error",
+  "code": "SKU_CONFLICT",
+  "message": "SKUs EX-A and EX-B belong to different Khao Pad products.",
+  "product_id": null,
+  "ignored_fields": []
+}

@@ -1,8 +1,9 @@
 /**
  * @khaopad/plugin-shop — retention tables (v3.17, #160 Phase D4).
- * Migration: drizzle/0027_customer_retention.sql.
+ * Migrations: drizzle/0027_customer_retention.sql, 0039 (token, confirmed_at).
  */
 import { sqliteTable, text, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
 import { shopProductVariants } from "./schema";
 
 /**
@@ -22,6 +23,10 @@ export const backInStockSubscriptions = sqliteTable(
     locale: text("locale").notNull().default("en"),
     createdAt: text("created_at").notNull(),
     notifiedAt: text("notified_at"),
+    /** Random capability for the confirm + unsubscribe links (0039). */
+    token: text("token"),
+    /** Set once the owner confirmed (double opt-in); only these are mailed. */
+    confirmedAt: text("confirmed_at"),
   },
   (t) => ({
     variantEmailIdx: uniqueIndex("back_in_stock_variant_email_idx").on(
@@ -32,6 +37,9 @@ export const backInStockSubscriptions = sqliteTable(
       t.variantId,
       t.notifiedAt,
     ),
+    tokenUq: uniqueIndex("back_in_stock_token_uq")
+      .on(t.token)
+      .where(sql`${t.token} IS NOT NULL`),
   }),
 );
 

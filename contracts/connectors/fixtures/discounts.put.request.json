@@ -1,0 +1,62 @@
+{
+  "version": 3,
+  "title": "Free mini with ฿1,500",
+  "title_localizations": {
+    "th": "ซื้อครบ ฿1,500 รับมินิฟรี",
+    "en": "Free mini with ฿1,500"
+  },
+  "status": "active",
+  "type": "gift_with_purchase",
+  "class": "product",
+  "method": "code",
+  "value": null,
+  "targets": null,
+  "conditions": {
+    "min_subtotal_satang": 150000,
+    "min_quantity": null,
+    "buys": null,
+    "tiers": null
+  },
+  "rewards": {
+    "gift_variant_sku": "MINI-5ML",
+    "quantity": 1,
+    "auto_add": true,
+    "when_out_of_stock": "skip"
+  },
+  "eligibility": {
+    "customers": "all",
+    "customer_refs": [],
+    "emails": [],
+    "phones": [],
+    "segment": null,
+    "signed_in_only": false
+  },
+  "combines_with": {
+    "product": false,
+    "order": true,
+    "shipping": true
+  },
+  "uses_per_order_limit": null,
+  "starts_at": "2026-12-25T17:00:00Z",
+  "ends_at": "2027-01-31T16:59:59Z",
+  "caps": {
+    "total_uses": null,
+    "per_customer": 1,
+    "budget_satang": null
+  },
+  "redemption_scope": "global",
+  "offline_policy": "accept",
+  "campaign_id": "cmp_newyear",
+  "priority": 0,
+  "code_set": {
+    "kind": "unique",
+    "unique": {
+      "max_uses_per_code": 1,
+      "expiry": {
+        "mode": "relative",
+        "days_from_issue": 7
+      },
+      "bind": "email_or_phone"
+    }
+  }
+}

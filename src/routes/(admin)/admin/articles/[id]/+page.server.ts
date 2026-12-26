@@ -1,3 +1,5 @@
+import { dbErrorMessage } from "$lib/db-error";
+import { background } from "$lib/server/background";
 import { error, fail, redirect } from "@sveltejs/kit";
 import {
   canDeleteArticle,
@@ -5,15 +7,25 @@ import {
   canPublish,
 } from "$lib/server/auth/permissions";
 import { logAudit, type AuditAction } from "$lib/server/audit";
+import { requireAuthor } from "$lib/server/auth/require";
 import { AnalyticsService } from "$lib/server/analytics";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { slugify } from "$lib/utils";
 import { SUPPORTED_LOCALES } from "$lib/i18n";
 import type { ArticleUpdateInput } from "$lib/server/content/types";
 import type { Actions, PageServerLoad } from "./$types";
+import {
+  ARTICLE_STATUSES,
+  INVALID_PUBLISHED_AT_ERROR,
+  INVALID_STATUS_ERROR,
+  isPartialLocalization,
+  PARTIAL_TH_ERROR,
+  pickEnum,
+  readPublishedAt,
+} from "$lib/server/admin/editor-form";
 
 export const load: PageServerLoad = async ({ locals, params, platform }) => {
-  if (!locals.user) throw redirect(302, "/admin/login");
+  requireAuthor(locals);
   const article = await locals.content.getArticle(params.id);
   if (!article) throw error(404, "Article not found");
   if (!canEditArticle(locals.user, article.authorId)) {
@@ -101,11 +113,6 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
     productChoices,
   };
 };
-
-function requireAuthor(locals: App.Locals) {
-  if (!locals.user) throw redirect(302, "/admin/login");
-  return locals.user;
-}
 
 export const actions: Actions = {
   saveProductRefs: async ({ request, locals, params, platform }) => {
@@ -210,10 +217,12 @@ export const actions: Actions = {
       .getAll("tag_ids")
       .map((v) => String(v).trim())
       .filter(Boolean);
-    const nextStatus = String(form.get("status") ?? existing.status) as
-      | "draft"
-      | "published"
-      | "archived";
+    const nextStatusParsed = pickEnum(
+      form.get("status"),
+      ARTICLE_STATUSES,
+      existing.status as (typeof ARTICLE_STATUSES)[number],
+    );
+    const nextStatus = nextStatusParsed ?? existing.status;
     const publishedAtLocal = String(
       form.get("published_at_local") ?? "",
     ).trim();
@@ -243,8 +252,44 @@ export const actions: Actions = {
           coverMediaId,
           categoryId,
           tagIds,
+          publishedAtLocal,
         },
       });
+    }
+
+    const values = {
+      titleEn,
+      excerptEn,
+      bodyEn,
+      seoTitleEn,
+      seoDescriptionEn,
+      titleTh,
+      excerptTh,
+      bodyTh,
+      seoTitleTh,
+      seoDescriptionTh,
+      slugInput,
+      status: nextStatus,
+      coverMediaId,
+      categoryId,
+      tagIds,
+      publishedAtLocal,
+    };
+    if (!nextStatusParsed) {
+      return fail(400, { error: INVALID_STATUS_ERROR, values });
+    }
+    if (
+      isPartialLocalization({
+        title: titleTh,
+        body: bodyTh,
+        others: [excerptTh, seoTitleTh, seoDescriptionTh],
+      })
+    ) {
+      return fail(400, { error: PARTIAL_TH_ERROR, values });
+    }
+    const publishedAtParsed = readPublishedAt(form);
+    if (!publishedAtParsed.ok) {
+      return fail(400, { error: INVALID_PUBLISHED_AT_ERROR, values });
     }
 
     if (
@@ -258,14 +303,13 @@ export const actions: Actions = {
     }
 
     // publishedAt resolution:
-    //   - explicit datetime from form (treated as local, stored as ISO) wins
+    //   - explicit datetime from form (read in the browser's zone, stored as
+    //     ISO) wins
     //     when status is published/archived
     //   - draft always clears publishedAt
     //   - published with no form value falls back to existing or now()
     //   - archived keeps the existing value
-    const explicitPublishedAt = publishedAtLocal
-      ? new Date(publishedAtLocal).toISOString()
-      : null;
+    const explicitPublishedAt = publishedAtParsed.iso;
     const resolvedPublishedAt =
       nextStatus === "draft"
         ? null
@@ -312,7 +356,7 @@ export const actions: Actions = {
       await locals.content.updateArticle(params.id, update);
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to save",
+        error: err instanceof Error ? dbErrorMessage(err) : "Failed to save",
         values: {
           titleEn,
           excerptEn,
@@ -329,6 +373,7 @@ export const actions: Actions = {
           coverMediaId,
           categoryId,
           tagIds,
+          publishedAtLocal,
         },
       });
     }
@@ -357,15 +402,21 @@ export const actions: Actions = {
     // row for every attempt, success or fail.
     if (existing.status !== nextStatus) {
       if (nextStatus === "published") {
-        void dispatchEvent(locals.content, {
-          event: "article.publish",
-          payload: { id: params.id, slug: existing.slug },
-        });
+        background(
+          platform,
+          dispatchEvent(locals.content, {
+            event: "article.publish",
+            payload: { id: params.id, slug: existing.slug },
+          }),
+        );
       } else if (existing.status === "published") {
-        void dispatchEvent(locals.content, {
-          event: "article.unpublish",
-          payload: { id: params.id, slug: existing.slug },
-        });
+        background(
+          platform,
+          dispatchEvent(locals.content, {
+            event: "article.unpublish",
+            payload: { id: params.id, slug: existing.slug },
+          }),
+        );
       }
     }
     return { ok: true };
@@ -399,10 +450,13 @@ export const actions: Actions = {
         { slug: existing.slug },
       );
     }
-    void dispatchEvent(locals.content, {
-      event: next === "published" ? "article.publish" : "article.unpublish",
-      payload: { id: params.id, slug: existing.slug },
-    });
+    background(
+      platform,
+      dispatchEvent(locals.content, {
+        event: next === "published" ? "article.publish" : "article.unpublish",
+        payload: { id: params.id, slug: existing.slug },
+      }),
+    );
     return { ok: true, status: next };
   },
 
@@ -421,10 +475,13 @@ export const actions: Actions = {
         slug: existing.slug,
       });
     }
-    void dispatchEvent(locals.content, {
-      event: "article.delete",
-      payload: { id: params.id, slug: existing.slug },
-    });
+    background(
+      platform,
+      dispatchEvent(locals.content, {
+        event: "article.delete",
+        payload: { id: params.id, slug: existing.slug },
+      }),
+    );
     throw redirect(303, "/admin/articles");
   },
 };

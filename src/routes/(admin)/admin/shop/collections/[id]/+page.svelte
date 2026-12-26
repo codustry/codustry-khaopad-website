@@ -9,7 +9,7 @@
 	 */
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
-	import { Boxes, Trash2 } from 'lucide-svelte';
+	import { Boxes, Trash2 } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import {
 		PageShell,
@@ -21,6 +21,7 @@
 		guardUnsavedChanges,
 		type Column
 	} from '$lib/components/admin';
+	import SeoPanel from '$lib/components/admin/SeoPanel.svelte';
 	import * as m from '$lib/paraglide/messages';
 	import type { PageData, ActionData } from './$types';
 
@@ -36,6 +37,13 @@
 		descEn: data.localizations['en']?.descriptionMarkdown ?? '',
 		titleTh: data.localizations['th']?.title ?? '',
 		descTh: data.localizations['th']?.descriptionMarkdown ?? '',
+		// Search listing (0051). English also picks up the legacy
+		// collection-level value it replaces; Thai never inherits it.
+		seoTitleEn: data.localizations['en']?.seoTitle ?? data.collection.seoTitle ?? '',
+		seoDescEn:
+			data.localizations['en']?.seoDescription ?? data.collection.seoDescription ?? '',
+		seoTitleTh: data.localizations['th']?.seoTitle ?? '',
+		seoDescTh: data.localizations['th']?.seoDescription ?? '',
 		slug: data.collection.slug,
 		status: data.collection.status as string,
 		memberIds: [...data.memberIds]
@@ -46,6 +54,10 @@
 	let descEn = $state(seed.descEn);
 	let titleTh = $state(seed.titleTh);
 	let descTh = $state(seed.descTh);
+	let seoTitleEn = $state(seed.seoTitleEn);
+	let seoDescEn = $state(seed.seoDescEn);
+	let seoTitleTh = $state(seed.seoTitleTh);
+	let seoDescTh = $state(seed.seoDescTh);
 	let slug = $state(seed.slug);
 	let status = $state(seed.status);
 	let memberIds = $state(seed.memberIds);
@@ -57,7 +69,19 @@
 	}
 
 	const snapshot = () =>
-		JSON.stringify([titleEn, descEn, titleTh, descTh, slug, status, [...memberIds].sort()]);
+		JSON.stringify([
+			titleEn,
+			descEn,
+			titleTh,
+			descTh,
+			seoTitleEn,
+			seoDescEn,
+			seoTitleTh,
+			seoDescTh,
+			slug,
+			status,
+			[...memberIds].sort()
+		]);
 	const dirty = new DirtyState(snapshot());
 	$effect(() => dirty.update(snapshot()));
 	guardUnsavedChanges(() => dirty.dirty, m.admin_leave_confirm());
@@ -68,6 +92,10 @@
 		descEn = fresh.descEn;
 		titleTh = fresh.titleTh;
 		descTh = fresh.descTh;
+		seoTitleEn = fresh.seoTitleEn;
+		seoDescEn = fresh.seoDescEn;
+		seoTitleTh = fresh.seoTitleTh;
+		seoDescTh = fresh.seoDescTh;
 		slug = fresh.slug;
 		status = fresh.status;
 		memberIds = fresh.memberIds;
@@ -118,13 +146,13 @@
 		]}
 	>
 		{#snippet actions()}
-			<StatusBadge status={collection.status} />
+			<StatusBadge domain="product" status={collection.status} />
 		{/snippet}
 	</PageHeader>
 
 	<div class="space-y-6">
 		{#if form?.error}
-			<div
+			<div role="alert"
 				class="rounded-md border border-red-300 bg-red-100 p-3 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-500/15 dark:text-red-300"
 			>
 				{form.error}
@@ -214,6 +242,52 @@
 				</section>
 			</div>
 
+			<!-- Search engine listing (0051), per locale with a preview. -->
+			<section class="space-y-4 rounded-lg border border-border p-4" aria-labelledby="seo-heading">
+				<div>
+					<h2
+						id="seo-heading"
+						class="text-sm font-semibold uppercase tracking-wider text-muted-foreground"
+					>
+						{m.shop_seo_section()}
+					</h2>
+					<p class="mt-1 text-sm text-muted-foreground">{m.shop_seo_section_help()}</p>
+				</div>
+				<div class="grid gap-6 lg:grid-cols-2">
+					<div class="space-y-2">
+						<h3 class="text-sm font-medium">{m.shop_admin_en_section()}</h3>
+						<SeoPanel
+							locale="en"
+							bind:title={seoTitleEn}
+							bind:description={seoDescEn}
+							fallbackTitle={titleEn}
+							fallbackDescriptionMarkdown={descEn}
+							url={`${data.seoContext.origin}/en/collections/${slug || collection.slug}`}
+							siteName={data.seoContext.siteName}
+							titleTemplate={data.seoContext.titleTemplate}
+							disabled={saving}
+						/>
+					</div>
+					<div class="space-y-2">
+						<h3 class="text-sm font-medium">{m.shop_admin_th_section()}</h3>
+						<SeoPanel
+							locale="th"
+							bind:title={seoTitleTh}
+							bind:description={seoDescTh}
+							fallbackTitle={titleTh || titleEn}
+							fallbackDescriptionMarkdown={titleTh ? descTh : descEn}
+							url={`${data.seoContext.origin}/th/collections/${slug || collection.slug}`}
+							siteName={data.seoContext.siteName}
+							titleTemplate={data.seoContext.titleTemplate}
+							disabled={saving || !titleTh}
+						/>
+						{#if !titleTh}
+							<p class="text-sm text-muted-foreground">{m.shop_seo_th_needs_title()}</p>
+						{/if}
+					</div>
+				</div>
+			</section>
+
 			<section class="grid gap-4 rounded-lg border border-border p-4 sm:grid-cols-2">
 				<div class="space-y-2">
 					<Label for="slug">{m.shop_admin_slug()}</Label>
@@ -268,7 +342,7 @@
 								/>
 								<span>{p.title}</span>
 								{#if p.status !== 'active'}
-									<StatusBadge status={p.status} class="ml-auto" />
+									<StatusBadge domain="product" status={p.status} class="ml-auto" />
 								{/if}
 							</label>
 						{/each}

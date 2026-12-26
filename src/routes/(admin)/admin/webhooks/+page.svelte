@@ -1,18 +1,53 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
 	import { Button } from '$lib/components/ui';
 	import { PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
-	import { Webhook } from 'lucide-svelte';
-	import type { WebhookEvent, WebhookRecord } from '$lib/server/content/types';
+	import { Webhook } from '@lucide/svelte';
+	import type {
+		WebhookDeliveryRecord,
+		WebhookDeliveryStatus,
+		WebhookEvent,
+		WebhookRecord,
+	} from '$lib/server/content/types';
 
 	let {
 		data,
 		form,
 	}: {
-		data: { webhooks: WebhookRecord[]; knownEvents: WebhookEvent[] };
+		data: {
+			webhooks: WebhookRecord[];
+			knownEvents: WebhookEvent[];
+			deliveries: DeliveryRow[];
+			problemsOnly: boolean;
+		};
 		form: { ok?: boolean; error?: string; webhookId?: string } | null;
 	} = $props();
+
+	type DeliveryRow = Pick<
+		WebhookDeliveryRecord,
+		| 'id'
+		| 'webhookId'
+		| 'event'
+		| 'eventId'
+		| 'status'
+		| 'attempt'
+		| 'responseStatus'
+		| 'responseExcerpt'
+		| 'nextAttemptAt'
+		| 'createdAt'
+		| 'updatedAt'
+	>;
+
+	const STATUS_LABEL: Record<WebhookDeliveryStatus, () => string> = {
+		pending: m.cms_webhooks_status_pending,
+		succeeded: m.cms_webhooks_status_succeeded,
+		failed: m.cms_webhooks_status_failed,
+		dead: m.cms_webhooks_status_dead,
+	};
+
+	const webhookLabel = $derived(new Map(data.webhooks.map((w) => [w.id, w.label])));
 
 	let createOpen = $state(false);
 	let editingId = $state<string | null>(null);
@@ -46,7 +81,7 @@
 
 	<div class="space-y-6">
 		{#if form?.error}
-			<div class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+			<div role="alert" class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
 				{form.error}
 			</div>
 		{/if}
@@ -256,5 +291,94 @@
 				{/each}
 			</div>
 		{/if}
+
+		<section class="space-y-3">
+			<div class="flex flex-wrap items-baseline gap-3">
+				<h2 class="font-semibold">{m.cms_webhooks_deliveries()}</h2>
+				<nav class="flex gap-2 text-xs">
+					<a
+						href={resolve('/(admin)/admin/webhooks')}
+						class={['underline-offset-2 hover:underline', !data.problemsOnly && 'font-semibold']}
+						aria-current={!data.problemsOnly ? 'page' : undefined}
+					>
+						{m.cms_webhooks_deliveries_all()}
+					</a>
+					<a
+						href={resolve('/(admin)/admin/webhooks?deliveries=problems')}
+						class={['underline-offset-2 hover:underline', data.problemsOnly && 'font-semibold']}
+						aria-current={data.problemsOnly ? 'page' : undefined}
+					>
+						{m.cms_webhooks_deliveries_problems()}
+					</a>
+				</nav>
+			</div>
+			<p class="text-xs text-muted-foreground">{m.cms_webhooks_deliveries_help()}</p>
+			{#if data.deliveries.length === 0}
+				<p class="text-sm text-muted-foreground">{m.cms_webhooks_deliveries_empty()}</p>
+			{:else}
+				<div class="overflow-x-auto rounded-md border border-border">
+					<table class="w-full text-left text-xs">
+						<thead class="bg-muted/20 text-muted-foreground">
+							<tr>
+								<th class="px-3 py-2 font-medium">{m.cms_webhooks_col_time()}</th>
+								<th class="px-3 py-2 font-medium">{m.cms_webhooks_col_webhook()}</th>
+								<th class="px-3 py-2 font-medium">{m.cms_webhooks_col_event()}</th>
+								<th class="px-3 py-2 font-medium">{m.cms_webhooks_col_status()}</th>
+								<th class="px-3 py-2 font-medium">{m.cms_webhooks_col_attempts()}</th>
+								<th class="px-3 py-2 font-medium">{m.cms_webhooks_col_response()}</th>
+								<th class="px-3 py-2"></th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each data.deliveries as d (d.id)}
+								<tr class="border-t border-border align-top">
+									<td class="whitespace-nowrap px-3 py-2">{fmt(d.createdAt)}</td>
+									<td class="px-3 py-2">{webhookLabel.get(d.webhookId) ?? d.webhookId}</td>
+									<td class="px-3 py-2">
+										<code>{d.event}</code>
+										<code class="block text-xs text-muted-foreground" title="X-Khaopad-Event-Id">
+											{d.eventId}
+										</code>
+									</td>
+									<td class="px-3 py-2">
+										<StatusBadge
+											status={d.status}
+											tone={d.status === 'dead' ? 'danger' : undefined}
+											label={STATUS_LABEL[d.status]()}
+										/>
+										{#if d.status === 'pending' && d.nextAttemptAt}
+											<span class="mt-1 block text-muted-foreground">
+												{m.cms_webhooks_next_attempt({ time: fmt(d.nextAttemptAt) })}
+											</span>
+										{/if}
+									</td>
+									<td class="px-3 py-2">{d.attempt}</td>
+									<td class="max-w-xs px-3 py-2">
+										{#if d.responseStatus !== null}<code>{d.responseStatus}</code>{/if}
+										{#if d.responseExcerpt}
+											<span class="block truncate text-muted-foreground" title={d.responseExcerpt}>
+												{d.responseExcerpt}
+											</span>
+										{/if}
+									</td>
+									<td class="px-3 py-2 text-right">
+										{#if d.status !== 'pending'}
+											<form method="POST" action="?/redeliver" use:enhance>
+												<input type="hidden" name="id" value={d.id} />
+												<Button type="submit" variant="outline" size="sm">
+													{d.status === 'succeeded'
+														? m.cms_webhooks_redeliver()
+														: m.cms_webhooks_retry_now()}
+												</Button>
+											</form>
+										{/if}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+		</section>
 	</div>
 </PageShell>

@@ -183,9 +183,7 @@ export interface SiteSettings {
   enabledPlugins?: string[];
   /**
    * v3.16 (C4): operator address for new-paid-order notifications.
-   * Empty/undefined disables the email channel; the LINE channel is
-   * configured independently via the managed-secrets portal
-   * (LINE_NOTIFY_TOKEN).
+   * Empty/undefined disables the notification.
    */
   shopNotifyEmail?: string;
   /**
@@ -253,8 +251,30 @@ export interface SiteSettings {
    * back to en, then to the Paraglide site_name/site_description
    * defaults.
    */
+  /**
+   * 0051 / SEO: site title template for resource pages (products,
+   * collections, articles, pages), e.g. `"{title} | {site}"`. Blank =
+   * the bare page title. See `applyTitleTemplate` in $lib/seo/title-template.
+   */
+  seoTitleTemplate?: string;
   homepageHeroTitle?: Partial<Record<Locale, string>>;
   homepageHeroSubtitle?: Partial<Record<Locale, string>>;
+  /**
+   * PDPA consent v2 (/admin/privacy): the published privacy-policy
+   * version. Changing it makes the cookie banner ask again. Default "1".
+   */
+  consentPolicyVersion?: string;
+  /** Days to keep superseded consent records (default 1095). */
+  consentRetentionDays?: number;
+  /**
+   * Marketing pixel ids (/admin/settings/pixels). Loaded in the browser
+   * only after consent; see $lib/marketing/pixels. Server-side API
+   * tokens are Worker secrets (docs/DEPLOYMENT.md).
+   */
+  pixelGa4Id?: string;
+  pixelMetaId?: string;
+  pixelTiktokId?: string;
+  pixelLineTagId?: string;
   [key: string]: unknown;
 }
 
@@ -284,6 +304,12 @@ export interface SearchOptions {
   /** Hide draft/archived articles. */
   onlyPublishedStatus?: boolean;
   limit?: number;
+  /**
+   * Extra phrasings to match alongside the query, e.g. synonym variants
+   * from `$lib/server/search/synonyms`. Ignored when the query uses raw
+   * FTS5 syntax (quotes, parentheses, `*`, AND/OR/NOT/NEAR).
+   */
+  expansions?: readonly string[];
 }
 
 export interface ContentProvider {
@@ -432,6 +458,22 @@ export interface ContentProvider {
     data: Partial<{ status: FormSubmissionStatus; note: string | null }>,
   ): Promise<FormSubmissionRecord>;
   deleteFormSubmission(id: string): Promise<void>;
+  /**
+   * Insert a submission only while this ipHash has fewer than
+   * `limit.max` submissions to the form in the last
+   * `limit.windowSeconds`. The check and the insert are ONE statement,
+   * so parallel requests cannot all pass the check before any of them
+   * writes. Returns null when the limit was reached. Without an ipHash
+   * the row is always inserted.
+   */
+  createFormSubmissionWithinLimit(
+    data: {
+      formId: string;
+      data: Record<string, string>;
+      ipHash?: string;
+    },
+    limit: RateLimitWindow,
+  ): Promise<FormSubmissionRecord | null>;
   /** Count submissions in the last N seconds matching this ipHash + form. */
   countRecentSubmissions(
     formId: string,
@@ -489,6 +531,15 @@ export interface ContentProvider {
   /** Count pending comments site-wide for the sidebar badge. */
   countPendingComments(): Promise<number>;
   /**
+   * Atomic rate-limited create; same contract as
+   * `createFormSubmissionWithinLimit`, keyed on (articleId, ipHash).
+   * Returns null when the limit was reached.
+   */
+  createCommentWithinLimit(
+    data: CommentCreateInput,
+    limit: RateLimitWindow,
+  ): Promise<CommentRecord | null>;
+  /**
    * Count comments from this ipHash for this article in the last
    * `sinceSeconds`. Mirrors `countRecentSubmissions` from v2.0a forms;
    * used by the public POST endpoint for rate limiting.
@@ -523,6 +574,63 @@ export interface ContentProvider {
     webhookId: string,
     limit?: number,
   ): Promise<WebhookDeliveryRecord[]>;
+  /**
+   * Durable delivery (#113). Insert a `pending` delivery of one event to
+   * one webhook. `nextAttemptAt` is normally a claim lease: the caller
+   * attempts it straight away, and the retry sweep only takes it over if
+   * that attempt never reports back.
+   */
+  createWebhookDelivery(data: {
+    webhookId: string;
+    event: WebhookEvent;
+    eventId: string;
+    payload: string;
+    nextAttemptAt: string;
+  }): Promise<WebhookDeliveryRecord>;
+  getWebhookDelivery(id: string): Promise<WebhookDeliveryRecord | null>;
+  /** Pending deliveries due at `now`, oldest due first. */
+  listDueWebhookDeliveries(
+    now: string,
+    limit: number,
+  ): Promise<WebhookDeliveryRecord[]>;
+  /**
+   * Compare-and-set claim: moves `next_attempt_at` from `expected` to
+   * `leaseUntil` only if the row is still pending at `expected`. True
+   * when this caller won the row.
+   */
+  claimWebhookDelivery(
+    id: string,
+    expected: string,
+    leaseUntil: string,
+  ): Promise<boolean>;
+  /** Record the outcome of an attempt on a pending delivery. */
+  finishWebhookDeliveryAttempt(
+    id: string,
+    data: {
+      status: WebhookDeliveryStatus;
+      attempt: number;
+      nextAttemptAt: string | null;
+      responseStatus: number | null;
+      responseExcerpt: string | null;
+      durationMs: number | null;
+    },
+  ): Promise<void>;
+  /**
+   * Put a `failed` or `dead` delivery back to `pending` with a fresh
+   * attempt budget, claimed until `leaseUntil`. Null if the row is
+   * missing or not in a terminal failure state.
+   */
+  requeueWebhookDelivery(
+    id: string,
+    leaseUntil: string,
+  ): Promise<WebhookDeliveryRecord | null>;
+  /** Newest deliveries across all webhooks, optionally by status. */
+  listRecentWebhookDeliveries(opts?: {
+    limit?: number;
+    statuses?: WebhookDeliveryStatus[];
+  }): Promise<WebhookDeliveryRecord[]>;
+  /** Delete up to `limit` terminal deliveries created before `before`. */
+  pruneWebhookDeliveries(before: string, limit: number): Promise<number>;
 
   // API keys (v2.0d)
   listApiKeys(): Promise<ApiKeyRecord[]>;
@@ -557,6 +665,12 @@ export interface CommentRecord {
   submittedAt: string;
   moderatedBy: string | null;
   moderatedAt: string | null;
+}
+
+/** A "at most `max` per `windowSeconds`" rate limit. */
+export interface RateLimitWindow {
+  max: number;
+  windowSeconds: number;
 }
 
 export interface CommentCreateInput {
@@ -706,11 +820,7 @@ export interface PageFilter {
 // items pointing at internal entities or custom URLs.
 
 export type NavigationItemKind =
-  | "article"
-  | "category"
-  | "tag"
-  | "page"
-  | "custom";
+  "article" | "category" | "tag" | "page" | "custom";
 
 export interface NavigationItemRecord {
   id: string;
@@ -811,14 +921,20 @@ export interface WebhookRecord {
   id: string;
   label: string;
   url: string;
-  /** HMAC-SHA256 signing key. Sent in `X-Khaopad-Signature` header. */
+  /** HMAC-SHA256 signing key for `Khaopad-Signature` (v2) and `X-Khaopad-Signature` (legacy). */
   secret: string;
   events: WebhookEvent[];
   enabled: boolean;
+  /** Body format; absent means `legacy`. See the webhooks schema. */
+  format?: WebhookFormat;
+  /** Owning connector, for connector-managed subscriptions. */
+  connectorId?: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export type WebhookFormat = "legacy" | "event_v1";
 
 export interface WebhookCreateInput {
   label: string;
@@ -826,6 +942,10 @@ export interface WebhookCreateInput {
   events: WebhookEvent[];
   enabled?: boolean;
   createdBy?: string;
+  /** Use this signing secret instead of generating one. */
+  secret?: string;
+  format?: WebhookFormat;
+  connectorId?: string | null;
 }
 
 export interface WebhookUpdateInput {
@@ -835,10 +955,16 @@ export interface WebhookUpdateInput {
   enabled?: boolean;
 }
 
+/** See migration 0043 for what each state means. */
+export type WebhookDeliveryStatus = "pending" | "succeeded" | "failed" | "dead";
+
 export interface WebhookDeliveryRecord {
   id: string;
   webhookId: string;
   event: WebhookEvent;
+  /** Stable across attempts and webhooks (`X-Khaopad-Event-Id`). */
+  eventId: string;
+  status: WebhookDeliveryStatus;
   /** Stored as JSON string. */
   payload: string;
   responseStatus: number | null;
@@ -848,6 +974,7 @@ export interface WebhookDeliveryRecord {
   nextAttemptAt: string | null;
   ok: boolean;
   createdAt: string;
+  updatedAt: string | null;
 }
 
 // ─── API keys (v2.0d) ────────────────────────────────────
@@ -857,12 +984,8 @@ export interface WebhookDeliveryRecord {
  * the v2.0 default; finer-grained scopes can grow without a schema
  * change because we store them as JSON.
  */
-export type ApiKeyScope =
-  | "articles:read"
-  | "categories:read"
-  | "tags:read"
-  | "pages:read"
-  | "*:read";
+export type { ApiKeyScope } from "$lib/api-scopes";
+import type { ApiKeyScope } from "$lib/api-scopes";
 
 export interface ApiKeyRecord {
   id: string;

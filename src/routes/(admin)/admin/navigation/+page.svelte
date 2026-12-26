@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
-	import { Menu } from 'lucide-svelte';
+	import { Menu } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
 	import type {
@@ -108,7 +108,7 @@
 	</PageHeader>
 
 	{#if form?.error}
-		<div class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">{form.error}</div>
+		<div role="alert" class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">{form.error}</div>
 	{/if}
 
 	{#if createMenuOpen}

@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Durable 24-hour throttle for password-reset email (one per account per day).
  *
@@ -139,7 +140,7 @@ export async function claimResetSlot(
     // eslint-disable-next-line no-console
     console.warn(
       "[auth.reset] throttle check failed — failing open:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return true;
   }
@@ -183,7 +184,7 @@ export async function claimResetIpSlot(
     // eslint-disable-next-line no-console
     console.warn(
       "[auth.reset] IP throttle check failed — failing open:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return true;
   }

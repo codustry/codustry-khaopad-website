@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "code_reserved",
+    "message": "This code is held by an order in progress."
+  }
+}

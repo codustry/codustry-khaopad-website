@@ -105,6 +105,13 @@ All IDs are `nanoid()`. All timestamps are ISO-8601 strings (SQLite has no real 
 
 The canonical migration is `drizzle/0000_nice_thor.sql`, generated from `src/lib/server/content/schema.ts`. Schema changes: edit the schema, then `pnpm db:generate` to produce the next migration.
 
+How the migration folder works:
+
+- `drizzle.config.ts` points drizzle-kit at `schema.ts` only. drizzle-kit diffs it against the **newest** snapshot in `drizzle/meta/` and numbers the new file `last journal idx + 1`.
+- Many migrations are hand-written: FTS5 tables and triggers, data fixes, and every plugin table (plugin schema files are not in `drizzle.config.ts`). They need a `_journal.json` entry whose `idx` equals the file prefix, and no snapshot.
+- A hand-written migration that **also** changes a `schema.ts` table must update the snapshot too. Edit `schema.ts`, run `pnpm db:generate --name <desc>` (writes the SQL file, the journal entry and a snapshot of the new schema), then replace the generated SQL with the hand-written version. Do not use `--custom` for this: it copies the previous snapshot unchanged, so the snapshot test below keeps failing. drizzle-kit stamps the journal `when` with the current time; matching the neighbouring entries keeps the journal tidy but is not required.
+- `src/lib/server/content/drizzle-snapshot.node.test.ts` fails when `schema.ts` and the newest snapshot disagree, or when a journal `idx` does not match its file prefix.
+
 ## The ContentProvider interface
 
 Every route uses `locals.content` (type: `ContentProvider`) — never Drizzle, never D1 directly. The full interface:
@@ -138,6 +145,41 @@ The interface is cheap to maintain (one extra method call per query) and earns i
 2. **Future flexibility.** If a real demand for an alternate backend appears, the seam is already there — call sites won't need to change.
 
 What we explicitly do **not** do: ship a second active backend. An earlier draft of this project envisioned a GitHub-backed provider as a "Mode B" alongside D1; it was removed because it doubled the bug surface, broke down at media (R2 isn't versioned), and confused the product pitch. See [the v1.1 release notes](./MILESTONES.md) for the rationale.
+
+## Registry collections: inverse relations (`inverseOf`)
+
+A user-defined `relation` field can name its back-edge with
+`config.inverseOf`. The target collection can then populate that name
+without declaring a field of its own:
+
+```ts
+// product_line.brand → brand, inverseOf "product_lines"
+await registry.find("brand", {
+  onlyPublished: true,
+  populate: { product_lines: { populate: { variants: true } } },
+});
+```
+
+- **Always a list**, even when the owning field is `cardinality: "one"`
+  (a brand has many product lines).
+- **Ordered** by the edge `position`, then the source entry's
+  `createdAt`, then its id — deterministic, but for a `one` field every
+  edge has position 0, so in practice creation order. There is no
+  per-populate `sort`.
+- **Same options as forward populate**: nested `populate`, `fields`,
+  inherited `locale`, and `onlyPublished` (draft/embargoed sources are
+  dropped). Two queries per level regardless of parent count, chunked for
+  D1's 100-bound-parameter limit.
+- **Opt-in by name**: not expanded by `populate=*`.
+- **Name clashes**: `addField` rejects an `inverseOf` that is not a legal
+  apiId, is `localizations`, collides with a field on the target, or is
+  already declared by another field on that target — and rejects a new
+  field that would take an existing inverse name. If such rows exist
+  anyway, a field the target owns wins, then the first declaring
+  collection/field by apiId.
+- **Caching**: `findCached` records the owning collection as touched, so
+  writing a product line invalidates cached brand queries that populated
+  `product_lines`.
 
 ---
 

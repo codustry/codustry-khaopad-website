@@ -3,7 +3,7 @@
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { ArrowLeft, MailCheck } from 'lucide-svelte';
+	import { ArrowLeft, MailCheck } from '@lucide/svelte';
 
 	type ActionResult = { sent?: boolean; invalid?: boolean } | null;
 

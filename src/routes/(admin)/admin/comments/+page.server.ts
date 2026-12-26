@@ -1,3 +1,4 @@
+import { background } from "$lib/server/background";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { canManageTaxonomy } from "$lib/server/auth/permissions";
 import { logAudit, type AuditAction } from "$lib/server/audit";
@@ -109,15 +110,18 @@ export const actions: Actions = {
     // v2.0d: only fire the webhook on approve. Spam/archive are
     // moderation states most receivers don't care about.
     if (next === "approved") {
-      void dispatchEvent(locals.content, {
-        event: "comment.approve",
-        payload: {
-          commentId: id,
-          articleId: before.articleId,
-          authorName: before.authorName,
-          body: before.body,
-        },
-      });
+      background(
+        platform,
+        dispatchEvent(locals.content, {
+          event: "comment.approve",
+          payload: {
+            commentId: id,
+            articleId: before.articleId,
+            authorName: before.authorName,
+            body: before.body,
+          },
+        }),
+      );
     }
     return { ok: true };
   },

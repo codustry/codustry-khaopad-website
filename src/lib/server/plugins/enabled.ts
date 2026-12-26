@@ -14,6 +14,29 @@ import {
 import type { ContentProvider } from "$lib/server/content/types";
 
 /**
+ * The settings the admin shell needs on every navigation, from ONE
+ * settings read: the enabled optional plugins (same rules and same
+ * fallback as getEnabledPlugins) and the site's own name for the
+ * sidebar header.
+ */
+export async function getShellSettings(
+  content: Pick<ContentProvider, "getSettings">,
+): Promise<{ enabledPlugins: OptionalPluginSlug[]; siteName: string | null }> {
+  try {
+    const settings = await content.getSettings();
+    return {
+      enabledPlugins: normalizeEnabledPlugins(settings.enabledPlugins),
+      siteName:
+        typeof settings.siteName === "string" && settings.siteName.trim()
+          ? settings.siteName.trim()
+          : null,
+    };
+  } catch {
+    return { enabledPlugins: [], siteName: null };
+  }
+}
+
+/**
  * Read the operator's enabled set from site settings.
  *
  * Never throws: a settings read that fails (missing table on a

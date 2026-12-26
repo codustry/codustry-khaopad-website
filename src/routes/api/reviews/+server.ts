@@ -82,7 +82,7 @@ export const POST: RequestHandler = async ({
   let ipHash: string | undefined;
   try {
     const ip = getClientAddress();
-    if (ip) ipHash = await hashIp(ip);
+    if (ip) ipHash = await hashIp(ip, platform?.env?.BETTER_AUTH_SECRET);
   } catch {
     // getClientAddress may throw in dev preview — skip the check
   }

@@ -104,11 +104,7 @@ export const shopOrderEvents = sqliteTable(
 // ─── Returns (C10) ──────────────────────────────────────────
 
 export type ReturnState =
-  | "requested"
-  | "approved"
-  | "received"
-  | "refunded"
-  | "rejected";
+  "requested" | "approved" | "received" | "refunded" | "rejected";
 
 export const shopReturns = sqliteTable(
   "shop_returns",

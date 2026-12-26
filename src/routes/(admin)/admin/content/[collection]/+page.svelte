@@ -1,7 +1,8 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
-	import { Plus, Star } from 'lucide-svelte';
+	import { Plus, Star } from '@lucide/svelte';
 	import { Badge, Button, Input, Label } from '$lib/components/ui';
 	import {
 		PageShell,
@@ -136,6 +137,10 @@
 	</div>
 {/snippet}
 
+<svelte:head>
+	<title>{c.apiId} — {m.cms_app_name()}</title>
+</svelte:head>
+
 <PageShell width="wide">
 	<PageHeader
 		title={c.apiId}
@@ -152,7 +157,7 @@
 	</PageHeader>
 
 	{#if form?.error}
-		<div
+		<div role="alert"
 			class="mb-6 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
 		>
 			{form.error}

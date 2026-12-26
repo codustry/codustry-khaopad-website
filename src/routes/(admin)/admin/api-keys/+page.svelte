@@ -3,14 +3,15 @@
 	import * as m from '$lib/paraglide/messages';
 	import { Button } from '$lib/components/ui';
 	import { PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
-	import { KeyRound } from 'lucide-svelte';
-	import type { ApiKeyRecord, ApiKeyScope } from '$lib/server/content/types';
+	import { KeyRound } from '@lucide/svelte';
+	import type { ApiKeyRecord } from '$lib/server/content/types';
+	import { isAdminScope, isContentWriteScope, type ApiKeyScope } from '$lib/api-scopes';
 
 	let {
 		data,
 		form,
 	}: {
-		data: { keys: ApiKeyRecord[]; knownScopes: ApiKeyScope[] };
+		data: { keys: ApiKeyRecord[]; knownScopes: readonly ApiKeyScope[] };
 		form:
 			| {
 					ok?: boolean;
@@ -19,6 +20,49 @@
 			  }
 			| null;
 	} = $props();
+
+	const scopeGroups = $derived([
+		{
+			id: 'content',
+			label: m.cms_api_keys_scopes_content(),
+			help: null,
+			scopes: data.knownScopes.filter((s) => !isAdminScope(s) && !isContentWriteScope(s)),
+		},
+		{
+			id: 'content_write',
+			label: m.cms_api_keys_scopes_content_write(),
+			help: m.cms_api_keys_scopes_content_write_help(),
+			scopes: data.knownScopes.filter((s) => isContentWriteScope(s)),
+		},
+		{
+			id: 'admin',
+			label: m.cms_api_keys_scopes_admin(),
+			help: m.cms_api_keys_scopes_admin_help(),
+			scopes: data.knownScopes.filter((s) => isAdminScope(s)),
+		},
+	]);
+
+	/** Plain-language label per scope (TH/EN); the code stays visible. */
+	const SCOPE_LABEL: Record<ApiKeyScope, () => string> = {
+		'*:read': m.cms_api_scope_all_read,
+		'articles:read': m.cms_api_scope_articles_read,
+		'categories:read': m.cms_api_scope_categories_read,
+		'tags:read': m.cms_api_scope_tags_read,
+		'pages:read': m.cms_api_scope_pages_read,
+		'articles:write': m.cms_api_scope_articles_write,
+		'pages:write': m.cms_api_scope_pages_write,
+		'orders:read': m.cms_api_scope_orders_read,
+		'orders:write': m.cms_api_scope_orders_write,
+		'fulfillments:write': m.cms_api_scope_fulfillments_write,
+		'payments:write': m.cms_api_scope_payments_write,
+		'products:read': m.cms_api_scope_products_read,
+		'products:write': m.cms_api_scope_products_write,
+		'inventory:read': m.cms_api_scope_inventory_read,
+		'inventory:write': m.cms_api_scope_inventory_write,
+		'customers:read': m.cms_api_scope_customers_read,
+		'discounts:read': m.cms_api_scope_discounts_read,
+		'discounts:write': m.cms_api_scope_discounts_write
+	};
 
 	let createOpen = $state(false);
 
@@ -119,7 +163,7 @@
 
 	<div class="space-y-6">
 		{#if form?.error}
-			<div class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+			<div role="alert" class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
 				{form.error}
 			</div>
 		{/if}
@@ -185,18 +229,27 @@
 						<span class="text-xs text-muted-foreground">{m.cms_api_keys_expires_at_help()}</span>
 					</label>
 				</div>
-				<fieldset>
+				<fieldset class="space-y-3">
 					<legend class="mb-1 text-xs font-medium">{m.cms_api_keys_scopes()}</legend>
-					<div class="flex flex-wrap gap-2">
-						{#each data.knownScopes as scope (scope)}
-							<label
-								class="inline-flex items-center gap-1.5 rounded-md border border-input px-2 py-1 text-xs"
-							>
-								<input type="checkbox" name="scopes" value={scope} class="h-3.5 w-3.5" />
-								<code>{scope}</code>
-							</label>
-						{/each}
-					</div>
+					{#each scopeGroups as group (group.id)}
+						<div>
+							<p class="text-xs font-medium text-muted-foreground">{group.label}</p>
+							{#if group.help}
+								<p class="mt-0.5 text-xs text-muted-foreground">{group.help}</p>
+							{/if}
+							<div class="mt-1.5 flex flex-wrap gap-2">
+								{#each group.scopes as scope (scope)}
+									<label
+										class="inline-flex items-center gap-1.5 rounded-md border border-input px-2 py-1 text-xs"
+									>
+										<input type="checkbox" name="scopes" value={scope} class="h-3.5 w-3.5" />
+										<span>{SCOPE_LABEL[scope]?.() ?? scope}</span>
+										<code class="text-muted-foreground">{scope}</code>
+									</label>
+								{/each}
+							</div>
+						</div>
+					{/each}
 				</fieldset>
 				<Button type="submit">{m.cms_api_keys_create()}</Button>
 			</form>

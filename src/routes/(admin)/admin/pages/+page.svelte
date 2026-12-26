@@ -4,21 +4,30 @@
 	import * as m from '$lib/paraglide/messages';
 	import { Button } from '$lib/components/ui';
 	import {
-		PageShell,
-		PageHeader,
-		DataTable,
-		TableToolbar,
+		Page,
+		IndexTable,
+		ActionMenu,
+		Banner,
 		StatusBadge,
-		type Column
+		EmptyState,
+		type Column,
+		type IndexView,
+		type MenuAction
 	} from '$lib/components/admin';
-	import { Files } from 'lucide-svelte';
+	import { ExternalLink, Pencil } from '@lucide/svelte';
 	import type { PageRecord } from '$lib/server/content/types';
 
 	let {
 		data,
 		form,
 	}: {
-		data: { pages: PageRecord[]; search: string };
+		data: {
+			pages: PageRecord[];
+			counts: { all: number; draft: number; published: number };
+			total: number;
+			page: number;
+			pageSize: number;
+		};
 		form:
 			| {
 					ok?: boolean;
@@ -29,81 +38,121 @@
 			| null;
 	} = $props();
 
+	const titleOf = (p: PageRecord) =>
+		p.localizations.en?.title ?? p.localizations.th?.title ?? '(untitled)';
+
+	const views = $derived<IndexView[]>([
+		{ label: m.admin_view_all(), value: '', count: data.counts.all },
+		{ label: m.status_draft(), value: 'draft', count: data.counts.draft },
+		{ label: m.status_published(), value: 'published', count: data.counts.published }
+	]);
+
+	const TEMPLATE_LABELS: Record<PageRecord['template'], () => string> = {
+		default: m.admin_page_template_default,
+		landing: m.admin_page_template_landing,
+		legal: m.admin_page_template_legal
+	};
+
+	function rowActions(p: PageRecord): MenuAction[] {
+		return [
+			{ label: m.cms_edit(), href: resolve('/(admin)/admin/pages/[id]', { id: p.id }), icon: Pencil },
+			...(p.status === 'published'
+				? [
+						{
+							label: m.admin_view_on_site(),
+							href: resolve('/(www)/[locale]/[...slug]', { locale: 'en', slug: p.slug }),
+							icon: ExternalLink,
+							external: true
+						}
+					]
+				: [])
+		];
+	}
+
 	const columns: Column<PageRecord>[] = [
 		{ key: 'title', header: m.cms_pages_col_title(), cell: titleCell },
-		{ key: 'slug', header: m.cms_pages_col_slug(), cell: slugCell },
 		{ key: 'status', header: m.col_status(), cell: statusCell },
-		{ key: 'template', header: m.cms_pages_col_template(), cell: templateCell }
+		{ key: 'template', header: m.cms_pages_col_template(), cell: templateCell },
+		{ key: 'actions', header: m.col_actions(), align: 'right', cell: actionsCell, mobile: 'end' }
 	];
 </script>
 
 {#snippet titleCell(p: PageRecord)}
-	<a
-		href={resolve('/(admin)/admin/pages/[id]', { id: p.id })}
-		class="rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-	>
-		{p.localizations.en?.title ?? p.localizations.th?.title ?? '(untitled)'}
-	</a>
-{/snippet}
-
-{#snippet slugCell(p: PageRecord)}
-	<span class="font-mono text-xs text-muted-foreground">/{p.slug}</span>
+	<span class="block">{titleOf(p)}</span>
+	<span class="block font-mono text-xs font-normal text-muted-foreground">/{p.slug}</span>
 {/snippet}
 
 {#snippet statusCell(p: PageRecord)}
-	<StatusBadge status={p.status} />
+	<StatusBadge domain="content" status={p.status} />
 {/snippet}
 
 {#snippet templateCell(p: PageRecord)}
-	<span class="text-xs text-muted-foreground">{p.template}</span>
+	<span class="text-muted-foreground">{TEMPLATE_LABELS[p.template]?.() ?? p.template}</span>
+{/snippet}
+
+{#snippet actionsCell(p: PageRecord)}
+	<ActionMenu
+		items={rowActions(p)}
+		label={m.admin_row_actions({ name: titleOf(p) })}
+		iconOnly
+		variant="ghost"
+		size="sm"
+	/>
 {/snippet}
 
 <svelte:head>
 	<title>{m.cms_pages()} — {m.cms_app_name()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader title={m.cms_pages()} description={m.cms_pages_help()} icon={Files}>
-		{#snippet actions()}
-			<Button href={resolve('/(admin)/admin/pages/new')}>{m.cms_pages_new()}</Button>
+<Page
+	width="wide"
+	title={m.cms_pages()}
+	description={m.cms_pages_help()}
+	primaryAction={{ label: m.cms_pages_new(), href: resolve('/(admin)/admin/pages/new') }}
+>
+	{#if form?.ok && form.seeded && form.seeded.length > 0}
+		<Banner tone="success" class="mb-4">
+			<p class="font-medium">{m.cms_pages_seeded({ n: form.seeded.length.toString() })}</p>
+			<ul class="mt-1 list-inside list-disc">
+				{#each form.seeded as s (s.id)}
+					<li>
+						<a href={resolve('/(admin)/admin/pages/[id]', { id: s.id })} class="underline hover:no-underline"
+							>/{s.slug}</a
+						>
+					</li>
+				{/each}
+			</ul>
+		</Banner>
+	{/if}
+
+	<IndexTable
+		caption={m.cms_pages()}
+		{columns}
+		rows={data.pages}
+		getKey={(p) => p.id}
+		rowHref={(p) => resolve('/(admin)/admin/pages/[id]', { id: p.id })}
+		{views}
+		searchPlaceholder={m.cms_search_pages()}
+		page={data.page}
+		pageSize={data.pageSize}
+		total={data.total}
+	>
+		{#snippet empty()}
+			<EmptyState class="border-0" title={m.cms_pages()} description={m.cms_pages_empty()}>
+				{#snippet action()}
+					<Button href={resolve('/(admin)/admin/pages/new')}>{m.cms_pages_new()}</Button>
+				{/snippet}
+				{#snippet secondaryAction()}
+					<form method="POST" action="?/seedLegal" use:enhance>
+						<Button
+							type="submit"
+							variant="outline"
+							class="h-auto min-h-11 max-w-full whitespace-normal py-2 text-left sm:min-h-9"
+							>{m.cms_pages_seed_legal()}</Button
+						>
+					</form>
+				{/snippet}
+			</EmptyState>
 		{/snippet}
-	</PageHeader>
-
-	<TableToolbar searchPlaceholder={m.cms_search_pages()} />
-
-	<div class="space-y-6">
-		{#if form?.ok && form.seeded && form.seeded.length > 0}
-			<div class="rounded-md border border-border bg-emerald-50 px-4 py-3 text-sm dark:bg-emerald-950/30">
-				<p class="font-medium text-emerald-900 dark:text-emerald-100">
-					{m.cms_pages_seeded({ n: form.seeded.length.toString() })}
-				</p>
-				<ul class="mt-1 list-inside list-disc text-emerald-800 dark:text-emerald-200">
-					{#each form.seeded as s (s.id)}
-						<li>
-							<a
-								href={resolve('/(admin)/admin/pages/[id]', { id: s.id })}
-								class="underline hover:no-underline">/{s.slug}</a
-							>
-						</li>
-					{/each}
-				</ul>
-			</div>
-		{/if}
-
-		<DataTable columns={columns} rows={data.pages} getKey={(p) => p.id}>
-			{#snippet empty()}
-				{#if data.search}
-					<!-- A search matching nothing must not read as "you have no pages". -->
-					<p class="text-sm text-muted-foreground">{m.admin_no_results()}</p>
-				{:else}
-					<div class="space-y-3">
-						<p class="text-sm text-muted-foreground">{m.cms_pages_empty()}</p>
-						<form method="POST" action="?/seedLegal" use:enhance>
-							<Button type="submit" variant="outline">{m.cms_pages_seed_legal()}</Button>
-						</form>
-					</div>
-				{/if}
-			{/snippet}
-		</DataTable>
-	</div>
-</PageShell>
+	</IndexTable>
+</Page>

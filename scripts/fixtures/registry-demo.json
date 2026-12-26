@@ -11,6 +11,7 @@
     "Shape:",
     "  collections[].fields[]  -> collection_fields rows",
     "  entries[].key           -> local handle used to wire relations",
+    "                             (optional: defaults to slug; keys must be unique)",
     "  entries[].data          -> non-localized values (entries.data_json)",
     "  entries[].localizations -> per-locale values (entry_localizations)",
     "  entries[].relations     -> ordered edges (entry_relations)",

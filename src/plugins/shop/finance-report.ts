@@ -208,3 +208,34 @@ export function financeReportToCsv(report: FinanceReport): string {
     line("TOTAL", report.totals),
   ].join("\n");
 }
+
+/**
+ * Orders that collected money since `sinceIso` (by created_at, the
+ * report's day rule) and their revenue net of ledger refunds — the
+ * dashboard's "today" / "this week" tiles. Same collected-money rule as
+ * the report: pending (unpaid) and cancelled orders never count, so an
+ * anonymous checkout that is never paid cannot inflate revenue.
+ */
+export async function collectedOrderTotals(
+  d1: D1Database,
+  sinceIso: string,
+): Promise<{ orders: number; revenueSatang: number }> {
+  const row = await d1
+    .prepare(
+      `SELECT count(*) AS orders,
+              coalesce(sum(o.total_satang - coalesce((
+                SELECT sum(abs(a.amount_satang)) FROM shop_order_adjustments a
+                WHERE a.order_id = o.id
+                  AND a.kind IN ('refund_full', 'refund_partial')
+              ), 0)), 0) AS revenueSatang
+       FROM shop_orders o
+       WHERE o.created_at >= ?1
+         AND o.financial_status IN ('paid', 'partially_refunded', 'refunded')`,
+    )
+    .bind(sinceIso)
+    .first<{ orders: number; revenueSatang: number }>();
+  return {
+    orders: Number(row?.orders ?? 0),
+    revenueSatang: Number(row?.revenueSatang ?? 0),
+  };
+}

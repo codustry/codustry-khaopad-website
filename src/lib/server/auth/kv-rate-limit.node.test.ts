@@ -62,26 +62,63 @@ beforeEach(() => {
 });
 
 describe("createKvRateLimitStorage", () => {
-  it("round-trips a rate-limit entry", async () => {
-    const { kv } = fakeKv();
-    const storage = createKvRateLimitStorage(kv);
-    const entry = { key: "1.2.3.4|/sign-in/email", count: 2, lastRequest: 123 };
+  const RULE = { window: 10, max: 3 };
 
-    await storage.set(entry.key, entry);
-    expect(await storage.get(entry.key)).toEqual(entry);
+  /** Storage + fake KV sharing one controllable clock. */
+  function setup() {
+    const f = fakeKv();
+    let t = 1_000_000;
+    const storage = createKvRateLimitStorage(f.kv, () => t);
+    return {
+      ...f,
+      storage,
+      advance(seconds: number) {
+        t += seconds * 1000;
+        f.advance(seconds);
+      },
+    };
+  }
+
+  it("allows up to max requests in a window, then blocks with retryAfter", async () => {
+    const { storage, advance } = setup();
+    const key = "1.2.3.4|/sign-in/email";
+    for (let i = 0; i < RULE.max; i++) {
+      expect(await storage.consume(key, RULE)).toEqual({
+        allowed: true,
+        retryAfter: null,
+      });
+    }
+    advance(4);
+    expect(await storage.consume(key, RULE)).toEqual({
+      allowed: false,
+      retryAfter: 6,
+    });
   });
 
-  it("returns null for a missing key", async () => {
-    const storage = createKvRateLimitStorage(fakeKv().kv);
-    expect(await storage.get("nope|/sign-in/email")).toBeNull();
+  it("starts a fresh window once the old one has elapsed", async () => {
+    const { storage, advance } = setup();
+    for (let i = 0; i < RULE.max; i++) await storage.consume("k", RULE);
+    expect((await storage.consume("k", RULE)).allowed).toBe(false);
+
+    advance(RULE.window);
+    expect(await storage.consume("k", RULE)).toEqual({
+      allowed: true,
+      retryAfter: null,
+    });
+  });
+
+  it("keys are independent", async () => {
+    const { storage } = setup();
+    for (let i = 0; i < RULE.max; i++) await storage.consume("a", RULE);
+    expect((await storage.consume("a", RULE)).allowed).toBe(false);
+    expect((await storage.consume("b", RULE)).allowed).toBe(true);
   });
 
   it("namespaces every entry under the auth:rl: prefix", async () => {
-    const { kv, store } = fakeKv();
-    const storage = createKvRateLimitStorage(kv);
+    const { storage, store } = setup();
     const key = "1.2.3.4|/change-password";
 
-    await storage.set(key, { key, count: 1, lastRequest: 1 });
+    await storage.consume(key, RULE);
 
     expect([...store.keys()]).toEqual([`auth:rl:${key}`]);
     // Pin the prefix itself: CONTENT_CACHE is shared with the query cache
@@ -91,44 +128,42 @@ describe("createKvRateLimitStorage", () => {
   });
 
   it("does not read entries written outside its prefix (no CONTENT_CACHE bleed)", async () => {
-    const { kv, store } = fakeKv();
-    const storage = createKvRateLimitStorage(kv);
-    // An unprefixed entry with the same logical key, as another CONTENT_CACHE
-    // tenant might write.
+    const { storage, store } = setup();
+    // An unprefixed, over-limit entry with the same logical key, as another
+    // CONTENT_CACHE tenant might write.
     store.set("1.2.3.4|/sign-in/email", {
-      value: JSON.stringify({ key: "x", count: 99, lastRequest: 1 }),
+      value: JSON.stringify({ count: 99, windowStart: 1_000_000 }),
       expiresAt: Infinity,
     });
 
-    expect(await storage.get("1.2.3.4|/sign-in/email")).toBeNull();
+    expect(
+      (await storage.consume("1.2.3.4|/sign-in/email", RULE)).allowed,
+    ).toBe(true);
   });
 
   it("writes with a TTL >= KV's 60s minimum and >= the longest 60s window", async () => {
-    expect(AUTH_RATE_LIMIT_TTL_SECONDS).toBeGreaterThanOrEqual(60);
     // The longest built-in Better Auth window (OTP send / password reset)
     // is 60s; the TTL must outlive it or counters vanish mid-window.
     expect(AUTH_RATE_LIMIT_TTL_SECONDS).toBeGreaterThanOrEqual(60);
 
     // And the adapter actually passes it (the fake throws on ttl < 60).
-    const { kv, store } = fakeKv();
-    await createKvRateLimitStorage(kv).set("k", {
-      key: "k",
-      count: 1,
-      lastRequest: 1,
-    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { storage, store } = setup();
+    await storage.consume("k", { window: 60, max: 1 });
     expect(store.size).toBe(1);
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
   it("entries expire after the TTL", async () => {
-    const { kv, advance } = fakeKv();
-    const storage = createKvRateLimitStorage(kv);
-    await storage.set("k", { key: "k", count: 3, lastRequest: 1 });
+    const { storage, store, advance } = setup();
+    await storage.consume("k", RULE);
 
     advance(AUTH_RATE_LIMIT_TTL_SECONDS - 1);
-    expect(await storage.get("k")).not.toBeNull();
-
+    expect(store.size).toBe(1);
     advance(2);
-    expect(await storage.get("k")).toBeNull();
+    // Expired in KV: the next consume starts over at count 1.
+    await storage.consume("k", RULE);
+    expect(JSON.parse(store.get("auth:rl:k")!.value).count).toBe(1);
   });
 
   it("fails open when KV.get throws — and logs once, not per request", async () => {
@@ -140,8 +175,11 @@ describe("createKvRateLimitStorage", () => {
       put: async () => {},
     });
 
-    expect(await storage.get("k")).toBeNull();
-    expect(await storage.get("k")).toBeNull();
+    expect(await storage.consume("k", RULE)).toEqual({
+      allowed: true,
+      retryAfter: null,
+    });
+    expect((await storage.consume("k", RULE)).allowed).toBe(true);
     expect(errorSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -154,16 +192,16 @@ describe("createKvRateLimitStorage", () => {
       },
     });
 
-    await expect(
-      storage.set("k", { key: "k", count: 1, lastRequest: 1 }),
-    ).resolves.toBeUndefined();
-    await storage.set("k", { key: "k", count: 2, lastRequest: 2 });
+    await expect(storage.consume("k", RULE)).resolves.toEqual({
+      allowed: true,
+      retryAfter: null,
+    });
+    await storage.consume("k", RULE);
     expect(errorSpy).toHaveBeenCalledTimes(1);
   });
 
   it("treats a corrupt stored entry as absent", async () => {
-    const { kv, store } = fakeKv();
-    const storage = createKvRateLimitStorage(kv);
+    const { storage, store } = setup();
     store.set("auth:rl:bad-json", { value: "{not json", expiresAt: Infinity });
     store.set("auth:rl:bad-shape", {
       value: JSON.stringify({ hello: "world" }),
@@ -171,8 +209,8 @@ describe("createKvRateLimitStorage", () => {
     });
 
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await storage.get("bad-json")).toBeNull();
-    expect(await storage.get("bad-shape")).toBeNull();
+    expect((await storage.consume("bad-json", RULE)).allowed).toBe(true);
+    expect((await storage.consume("bad-shape", RULE)).allowed).toBe(true);
     expect(errorSpy).toHaveBeenCalledTimes(1); // JSON.parse throw logs; shape check doesn't
   });
 });
@@ -202,8 +240,9 @@ describe("createAuth rate-limit wiring", () => {
 
     expect(auth.options.rateLimit?.enabled).toBe(true);
     expect(auth.options.rateLimit?.customStorage).toBeDefined();
-    expect(typeof auth.options.rateLimit?.customStorage?.get).toBe("function");
-    expect(typeof auth.options.rateLimit?.customStorage?.set).toBe("function");
+    expect(typeof auth.options.rateLimit?.customStorage?.consume).toBe(
+      "function",
+    );
   });
 
   it("the wired storage actually talks to the provided KV namespace", async () => {
@@ -214,10 +253,9 @@ describe("createAuth rate-limit wiring", () => {
     });
 
     const key = "9.9.9.9|/sign-in/email";
-    await auth.options.rateLimit!.customStorage!.set(key, {
-      key,
-      count: 1,
-      lastRequest: 42,
+    await auth.options.rateLimit!.customStorage!.consume(key, {
+      window: 10,
+      max: 3,
     });
     expect(store.has(`auth:rl:${key}`)).toBe(true);
   });

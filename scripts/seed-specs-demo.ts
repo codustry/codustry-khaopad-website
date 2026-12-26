@@ -31,12 +31,7 @@ import {
 interface FixtureAttribute {
   key: string;
   dataType:
-    | "number"
-    | "measurement"
-    | "select"
-    | "multiselect"
-    | "boolean"
-    | "text";
+    "number" | "measurement" | "select" | "multiselect" | "boolean" | "text";
   measureFamily?: string;
   options?: string[];
   groupKey?: string;

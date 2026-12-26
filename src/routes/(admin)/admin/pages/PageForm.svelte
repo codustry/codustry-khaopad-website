@@ -1,9 +1,16 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
+	import { isoToLocalInput, localInputOffset, TZ_OFFSET_FIELD } from '$lib/datetime-local';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
 	import { slugify } from '$lib/utils';
 	import MarkdownEditor from '$lib/components/editor/MarkdownEditor.svelte';
+	import SaveBar from '$lib/components/admin/SaveBar.svelte';
+	import Card from '$lib/components/admin/Card.svelte';
+	import ResourceLayout from '$lib/components/admin/ResourceLayout.svelte';
+	import Select from '$lib/components/admin/Select.svelte';
+	import LocaleTabs, { type LocaleTabState } from '$lib/components/admin/LocaleTabs.svelte';
+	import { toast } from '$lib/components/admin/toast.svelte';
+	import { DirtyState, guardUnsavedChanges } from '$lib/components/admin/dirty-state.svelte';
 	import type { PageRecord } from '$lib/server/content/types';
 
 	type Values = {
@@ -26,11 +33,18 @@
 		formState = null,
 		action = '',
 		submitLabel,
+		id = 'page-form',
+		// Written by the $effect below; the parent reads it via bind:saving.
+		saving = $bindable(false),
 	}: {
 		existing?: PageRecord | null;
 		formState?: { error?: string; values?: Partial<Values> } | null;
 		action?: string;
 		submitLabel: string;
+		/** Form id, so the page header's Save button can submit it. */
+		id?: string;
+		/** True while a save is in flight; the header button reads it. */
+		saving?: boolean;
 	} = $props();
 
 	const initial = (): Values => ({
@@ -51,16 +65,6 @@
 			formState?.values?.publishedAtLocal ?? isoToLocalInput(existing?.publishedAt) ?? '',
 	});
 
-	function isoToLocalInput(iso: string | null | undefined): string | null {
-		if (!iso) return null;
-		const d = new Date(iso);
-		if (Number.isNaN(d.getTime())) return null;
-		const pad = (n: number) => n.toString().padStart(2, '0');
-		return (
-			`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-			`T${pad(d.getHours())}:${pad(d.getMinutes())}`
-		);
-	}
 
 	const seed = initial();
 	let titleEn = $state(seed.titleEn);
@@ -89,46 +93,59 @@
 	const draftScope = $derived(existing?.id ?? 'new');
 	let editorEn = $state<{ clearDraft: () => void } | null>(null);
 	let editorTh = $state<{ clearDraft: () => void } | null>(null);
+
+	$effect(() => {
+		saving = loading;
+	});
+
+	let activeLocale = $state('en');
+	const enState = $derived<LocaleTabState>(
+		titleEn.trim() && bodyEn.trim() ? 'complete' : 'missing'
+	);
+	const thState = $derived<LocaleTabState>(
+		!titleTh.trim() && !bodyTh.trim()
+			? 'empty'
+			: titleTh.trim() && bodyTh.trim()
+				? 'complete'
+				: 'missing'
+	);
+
+	const TEMPLATES: Array<{ value: PageRecord['template']; label: () => string }> = [
+		{ value: 'default', label: m.admin_page_template_default },
+		{ value: 'landing', label: m.admin_page_template_landing },
+		{ value: 'legal', label: m.admin_page_template_legal },
+	];
+
+	const inputClass =
+		'mt-1 w-full rounded-md border border-input bg-card px-3 py-2 text-base shadow-sm sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1';
+
+	// Same dirty model as the article editor: serialise the tracked
+	// fields so typing and undoing reads as clean again.
+	const snapshot = () =>
+		JSON.stringify([
+			titleEn, bodyEn, seoTitleEn, seoDescriptionEn,
+			titleTh, bodyTh, seoTitleTh, seoDescriptionTh,
+			slugInput, template, status, publishedAtLocal,
+		]);
+	const dirty = new DirtyState(snapshot());
+	$effect(() => dirty.update(snapshot()));
+	guardUnsavedChanges(() => dirty.dirty, m.admin_leave_confirm());
 </script>
 
-<form
-	method="POST"
-	{action}
-	class="space-y-6"
-	use:enhance={() => {
-		loading = true;
-		return async ({ update, result }) => {
-			await update();
-			loading = false;
-			if (result.type === 'success' || result.type === 'redirect') {
-				editorEn?.clearDraft();
-				editorTh?.clearDraft();
-			}
-		};
-	}}
->
-	{#if formState?.error}
-		<div class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
-			{formState.error}
-		</div>
-	{/if}
-
-	<section class="border border-border rounded-lg p-4 space-y-4">
-		<header>
-			<h2 class="font-semibold">EN</h2>
-			<p class="text-xs text-muted-foreground">{m.cms_article_en_required_help()}</p>
-		</header>
+{#snippet localeFields(locale: 'en' | 'th')}
+	{@const en = locale === 'en'}
+	<p class="text-[13px] leading-[18px] text-muted-foreground">
+		{en ? m.cms_article_en_required_help() : m.cms_article_th_optional_help()}
+	</p>
+	{#if en}
 		<label class="block">
-			<span class="text-sm font-medium">{m.cms_title_en()}</span>
-			<input
-				name="title_en"
-				bind:value={titleEn}
-				required
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			/>
+			<span class="text-sm font-medium">
+				{m.cms_title_en()}<span class="text-destructive" aria-hidden="true">*</span>
+			</span>
+			<input name="title_en" bind:value={titleEn} required class={inputClass} />
 		</label>
 		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
+			<label for="body_en" class="text-sm font-medium">{m.cms_body()}</label>
 			<div class="mt-1">
 				<MarkdownEditor
 					bind:this={editorEn}
@@ -140,46 +157,13 @@
 				/>
 			</div>
 		</div>
-		<details class="rounded-md border border-border bg-muted/20">
-			<summary class="cursor-pointer px-3 py-2 text-sm font-medium">{m.cms_seo_section()}</summary>
-			<div class="space-y-3 p-3 pt-2">
-				<label class="block">
-					<span class="text-xs font-medium">{m.cms_seo_title_label()}</span>
-					<input
-						name="seo_title_en"
-						bind:value={seoTitleEn}
-						placeholder={titleEn}
-						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-					/>
-				</label>
-				<label class="block">
-					<span class="text-xs font-medium">{m.cms_seo_description_label()}</span>
-					<textarea
-						name="seo_description_en"
-						bind:value={seoDescriptionEn}
-						rows="2"
-						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-					></textarea>
-				</label>
-			</div>
-		</details>
-	</section>
-
-	<section class="border border-border rounded-lg p-4 space-y-4">
-		<header>
-			<h2 class="font-semibold">TH</h2>
-			<p class="text-xs text-muted-foreground">{m.cms_article_th_optional_help()}</p>
-		</header>
+	{:else}
 		<label class="block">
 			<span class="text-sm font-medium">{m.cms_title_th()}</span>
-			<input
-				name="title_th"
-				bind:value={titleTh}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			/>
+			<input name="title_th" bind:value={titleTh} class={inputClass} />
 		</label>
 		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
+			<label for="body_th" class="text-sm font-medium">{m.cms_body()}</label>
 			<div class="mt-1">
 				<MarkdownEditor
 					bind:this={editorTh}
@@ -190,88 +174,137 @@
 				/>
 			</div>
 		</div>
-		<details class="rounded-md border border-border bg-muted/20">
-			<summary class="cursor-pointer px-3 py-2 text-sm font-medium">{m.cms_seo_section()}</summary>
-			<div class="space-y-3 p-3 pt-2">
+	{/if}
+	<details class="rounded-[var(--admin-radius-control)] border border-border" open={en}>
+		<summary
+			class="cursor-pointer rounded-[var(--admin-radius-control)] px-3 py-2 text-sm font-medium hover:bg-muted"
+		>
+			{m.cms_seo_section()}
+		</summary>
+		<div class="space-y-3 border-t border-border p-3">
+			{#if en}
 				<label class="block">
-					<span class="text-xs font-medium">{m.cms_seo_title_label()}</span>
-					<input
-						name="seo_title_th"
-						bind:value={seoTitleTh}
-						placeholder={titleTh}
-						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-					/>
+					<span class="text-sm font-medium">{m.cms_seo_title_label()}</span>
+					<input name="seo_title_en" bind:value={seoTitleEn} placeholder={titleEn} class={inputClass} />
 				</label>
 				<label class="block">
-					<span class="text-xs font-medium">{m.cms_seo_description_label()}</span>
-					<textarea
-						name="seo_description_th"
-						bind:value={seoDescriptionTh}
-						rows="2"
-						class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
+					<span class="text-sm font-medium">{m.cms_seo_description_label()}</span>
+					<textarea name="seo_description_en" bind:value={seoDescriptionEn} rows="2" class={inputClass}
 					></textarea>
 				</label>
-			</div>
-		</details>
-	</section>
+			{:else}
+				<label class="block">
+					<span class="text-sm font-medium">{m.cms_seo_title_label()}</span>
+					<input name="seo_title_th" bind:value={seoTitleTh} placeholder={titleTh} class={inputClass} />
+				</label>
+				<label class="block">
+					<span class="text-sm font-medium">{m.cms_seo_description_label()}</span>
+					<textarea name="seo_description_th" bind:value={seoDescriptionTh} rows="2" class={inputClass}
+					></textarea>
+				</label>
+			{/if}
+		</div>
+	</details>
+{/snippet}
 
-	<section class="border border-border rounded-lg p-4 space-y-4">
-		<header><h2 class="font-semibold">{m.cms_article_details()}</h2></header>
-		<label class="block">
-			<span class="text-sm font-medium">{m.cms_slug()}</span>
-			<input
-				name="slug"
-				value={displayedSlug}
-				oninput={onSlugInput}
-				placeholder={derivedSlug}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm font-mono"
-			/>
-			<span class="text-xs text-muted-foreground">{m.cms_pages_slug_help()}</span>
-		</label>
-		<label class="block">
-			<span class="text-sm font-medium">{m.cms_pages_template()}</span>
-			<select
-				name="template"
-				bind:value={template}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			>
-				<option value="default">default</option>
-				<option value="landing">landing</option>
-				<option value="legal">legal</option>
-			</select>
-		</label>
-		<label class="block">
-			<span class="text-sm font-medium">{m.col_status()}</span>
-			<select
-				name="status"
-				bind:value={status}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			>
-				<option value="draft">{m.status_draft()}</option>
-				<option value="published">{m.status_published()}</option>
-			</select>
-		</label>
-		<label class="block">
-			<span class="text-sm font-medium">{m.cms_published_at()}</span>
-			<input
-				type="datetime-local"
-				name="published_at_local"
-				bind:value={publishedAtLocal}
-				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-			/>
-		</label>
-	</section>
-
-	<div class="flex items-center justify-between">
-		<a href={resolve('/(admin)/admin/pages')} class="text-sm text-muted-foreground hover:underline">
-			← {m.cms_back_to_list()}
-		</a>
-		<button
-			type="submit"
-			disabled={loading}
-			class="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm hover:opacity-90 disabled:opacity-50"
+<form
+	{id}
+	method="POST"
+	{action}
+	use:enhance={() => {
+		loading = true;
+		// Mutes the navigate-away guard during the save (create ends in a
+		// redirect, which would otherwise prompt about "unsaved" changes).
+		dirty.beginSave();
+		return async ({ update, result }) => {
+			await update();
+			loading = false;
+			if (result.type === 'success' || result.type === 'redirect') {
+				dirty.commit(snapshot());
+				if (result.type === 'success') toast.success(m.admin_toast_saved());
+				editorEn?.clearDraft();
+				editorTh?.clearDraft();
+			} else {
+				dirty.abortSave();
+			}
+		};
+	}}
+>
+	{#if formState?.error}
+		<div
+			role="alert"
+			class="mb-4 rounded-[var(--admin-radius-card)] border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive"
 		>
-			{loading ? m.cms_saving() : submitLabel}
-		</button>
-	</div>
+			{formState.error}
+		</div>
+	{/if}
+
+	<!-- Field names are unchanged, so the save action reads the same POST body. -->
+	<ResourceLayout>
+		{#snippet main()}
+			<Card title={m.admin_page_content()}>
+				<LocaleTabs
+					locales={[
+						{ code: 'en', label: m.admin_article_content_en(), state: enState },
+						{ code: 'th', label: m.admin_article_content_th(), state: thState }
+					]}
+					bind:active={activeLocale}
+				>
+					{#snippet panel(code)}
+						{@render localeFields(code === 'th' ? 'th' : 'en')}
+					{/snippet}
+				</LocaleTabs>
+			</Card>
+		{/snippet}
+
+		{#snippet priority()}
+			<Card title={m.col_status()}>
+				<label class="block">
+					<span class="sr-only">{m.col_status()}</span>
+					<Select name="status" bind:value={status}>
+						<option value="draft">{m.status_draft()}</option>
+						<option value="published">{m.status_published()}</option>
+					</Select>
+				</label>
+				<label class="block">
+					<span class="text-sm font-medium">{m.cms_published_at()}</span>
+					<input type="datetime-local" name="published_at_local" bind:value={publishedAtLocal} class={inputClass} />
+					<!-- The browser's UTC offset for this instant, so the server reads the
+						zone-less value in the editor's zone rather than its own. -->
+					<input type="hidden" name={TZ_OFFSET_FIELD} value={localInputOffset(publishedAtLocal)} />
+					<span class="mt-1.5 block text-[13px] leading-[18px] text-muted-foreground">
+						{m.cms_published_at_help()}
+					</span>
+				</label>
+			</Card>
+		{/snippet}
+
+		{#snippet aside()}
+			<Card title={m.admin_page_settings()}>
+				<label class="block">
+					<span class="text-sm font-medium">{m.cms_pages_template()}</span>
+					<Select name="template" bind:value={template} class="mt-1">
+						{#each TEMPLATES as t (t.value)}
+							<option value={t.value}>{t.label()}</option>
+						{/each}
+					</Select>
+				</label>
+				<label class="block">
+					<span class="text-sm font-medium">{m.cms_slug()}</span>
+					<input
+						name="slug"
+						value={displayedSlug}
+						oninput={onSlugInput}
+						placeholder={derivedSlug}
+						class={`${inputClass} font-mono`}
+					/>
+					<span class="mt-1.5 block text-[13px] leading-[18px] text-muted-foreground">
+						{m.cms_pages_slug_help()}
+					</span>
+				</label>
+			</Card>
+		{/snippet}
+	</ResourceLayout>
+
+	<SaveBar dirty={dirty.dirty} saving={loading} saveLabel={submitLabel} alwaysVisible={!existing} />
 </form>
