@@ -11,6 +11,7 @@
  * the response never discloses whether an order number exists. Same
  * disclosure budget philosophy as /api/shop/order/[n]/status.
  */
+import { isValidEmail } from "$lib/email";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { and, avg, count, desc, eq, gte, isNotNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -57,7 +58,7 @@ export function validateReviewPayload(input: {
   body: string;
 }): { ok: true } | { ok: false; error: string } {
   if (!input.productId) return { ok: false, error: "Missing product id." };
-  if (!input.email || !/.+@.+\..+/.test(input.email)) {
+  if (!input.email || !isValidEmail(input.email)) {
     return { ok: false, error: "A valid email is required." };
   }
   if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {

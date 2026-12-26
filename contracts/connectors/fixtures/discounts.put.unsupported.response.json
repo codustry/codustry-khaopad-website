@@ -1,0 +1,16 @@
+{
+  "error": {
+    "code": "unsupported_feature",
+    "message": "This site can't run part of this promotion.",
+    "request_id": "req_01J0PRM",
+    "details": {
+      "features": [
+        {
+          "feature": "gift_variant_not_found",
+          "path": "rewards.gift_variant_sku",
+          "sku": "MINI-5ML"
+        }
+      ]
+    }
+  }
+}

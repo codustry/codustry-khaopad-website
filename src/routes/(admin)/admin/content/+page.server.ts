@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * /admin/content — registry collection index — Phase 4 (#68 §F).
  *
@@ -138,7 +139,7 @@ export const actions: Actions = {
       return { success: true, message: `Deleted "${apiId}"` };
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to delete",
+        error: err instanceof Error ? dbErrorMessage(err) : "Failed to delete",
       });
     }
   },

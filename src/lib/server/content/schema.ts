@@ -1,8 +1,11 @@
+import { sql } from "drizzle-orm";
 import {
+  index,
   sqliteTable,
   text,
   integer,
   primaryKey,
+  uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
 // ─── Users & Auth (Better Auth managed) ──────────────────
@@ -225,8 +228,12 @@ export const mediaFolders = sqliteTable("media_folders", {
 export const siteSettings = sqliteTable("site_settings", {
   key: text("key").primaryKey(),
   value: text("value").notNull(), // JSON string
+  // The SQL default (0042) covers raw-SQL writers such as seed scripts and
+  // `wrangler d1 execute`; it produces the same ISO-8601 UTC shape as
+  // `toISOString()`. Drizzle inserts still go through `$defaultFn`.
   updatedAt: text("updated_at")
     .notNull()
+    .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`)
     .$defaultFn(() => new Date().toISOString()),
 });
 
@@ -472,6 +479,58 @@ export const pageViews = sqliteTable(
   }),
 );
 
+// ─── Visitor sources (v4.6) ──────────────────────────────
+// Same counter discipline as `page_views`, one dimension wider: the
+// composite PK is (date, channel, source, medium, campaign, path) and
+// the only payload is a count.
+//
+// The shape is the privacy guarantee. There is no id, no timestamp
+// finer than the UTC date, and no session column — so a row says
+// "N landings matched this description that day" and cannot say who,
+// in what order, or whether N was one person or N people. A per-visit
+// row carrying (timestamp, referrer, path) would reconstruct an
+// individual's journey; this cannot, and must not grow a column that
+// would let it.
+//
+// Every string dimension is normalised to a bounded token by
+// `classifySource` (see ../analytics/sources.ts) before it reaches
+// here, so a `?utm_source=<random>` spray collapses into "other"
+// rather than growing the table.
+
+export const visitorSources = sqliteTable(
+  "visitor_sources",
+  {
+    /** UTC date in YYYY-MM-DD form. */
+    date: text("date").notNull(),
+    channel: text("channel", {
+      enum: ["direct", "organic_search", "social", "referral", "internal"],
+    }).notNull(),
+    /** Referrer origin reduced to a known name, or utm_source. */
+    source: text("source").notNull(),
+    /** organic | social | referral | internal | none, or utm_medium. */
+    medium: text("medium").notNull(),
+    /** utm_campaign, or the literal "none" when untagged. */
+    campaign: text("campaign").notNull(),
+    /** Landing pathname including locale prefix; no querystring. */
+    path: text("path").notNull(),
+    count: integer("count")
+      .notNull()
+      .$defaultFn(() => 0),
+  },
+  (table) => ({
+    pk: primaryKey({
+      columns: [
+        table.date,
+        table.channel,
+        table.source,
+        table.medium,
+        table.campaign,
+        table.path,
+      ],
+    }),
+  }),
+);
+
 // Anonymized search log (v1.8). Only the search term + date — no IP,
 // no consent context (the search box is functional, not analytics-
 // gated). Used to surface "what users wanted but didn't find" so
@@ -488,6 +547,26 @@ export const searchLog = sqliteTable("search_log", {
     .notNull()
     .$defaultFn(() => new Date().toISOString()),
 });
+
+// ─── Search synonyms (0050) ──────────────────────────────
+// Admin-managed groups of interchangeable search terms ("น้ำหอม",
+// "perfume", "fragrance"). Storefront product and article search expand
+// a query with every other term of a matching group. Pure helpers in
+// $lib/search/synonyms; data access in $lib/server/search/synonyms.
+
+export const searchSynonyms = sqliteTable("search_synonyms", {
+  id: text("id").primaryKey(),
+  /** JSON array of terms, normalised by parseSynonymTerms(). */
+  terms: text("terms").notNull(),
+  createdAt: text("created_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+  updatedAt: text("updated_at")
+    .notNull()
+    .$defaultFn(() => new Date().toISOString()),
+});
+
+export type SearchSynonymRow = typeof searchSynonyms.$inferSelect;
 
 // ─── Forms (v2.0a) ───────────────────────────────────────
 // Editor builds a small form (contact, lead capture, RSVP, etc.) by
@@ -633,6 +712,21 @@ export const webhooks = sqliteTable("webhooks", {
   /** JSON array of event names this webhook subscribes to. */
   events: text("events").notNull(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  /**
+   * Body format (connectors phase 1). `legacy`: `{ eventId, event,
+   * deliveredAt, data }` with the full payload. `event_v1`: the thin,
+   * versioned event of the connector contract, `{ id, type, created_at,
+   * api_version, data }`; receivers fetch the full record.
+   */
+  format: text("format", { enum: ["legacy", "event_v1"] })
+    .notNull()
+    .default("legacy"),
+  /**
+   * Set when a connector owns this subscription. Events that connector
+   * caused (`origin_connector`) are never sent back to it, and
+   * disconnecting it deletes the subscription.
+   */
+  connectorId: text("connector_id"),
   createdBy: text("created_by").references(() => users.id, {
     onDelete: "set null",
   }),
@@ -644,9 +738,11 @@ export const webhooks = sqliteTable("webhooks", {
     .$defaultFn(() => new Date().toISOString()),
 });
 
-// Each delivery attempt — successful or failed. Bounded retention by
-// the operator (delete old rows manually for now; a future v2.x cron
-// can prune). The CMS delivery log reads from here.
+// One delivery of one event to one webhook (#113, migration 0043),
+// updated in place on every attempt. Rows written before 0043 are
+// per-attempt records with a terminal status. Pending rows are drained
+// by /api/webhooks/cron/retry; terminal rows older than the retention
+// window are pruned by the same sweep. The CMS delivery log reads here.
 
 export const webhookDeliveries = sqliteTable("webhook_deliveries", {
   id: text("id").primaryKey(),
@@ -663,16 +759,27 @@ export const webhookDeliveries = sqliteTable("webhook_deliveries", {
   responseExcerpt: text("response_excerpt"),
   /** Wall-clock ms taken by the fetch. */
   durationMs: integer("duration_ms"),
-  /** 1-based attempt counter; first try is 1. */
+  /** Attempts made so far (0 until the first one finishes). */
   attempt: integer("attempt").notNull().default(1),
-  /** When `attempt < max_attempts` and `ok=false`, this is the next
-   *  retry time; the dispatcher polls due rows on a cron tick. Null
-   *  when delivered or exhausted. */
+  /** While `status = 'pending'`: when the next attempt is due (or, while
+   *  an attempt is in flight, when its claim lapses). Null otherwise. */
   nextAttemptAt: text("next_attempt_at"),
   ok: integer("ok", { mode: "boolean" }).notNull().default(false),
   createdAt: text("created_at")
     .notNull()
     .$defaultFn(() => new Date().toISOString()),
+  /** Stable event id, the same on every attempt and every webhook; sent
+   *  as `X-Khaopad-Event-Id`. Null only on rows from before 0043 that
+   *  the migration did not backfill. */
+  eventId: text("event_id"),
+  /** pending | succeeded | failed | dead — see migration 0043. */
+  status: text("status", {
+    enum: ["pending", "succeeded", "failed", "dead"],
+  })
+    .notNull()
+    .default("pending"),
+  /** Time of the last attempt or requeue. */
+  updatedAt: text("updated_at"),
 });
 
 // ─── API keys (v2.0d) ────────────────────────────────────
@@ -709,6 +816,143 @@ export const apiKeys = sqliteTable("api_keys", {
     .notNull()
     .$defaultFn(() => new Date().toISOString()),
 });
+
+// ─── Admin API idempotency (connectors phase 1) ─────────────
+//
+// One row per (API key, Idempotency-Key) for POST/PUT calls on
+// /api/v1/admin/*. A retry with the same key and the same request body
+// within 24 hours replays the stored response; the same key with a
+// different body is refused. Rows older than 24 hours are swept.
+
+export const apiIdempotencyKeys = sqliteTable(
+  "api_idempotency_keys",
+  {
+    apiKeyId: text("api_key_id").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    method: text("method").notNull(),
+    path: text("path").notNull(),
+    /** SHA-256 hex of method + path + raw body. */
+    requestHash: text("request_hash").notNull(),
+    status: integer("status").notNull(),
+    responseBody: text("response_body").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.apiKeyId, t.idempotencyKey] }),
+    createdIdx: index("api_idempotency_keys_created_at_idx").on(t.createdAt),
+  }),
+);
+
+// ─── Connectors (connectors phase 1) ────────────────────
+//
+// One row per installed connection to another system (a POS, an
+// accounting package, a marketplace import). The behaviour comes from a
+// code-side manifest (`defineConnector`, src/lib/server/connectors);
+// this row holds the install's state. Secret VALUES never live here:
+// `secret_refs` names entries in the encrypted secrets registry.
+
+export const CONNECTOR_STATUSES = [
+  "pending",
+  "active",
+  "paused",
+  "error",
+  "disconnected",
+] as const;
+export type ConnectorStatus = (typeof CONNECTOR_STATUSES)[number];
+
+export const connectors = sqliteTable(
+  "connectors",
+  {
+    id: text("id").primaryKey(),
+    /** Manifest id, e.g. 'tonbab'. */
+    kind: text("kind").notNull(),
+    status: text("status", { enum: CONNECTOR_STATUSES })
+      .notNull()
+      .default("pending"),
+    /** Manifest-defined settings (JSON object). */
+    config: text("config").notNull().default("{}"),
+    /** Capabilities the admin switched on (JSON array of strings). */
+    capabilities: text("capabilities").notNull().default("[]"),
+    /** Names of secrets-registry entries this install owns (JSON array). */
+    secretRefs: text("secret_refs").notNull().default("[]"),
+    /** API key issued to the remote side, when it calls us. */
+    apiKeyId: text("api_key_id").references(() => apiKeys.id, {
+      onDelete: "set null",
+    }),
+    /** Outbound webhook subscription feeding the remote side. */
+    webhookId: text("webhook_id"),
+    /** Opaque poll cursor, advanced only after a page commits. */
+    cursor: text("cursor"),
+    lastRunAt: text("last_run_at"),
+    lastInboundAt: text("last_inbound_at"),
+    lastOutboundAt: text("last_outbound_at"),
+    lastError: text("last_error"),
+    lastErrorAt: text("last_error_at"),
+    createdBy: text("created_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => ({
+    kindIdx: index("connectors_kind_idx").on(t.kind),
+  }),
+);
+
+// ─── Sync jobs (connectors phase 1) ─────────────────────
+//
+// Durable work queue for connectors, drained by the existing cron
+// endpoint with the same retry schedule as webhook deliveries. A job
+// carries at most 100 items so one run stays well inside a Worker's
+// limits. `locked_until` is a lease: a job whose runner died is picked
+// up again once the lease passes.
+
+export const SYNC_JOB_STATUSES = [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "dead",
+  "cancelled",
+] as const;
+export type SyncJobStatus = (typeof SYNC_JOB_STATUSES)[number];
+
+export const syncJobs = sqliteTable(
+  "sync_jobs",
+  {
+    id: text("id").primaryKey(),
+    connectorId: text("connector_id")
+      .notNull()
+      .references(() => connectors.id, { onDelete: "cascade" }),
+    /** Manifest job kind, e.g. 'orders.pull'. */
+    kind: text("kind").notNull(),
+    payload: text("payload").notNull().default("{}"),
+    status: text("status", { enum: SYNC_JOB_STATUSES })
+      .notNull()
+      .default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: text("next_attempt_at").notNull(),
+    lockedUntil: text("locked_until"),
+    lastError: text("last_error"),
+    /** Handler's summary of a finished run (JSON). */
+    result: text("result"),
+    /** Same key while queued/running = the same job (no duplicates). */
+    dedupeKey: text("dedupe_key"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    finishedAt: text("finished_at"),
+  },
+  (t) => ({
+    dueIdx: index("sync_jobs_due_idx").on(t.status, t.nextAttemptAt),
+    connectorIdx: index("sync_jobs_connector_created_idx").on(
+      t.connectorId,
+      t.createdAt,
+    ),
+    dedupeIdx: uniqueIndex("sync_jobs_dedupe_idx")
+      .on(t.connectorId, t.dedupeKey)
+      .where(sql`dedupe_key IS NOT NULL AND status IN ('queued', 'running')`),
+  }),
+);
 
 // ─── Customer saved addresses (v3.17 D1) ─────────────────
 // Saved shipping addresses for passwordless customer accounts. The
@@ -759,3 +1003,77 @@ export const authResetThrottle = sqliteTable("auth_reset_throttle", {
 });
 
 export type AuthResetThrottle = typeof authResetThrottle.$inferSelect;
+
+// ─── URL redirects + 404 log (SEO discovery) ─────────────
+// Path-level redirects, applied by `redirectsHook` only to a public
+// request that would otherwise 404 (an existing page always wins). Rows
+// are written by hand in /admin/redirects, by CSV import, or
+// automatically when a product, collection or page slug changes.
+//
+// `from_path` is normalized (leading slash, lowercase, no trailing slash,
+// no query). A locale-less row also matches under every locale prefix:
+// `/products/old` → `/products/new` serves `/th/products/old` →
+// `/th/products/new`. See $lib/server/seo/redirects.ts.
+
+export const redirects = sqliteTable("redirects", {
+  id: text("id").primaryKey(),
+  fromPath: text("from_path").notNull().unique(),
+  /** A site path ("/th/sale?x=1") or an absolute http(s) URL. */
+  toPath: text("to_path").notNull(),
+  /** 301 (permanent) or 302 (temporary). */
+  statusCode: integer("status_code").notNull().default(301),
+  source: text("source", { enum: ["manual", "auto", "import"] })
+    .notNull()
+    .default("manual"),
+  hits: integer("hits").notNull().default(0),
+  lastHitAt: text("last_hit_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export type RedirectRow = typeof redirects.$inferSelect;
+
+// One counter per (UTC day, path). Path only: no query string, referrer,
+// IP or user agent, so the log holds no personal data.
+export const notFoundDaily = sqliteTable(
+  "not_found_daily",
+  {
+    day: text("day").notNull(),
+    path: text("path").notNull(),
+    hits: integer("hits").notNull().default(1),
+  },
+  (t) => [
+    primaryKey({ columns: [t.day, t.path] }),
+    index("not_found_daily_path_idx").on(t.path),
+  ],
+);
+
+// ─── Admin saved views (IndexTable v2) ─────────────────────────────
+// A saved view is a named query string for one admin index (orders,
+// articles, …), stored per user so it follows the operator across
+// devices. `query` is the list's URL search string without `page`
+// (e.g. "view=unpaid&payment=pending"); it is only ever parsed by the
+// same loader that parses the address bar, never interpolated into SQL.
+
+export const adminSavedViews = sqliteTable(
+  "admin_saved_views",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Which index the view belongs to, e.g. "orders". */
+    resource: text("resource").notNull(),
+    name: text("name").notNull(),
+    query: text("query").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    userResourceIdx: index("admin_saved_views_user_resource_idx").on(
+      table.userId,
+      table.resource,
+    ),
+  }),
+);
+
+export type AdminSavedView = typeof adminSavedViews.$inferSelect;

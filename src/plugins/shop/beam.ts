@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * BeamCheckout adapter — implements the PaymentProvider interface for
  * Thailand-first payment methods: PromptPay QR, credit/debit card,
@@ -111,7 +112,37 @@ export type BeamConfig = {
   apiKey: string;
   webhookSecret: string;
   baseUrl?: string;
+  /**
+   * Pause before the single transient-failure retry (see beamRequest).
+   * Tests pass 0; production leaves the 600 ms default.
+   */
+  retryDelayMs?: number;
 };
+
+/** Default pause before retrying a transient Beam failure once. */
+export const BEAM_RETRY_DELAY_MS = 600;
+
+/**
+ * Charge / link states that mean "this attempt can no longer be paid".
+ * The OpenAPI spec lists only FAILED for a charge, but an expired or
+ * cancelled charge or link is reported by some Beam deployments under
+ * these names, and treating any of them as "pending" kept the storefront
+ * polling a dead QR. All of them map to `failed`, which never cancels
+ * the order: the customer can still pay with a fresh attempt.
+ */
+const DEAD_STATUSES = new Set([
+  "failed",
+  "expired",
+  "cancelled",
+  "canceled",
+  "voided",
+  "disabled",
+]);
+
+/** True for a Beam status string that means "this attempt is dead". */
+export function isDeadBeamStatus(status: unknown): boolean {
+  return typeof status === "string" && DEAD_STATUSES.has(status.toLowerCase());
+}
 
 /**
  * Compute the webhook HMAC-SHA256 digest, BASE64-encoded.
@@ -307,6 +338,7 @@ type BeamWebhookBody = {
 export class BeamPaymentProvider implements PaymentProvider {
   readonly name = "beam";
   private readonly baseUrl: string;
+  private readonly retryDelayMs: number;
 
   constructor(private readonly config: BeamConfig) {
     if (!config.merchantId) {
@@ -321,6 +353,7 @@ export class BeamPaymentProvider implements PaymentProvider {
       throw new Error("BeamPaymentProvider: webhookSecret is required");
     }
     this.baseUrl = config.baseUrl ?? DEFAULT_BEAM_BASE_URL;
+    this.retryDelayMs = config.retryDelayMs ?? BEAM_RETRY_DELAY_MS;
   }
 
   /**
@@ -340,6 +373,80 @@ export class BeamPaymentProvider implements PaymentProvider {
   }
 
   /**
+   * One Beam HTTP call, retried ONCE on a transient failure (a 5xx or a
+   * network error) — Beam's gateway occasionally 502s a single request
+   * that succeeds moments later (seen live on a kiosk charge create).
+   *
+   * Never-double-charge rules:
+   *   - Only a GET, or a POST carrying an idempotency key, is retried.
+   *     A keyed POST is safe because Beam replays the ORIGINAL response
+   *     for the same key + same body, so a request that did reach Beam
+   *     before the 5xx / dropped connection is not executed twice.
+   *   - The body is serialized ONCE by the caller and the very same
+   *     string is resent. Our bodies carry a fresh `expiresAt`; a
+   *     rebuilt body would differ and Beam would 412 (or, without a
+   *     key, create a second charge).
+   *   - A POST without a key (a refund called without `idempotencyKey`)
+   *     is never retried: nothing would stop Beam from refunding twice.
+   *   - 4xx (including 412) is final — retrying cannot change it.
+   *
+   * A second network error propagates to the caller's catch, which
+   * returns `NETWORK_ERROR` like before.
+   */
+  private async beamRequest(
+    path: string,
+    init: {
+      method: "GET" | "POST";
+      body?: string;
+      idempotencyKey?: string | null;
+    },
+  ): Promise<Response> {
+    const headers: Record<string, string> =
+      init.method === "GET"
+        ? { authorization: this.authHeader(), accept: "application/json" }
+        : {
+            "content-type": "application/json",
+            authorization: this.authHeader(),
+          };
+    if (init.idempotencyKey) {
+      // BOTH header spellings are sent deliberately: the official docs
+      // specify `X-Beam-Idempotency-Key` (12h retention), but the plain
+      // `Idempotency-Key` spelling has worked against live Beam — belt
+      // and braces until one is proven ignored.
+      headers["idempotency-key"] = init.idempotencyKey;
+      headers["x-beam-idempotency-key"] = init.idempotencyKey;
+    }
+    const requestInit: RequestInit =
+      init.method === "GET"
+        ? { headers }
+        : { method: "POST", headers, body: init.body };
+    const url = `${this.baseUrl}${path}`;
+    const canRetry = init.method === "GET" || Boolean(init.idempotencyKey);
+    let first: Response;
+    try {
+      first = await fetch(url, requestInit);
+    } catch (err) {
+      if (!canRetry) throw err;
+      await this.pauseBeforeRetry();
+      return fetch(url, requestInit);
+    }
+    if (first.status < 500 || !canRetry) return first;
+    // Free the failed response before the retry (best-effort).
+    try {
+      await first.body?.cancel();
+    } catch {
+      /* already consumed / not a stream */
+    }
+    await this.pauseBeforeRetry();
+    return fetch(url, requestInit);
+  }
+
+  private pauseBeforeRetry(): Promise<void> {
+    if (this.retryDelayMs <= 0) return Promise.resolve();
+    return new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
+  }
+
+  /**
    * Create a hosted Payment Link (NOT a direct charge — see the header
    * comment for why: charges demand one pre-chosen paymentMethod, our
    * checkout promises method choice).
@@ -355,43 +462,36 @@ export class BeamPaymentProvider implements PaymentProvider {
     const referenceId =
       input.orderNumber ?? input.metadata?.orderNumber ?? input.orderId;
     try {
-      const res = await fetch(`${this.baseUrl}/api/v1/payment-links`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: this.authHeader(),
-          // Same key + same body: Beam replays the original response.
-          // Same key + different body: 412, handled below.
-          //
-          // BOTH header spellings are sent deliberately: the official
-          // docs specify `X-Beam-Idempotency-Key` (12h retention), but
-          // the plain `Idempotency-Key` spelling has worked against
-          // live Beam — belt and braces until one is proven ignored.
-          "idempotency-key": beamIdempotencyKey(input, "link"),
-          "x-beam-idempotency-key": beamIdempotencyKey(input, "link"),
+      // Serialized ONCE: beamRequest resends these exact bytes on its
+      // one retry, so Beam's same-key + same-body replay holds.
+      // Validated shape (#151): camelCase, money fields nested under
+      // `order`, `redirectUrl` not `returnUrl`, and NO customer_email
+      // or metadata — Beam has no such fields on payment links.
+      const body = JSON.stringify({
+        collectDeliveryAddress: false,
+        expiresAt: new Date(Date.now() + PAYMENT_LINK_TTL_MS).toISOString(),
+        redirectUrl: input.returnUrl,
+        linkSettings: {
+          card: { isEnabled: true },
+          cardInstallments: { isEnabled: false },
+          qrPromptPay: { isEnabled: true },
+          eWallets: { isEnabled: true },
+          mobileBanking: { isEnabled: false },
+          buyNowPayLater: { isEnabled: false },
         },
-        // Validated shape (#151): camelCase, money fields nested under
-        // `order`, `redirectUrl` not `returnUrl`, and NO customer_email
-        // or metadata — Beam has no such fields on payment links.
-        body: JSON.stringify({
-          collectDeliveryAddress: false,
-          expiresAt: new Date(Date.now() + PAYMENT_LINK_TTL_MS).toISOString(),
-          redirectUrl: input.returnUrl,
-          linkSettings: {
-            card: { isEnabled: true },
-            cardInstallments: { isEnabled: false },
-            qrPromptPay: { isEnabled: true },
-            eWallets: { isEnabled: true },
-            mobileBanking: { isEnabled: false },
-            buyNowPayLater: { isEnabled: false },
-          },
-          order: {
-            netAmount: input.amount, // integer satang — never decimals
-            currency: input.currency,
-            referenceId,
-            description: input.description,
-          },
-        }),
+        order: {
+          netAmount: input.amount, // integer satang — never decimals
+          currency: input.currency,
+          referenceId,
+          description: input.description,
+        },
+      });
+      // Same key + same body: Beam replays the original response.
+      // Same key + different body: 412, handled below.
+      const res = await this.beamRequest("/api/v1/payment-links", {
+        method: "POST",
+        body,
+        idempotencyKey: beamIdempotencyKey(input, "link"),
       });
 
       if (res.status === 412) {
@@ -418,14 +518,14 @@ export class BeamPaymentProvider implements PaymentProvider {
         };
       }
 
-      const body = (await res.json()) as BeamPaymentLinkResponse;
+      const link = (await res.json()) as BeamPaymentLinkResponse;
       return {
         ok: true,
-        providerChargeId: body.id ?? body.paymentLinkId ?? "",
-        paymentUrl: body.url,
+        providerChargeId: link.id ?? link.paymentLinkId ?? "",
+        paymentUrl: link.url,
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }
@@ -460,34 +560,30 @@ export class BeamPaymentProvider implements PaymentProvider {
     const referenceId =
       input.orderNumber ?? input.metadata?.orderNumber ?? input.orderId;
     try {
-      const res = await fetch(`${this.baseUrl}/api/v1/charges`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: this.authHeader(),
-          // `:qr` suffix keeps this key distinct from the payment-link
-          // key (plain orderId) — the same order may legitimately try
-          // QR first and fall back to a hosted link. Both spellings
-          // sent — see createCharge for why.
-          // A fresh QR after the last expired carries a new expiryTime,
-          // so it needs its own key (`attempt`) — see beamIdempotencyKey.
-          "idempotency-key": beamIdempotencyKey(input, "qr"),
-          "x-beam-idempotency-key": beamIdempotencyKey(input, "qr"),
-        },
-        // Documented direct-charge shape (charges-api, link above):
-        // top-level money fields — no `order` block here.
-        body: JSON.stringify({
-          amount: input.amount, // integer satang — never decimals
-          currency: input.currency,
-          referenceId,
-          returnUrl: input.returnUrl,
-          paymentMethod: {
-            paymentMethodType: "QR_PROMPT_PAY",
-            qrPromptPay: {
-              expiryTime: new Date(Date.now() + QR_CHARGE_TTL_MS).toISOString(),
-            },
+      // Documented direct-charge shape (charges-api, link above):
+      // top-level money fields — no `order` block here. Serialized once
+      // so the one retry in beamRequest resends identical bytes.
+      const requestBody = JSON.stringify({
+        amount: input.amount, // integer satang — never decimals
+        currency: input.currency,
+        referenceId,
+        returnUrl: input.returnUrl,
+        paymentMethod: {
+          paymentMethodType: "QR_PROMPT_PAY",
+          qrPromptPay: {
+            expiryTime: new Date(Date.now() + QR_CHARGE_TTL_MS).toISOString(),
           },
-        }),
+        },
+      });
+      // `:qr` suffix keeps this key distinct from the payment-link key
+      // (plain orderId) — the same order may legitimately try QR first
+      // and fall back to a hosted link. A fresh QR after the last
+      // expired carries a new expiryTime, so it needs its own key
+      // (`attempt`) — see beamIdempotencyKey.
+      const res = await this.beamRequest("/api/v1/charges", {
+        method: "POST",
+        body: requestBody,
+        idempotencyKey: beamIdempotencyKey(input, "qr"),
       });
 
       if (!res.ok) {
@@ -535,7 +631,7 @@ export class BeamPaymentProvider implements PaymentProvider {
           body.expiresAt,
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }
@@ -546,13 +642,17 @@ export class BeamPaymentProvider implements PaymentProvider {
    * the webhook is late, misconfigured or never registered (#218).
    *
    * Statuses per the OpenAPI spec (docs.beamcheckout.com/v1/api):
-   *   - Charge: PENDING | SUCCEEDED | FAILED. There is no EXPIRED — an
-   *     expired QR stays PENDING; the storefront tracks QR expiry itself.
+   *   - Charge: PENDING | SUCCEEDED | FAILED. The spec has no EXPIRED —
+   *     an expired QR usually stays PENDING and the storefront tracks QR
+   *     expiry itself — but EXPIRED / CANCELLED (either spelling) are
+   *     mapped to failed defensively when a deployment reports them.
    *   - PaymentLink: ACTIVE | DISABLED | EXPIRED | PAID | VOIDED |
    *     REFUNDED. A PAID link carries no charge id, so the charge is
    *     found via GET /api/v1/charges?sourceId=<linkId> — refunds need it.
-   * Only SUCCEEDED / PAID count as paid. REFUNDED stays "pending" here
-   * and is left to the refund webhook.
+   * Only SUCCEEDED / PAID count as paid. A dead state (FAILED, EXPIRED,
+   * CANCELLED/CANCELED, VOIDED, DISABLED) is `failed`, which callers
+   * treat as "this attempt is over" and never as "cancel the order".
+   * REFUNDED stays "pending" here and is left to the refund webhook.
    */
   async getChargeStatus(providerChargeId: string): Promise<ChargeStatusResult> {
     if (!providerChargeId) {
@@ -568,6 +668,8 @@ export class BeamPaymentProvider implements PaymentProvider {
           amount?: unknown;
           referenceId?: unknown;
         };
+        // Anything that is not SUCCEEDED or a dead state (FAILED /
+        // EXPIRED / CANCELLED …) is still pending.
         const raw =
           typeof body.status === "string" ? body.status.toLowerCase() : "";
         return {
@@ -575,12 +677,13 @@ export class BeamPaymentProvider implements PaymentProvider {
           status:
             raw === "succeeded"
               ? "succeeded"
-              : raw === "failed"
+              : isDeadBeamStatus(raw)
                 ? "failed"
                 : "pending",
           amount: typeof body.amount === "number" ? body.amount : undefined,
           referenceId:
             typeof body.referenceId === "string" ? body.referenceId : undefined,
+          kind: "charge",
         };
       }
       // A payment-link id is not a charge id: Beam 404s it here.
@@ -593,7 +696,7 @@ export class BeamPaymentProvider implements PaymentProvider {
       }
       return await this.getPaymentLinkStatus(providerChargeId);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }
@@ -615,10 +718,12 @@ export class BeamPaymentProvider implements PaymentProvider {
     const raw =
       typeof body.status === "string" ? body.status.toUpperCase() : "";
     const referenceId = body.order?.referenceId;
-    if (raw === "EXPIRED" || raw === "DISABLED" || raw === "VOIDED") {
-      return { ok: true, status: "failed", referenceId };
+    if (isDeadBeamStatus(raw)) {
+      return { ok: true, status: "failed", referenceId, kind: "link" };
     }
-    if (raw !== "PAID") return { ok: true, status: "pending", referenceId };
+    if (raw !== "PAID") {
+      return { ok: true, status: "pending", referenceId, kind: "link" };
+    }
 
     // PAID: find the settled charge behind the link.
     const list = await this.beamGet(
@@ -635,6 +740,7 @@ export class BeamPaymentProvider implements PaymentProvider {
       amount: paid?.amount ?? body.order?.netAmount,
       referenceId: paid?.referenceId ?? referenceId,
       chargeId: paid?.chargeId,
+      kind: "link",
     };
   }
 
@@ -661,9 +767,8 @@ export class BeamPaymentProvider implements PaymentProvider {
   private async beamGet(
     path: string,
   ): Promise<{ ok: boolean; status: number; body: unknown }> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      headers: { authorization: this.authHeader(), accept: "application/json" },
-    });
+    // GETs are always safe to retry once (beamRequest).
+    const res = await this.beamRequest(path, { method: "GET" });
     const body = res.ok ? await res.json() : null;
     return { ok: res.ok, status: res.status, body };
   }
@@ -688,12 +793,16 @@ export class BeamPaymentProvider implements PaymentProvider {
    */
   async refund(input: RefundInput): Promise<RefundResult> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/v1/refunds`, {
+      const refundKey = input.idempotencyKey
+        ? `refund:${input.idempotencyKey}`
+        : null;
+      // A resubmitted refund must replay, not refund the customer a
+      // second time — so it is retried on a 5xx / network error ONLY
+      // when it carries a key (beamRequest never retries an unkeyed
+      // POST), and the retry resends the same serialized body.
+      const res = await this.beamRequest("/api/v1/refunds", {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: this.authHeader(),
-        },
+        idempotencyKey: refundKey,
         body: JSON.stringify({
           chargeId: input.providerChargeId,
           amount: input.amount,
@@ -730,7 +839,7 @@ export class BeamPaymentProvider implements PaymentProvider {
       }
       return { ok: true, providerRefundId: body.refundId };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }
@@ -791,7 +900,7 @@ export class BeamPaymentProvider implements PaymentProvider {
     const status: "succeeded" | "failed" | "refunded" | "pending" =
       beamStatus === "succeeded" || beamStatus === "paid"
         ? "succeeded"
-        : beamStatus === "failed"
+        : isDeadBeamStatus(beamStatus)
           ? "failed"
           : beamStatus === "refunded"
             ? "refunded"
@@ -807,6 +916,7 @@ export class BeamPaymentProvider implements PaymentProvider {
       referenceId: parsed.referenceId ?? parsed.order?.referenceId,
       status,
       amount: parsed.amount ?? parsed.order?.netAmount,
+      currency: parsed.currency ?? parsed.order?.currency,
       // Present on refund.* events only (see BeamWebhookBody) — the
       // route keys refund idempotency on it: `beam:refund:<refundId>`.
       providerRefundId: parsed.refundId,

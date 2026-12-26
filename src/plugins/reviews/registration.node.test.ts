@@ -19,7 +19,7 @@ import { buildProductJsonLd } from "$plugins/shop/jsonld";
  *
  * Registration assertions are STRUCTURAL (source text), following the
  * precedent set in sidebar-nav.node.test.ts: importing the plugin
- * would drag lucide-svelte (Svelte-aware resolution) into unit tests,
+ * would drag @lucide/svelte (Svelte-aware resolution) into unit tests,
  * and vitest's module ordering wouldn't reproduce production anyway.
  */
 const here = (p: string) => new URL(p, import.meta.url).pathname;
@@ -92,8 +92,7 @@ describe.skip("submission endpoint spam floor", () => {
 
 describe.skip("aggregateRating JSON-LD", () => {
   const base = {
-    siteOrigin: "https://example.com",
-    slug: "pad-thai-kit",
+    canonicalUrl: "https://example.com/en/products/pad-thai-kit",
     title: "Pad Thai Kit",
     variants: [{ sku: "PT-1", priceSatang: 10000, available: 3 }],
   };

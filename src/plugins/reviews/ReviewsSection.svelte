@@ -128,7 +128,7 @@
 						<span class="text-sm font-medium">{review.title}</span>
 						{#if review.verified}
 							<span
-								class="rounded-full border border-green-600/30 bg-green-600/10 px-2 py-0.5 text-xs text-green-700 dark:text-green-400"
+								class="rounded-full border border-green-600/30 bg-green-600/10 px-2 py-0.5 text-xs text-green-800"
 							>
 								{m.shop_reviews_verified()}
 							</span>

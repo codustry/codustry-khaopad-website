@@ -54,3 +54,51 @@ describe("cookie banner privacy link", () => {
     expect(layoutServer).toMatch(/status === "published"/);
   });
 });
+
+/**
+ * PDPA consent v2: refusing must be as easy as accepting, nothing is
+ * pre-ticked, and withdrawal is reachable from every page.
+ */
+describe("consent banner v2 (PDPA)", () => {
+  const banner = readFileSync(BANNER, "utf8");
+  const layout = readFileSync(LAYOUT, "utf8");
+  const footer = readFileSync(
+    new URL("../www/SiteFooter.svelte", import.meta.url).pathname,
+    "utf8",
+  );
+
+  it("gives Reject all and Accept all the same weight", () => {
+    const reject =
+      banner.match(/onclick=\{\(\) => save\('none'\)\} class=\{(\w+)\}/g) ?? [];
+    const accept =
+      banner.match(/onclick=\{\(\) => save\('all'\)\} class=\{(\w+)\}/g) ?? [];
+    expect(reject.length).toBeGreaterThanOrEqual(2); // banner + sheet
+    expect(accept.length).toBe(reject.length);
+    for (const tag of [...reject, ...accept])
+      expect(tag).toContain("class={choiceBtn}");
+  });
+
+  it("starts every optional purpose off", () => {
+    expect(banner).toMatch(/let acceptAnalytics = \$state\(false\)/);
+    expect(banner).toMatch(/let acceptMarketing = \$state\(false\)/);
+    expect(banner).toMatch(/let acceptPersonalisation = \$state\(false\)/);
+    expect(banner).not.toMatch(/\bchecked\b(?!=)/);
+  });
+
+  it("re-prompts on a policy version change", () => {
+    expect(banner).toMatch(/needsPrompt\(consent, policyVersion/);
+    expect(layout).toMatch(
+      /policyVersion=\{data\.siteSettings\?\.consentPolicyVersion\}/,
+    );
+  });
+
+  it("opens the manage sheet from the footer link on every page", () => {
+    expect(footer).toMatch(/data-consent-manage="footer"/);
+    expect(layout).toMatch(/closest\?\.\('\[data-consent-manage\]'\)/);
+    expect(banner).toMatch(/role="dialog"[\s\S]*aria-modal="true"/);
+  });
+
+  it("tells the server where the decision came from", () => {
+    expect(banner).toMatch(/body\.append\('source'/);
+  });
+});

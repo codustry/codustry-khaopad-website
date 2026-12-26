@@ -6,6 +6,7 @@
  * dispatcher; both transitions are audit-logged with the open-string
  * actions "review.approve" / "review.reject" (AuditAction widening).
  */
+import { background } from "$lib/server/background";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { canManageTaxonomy } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
@@ -108,15 +109,18 @@ export const actions: Actions = {
     // review becomes public. Payload carries no reviewer PII beyond
     // what the storefront already shows.
     if (next === "approved") {
-      void dispatchEvent(locals.content, {
-        event: "review.approved",
-        payload: {
-          reviewId: id,
-          productId: before.productId,
-          rating: before.rating,
-          verified: before.verified === 1,
-        },
-      });
+      background(
+        platform,
+        dispatchEvent(locals.content, {
+          event: "review.approved",
+          payload: {
+            reviewId: id,
+            productId: before.productId,
+            rating: before.rating,
+            verified: before.verified === 1,
+          },
+        }),
+      );
     }
     return { ok: true };
   },

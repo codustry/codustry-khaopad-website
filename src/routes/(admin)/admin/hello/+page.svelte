@@ -1,8 +1,9 @@
 <script lang="ts">
+	import * as m from '$lib/paraglide/messages';
 	import { enhance } from '$app/forms';
 	import { Button, Input } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { Plug } from 'lucide-svelte';
+	import { Plug } from '@lucide/svelte';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -11,9 +12,13 @@
 	let submitting = $state(false);
 </script>
 
+<svelte:head>
+	<title>{m.admin_hello_title()} — {m.cms_app_name()}</title>
+</svelte:head>
+
 <PageShell width="form">
 	<PageHeader
-		title="Hello plugin"
+		title={m.admin_hello_title()}
 		description="Reference plugin for the v3.0 plugin runtime. Sends a ping, logs an audit action, fires the hello.pinged webhook event."
 		icon={Plug}
 	/>
@@ -44,7 +49,7 @@
 	</form>
 
 	{#if form?.error}
-		<p class="text-sm text-destructive">{form.error}</p>
+		<p role="alert" class="text-sm text-destructive">{form.error}</p>
 	{/if}
 	{#if form?.success}
 		<p class="text-sm text-green-700 dark:text-green-300">Sent ✓</p>

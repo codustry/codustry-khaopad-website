@@ -1,10 +1,21 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { fail, isRedirect, redirect } from "@sveltejs/kit";
+import { requireAuthor } from "$lib/server/auth/require";
 import { generateSlugFromTitle, slugify } from "$lib/utils";
 import { logAudit } from "$lib/server/audit";
 import type { Actions, PageServerLoad } from "./$types";
+import {
+  ARTICLE_STATUSES,
+  INVALID_PUBLISHED_AT_ERROR,
+  INVALID_STATUS_ERROR,
+  isPartialLocalization,
+  PARTIAL_TH_ERROR,
+  pickEnum,
+  readPublishedAt,
+} from "$lib/server/admin/editor-form";
 
 export const load: PageServerLoad = async ({ locals }) => {
-  if (!locals.user) throw redirect(302, "/admin/login");
+  requireAuthor(locals);
   const [categories, tags] = await Promise.all([
     locals.content.listCategories(),
     locals.content.listTags(),
@@ -14,7 +25,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 export const actions: Actions = {
   default: async ({ request, locals, platform }) => {
-    if (!locals.user) throw redirect(302, "/admin/login");
+    const user = requireAuthor(locals);
 
     const form = await request.formData();
     const titleEn = String(form.get("title_en") ?? "").trim();
@@ -38,10 +49,12 @@ export const actions: Actions = {
       .getAll("tag_ids")
       .map((v) => String(v).trim())
       .filter(Boolean);
-    const status = String(form.get("status") ?? "draft") as
-      | "draft"
-      | "published"
-      | "archived";
+    const statusParsed = pickEnum(
+      form.get("status"),
+      ARTICLE_STATUSES,
+      "draft",
+    );
+    const status = statusParsed ?? "draft";
     const publishedAtLocal = String(
       form.get("published_at_local") ?? "",
     ).trim();
@@ -71,8 +84,44 @@ export const actions: Actions = {
           coverMediaId,
           categoryId,
           tagIds,
+          publishedAtLocal,
         },
       });
+    }
+
+    const values = {
+      titleEn,
+      excerptEn,
+      bodyEn,
+      seoTitleEn,
+      seoDescriptionEn,
+      titleTh,
+      excerptTh,
+      bodyTh,
+      seoTitleTh,
+      seoDescriptionTh,
+      slugInput,
+      status,
+      coverMediaId,
+      categoryId,
+      tagIds,
+      publishedAtLocal,
+    };
+    if (!statusParsed) {
+      return fail(400, { error: INVALID_STATUS_ERROR, values });
+    }
+    if (
+      isPartialLocalization({
+        title: titleTh,
+        body: bodyTh,
+        others: [excerptTh, seoTitleTh, seoDescriptionTh],
+      })
+    ) {
+      return fail(400, { error: PARTIAL_TH_ERROR, values });
+    }
+    const publishedAtParsed = readPublishedAt(form);
+    if (!publishedAtParsed.ok) {
+      return fail(400, { error: INVALID_PUBLISHED_AT_ERROR, values });
     }
 
     let slug: string;
@@ -98,24 +147,24 @@ export const actions: Actions = {
           coverMediaId,
           categoryId,
           tagIds,
+          publishedAtLocal,
         },
       });
     }
 
     // publishedAt resolution:
-    //   - explicit datetime from the form wins (treated as local time, stored as ISO)
+    //   - explicit datetime from the form wins (read in the browser's zone via
+    //     the posted tz offset, stored as ISO)
     //   - otherwise: published → now(), draft/archived → null
-    const publishedAt = publishedAtLocal
-      ? new Date(publishedAtLocal).toISOString()
-      : status === "published"
-        ? new Date().toISOString()
-        : undefined;
+    const publishedAt =
+      publishedAtParsed.iso ??
+      (status === "published" ? new Date().toISOString() : undefined);
 
     try {
       const article = await locals.content.createArticle({
         slug,
-        authorId: locals.user.id,
-        actorId: locals.user.id,
+        authorId: user.id,
+        actorId: user.id,
         status,
         coverMediaId: coverMediaId || undefined,
         categoryId: categoryId || undefined,
@@ -144,13 +193,10 @@ export const actions: Actions = {
         },
       });
       if (platform?.env?.DB) {
-        await logAudit(
-          platform.env.DB,
-          locals.user.id,
-          "article.create",
-          article.id,
-          { slug: article.slug, status: article.status },
-        );
+        await logAudit(platform.env.DB, user.id, "article.create", article.id, {
+          slug: article.slug,
+          status: article.status,
+        });
       }
       throw redirect(303, `/admin/articles/${article.id}`);
     } catch (err) {
@@ -167,7 +213,7 @@ export const actions: Actions = {
         // ("D1_ERROR: UNIQUE constraint failed: articles.slug").
         error:
           err instanceof Error &&
-          /UNIQUE constraint failed: articles\.slug/.test(err.message)
+          /UNIQUE constraint failed: articles\.slug/.test(dbErrorMessage(err))
             ? `An article with the slug "${slug}" already exists. Change the title or set a different slug.`
             : err instanceof Error
               ? err.message
@@ -188,6 +234,7 @@ export const actions: Actions = {
           coverMediaId,
           categoryId,
           tagIds,
+          publishedAtLocal,
         },
       });
     }

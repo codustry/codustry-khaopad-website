@@ -243,8 +243,204 @@
     {
       "idx": 34,
       "version": "6",
+      "when": 1786291110000,
+      "tag": "0034_visitor_sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
       "when": 1786291140000,
       "tag": "0035_reservation_order_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1786291200000,
+      "tag": "0038_shop_order_cart_discount_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1786291260000,
+      "tag": "0039_shop_rate_limits_bis_optin",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1786291320000,
+      "tag": "0040_fk_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1786291380000,
+      "tag": "0041_articles_fts_trigram",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1786291440000,
+      "tag": "0042_site_settings_updated_at_default",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1786291500000,
+      "tag": "0043_webhook_delivery_retries",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1798135918697,
+      "tag": "0044_admin_api_v1",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1798138523600,
+      "tag": "0045_connectors",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1798140652959,
+      "tag": "0046_connector_webhooks",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1798140752959,
+      "tag": "0047_mcp_oauth",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1798164412736,
+      "tag": "0048_redirects",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "6",
+      "when": 1798164413736,
+      "tag": "0050_search_synonyms",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1798164414736,
+      "tag": "0051_product_collection_seo",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "6",
+      "when": 1798164415736,
+      "tag": "0052_discounts_v2_redeem_codes",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1798170000000,
+      "tag": "0053_order_attribution",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "6",
+      "when": 1798180000000,
+      "tag": "0054_pdpa_consent",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1798200000000,
+      "tag": "0055_admin_saved_views",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "6",
+      "when": 1798200001000,
+      "tag": "0056_conversion_outbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1798210000000,
+      "tag": "0057_shop_product_media",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1798210001000,
+      "tag": "0058_shop_payment_transactions",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1798210002000,
+      "tag": "0059_shop_payment_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1798210003000,
+      "tag": "0060_shop_slip_checks",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1798268400000,
+      "tag": "0061_shop_cod",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1798268401000,
+      "tag": "0062_connector_product_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1798269401000,
+      "tag": "0071_promotions_admin_api",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1798269402000,
+      "tag": "0072_promotions_engine",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1798269403000,
+      "tag": "0073_central_reserve",
       "breakpoints": true
     }
   ]

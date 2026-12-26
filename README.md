@@ -65,7 +65,7 @@ The short version — [docs/MILESTONES.md](docs/MILESTONES.md) has the complete 
 
 **Content platform** — markdown-first articles + static pages, per-locale (EN + TH out of the box), shared English-ASCII slugs, R2 media library with folders and responsive `srcset`, scheduled publishing, FTS5 full-text search, revision history with diff + restore, audit log, token invitations, typed content collections with a `find()`/`populate` query layer.
 
-**Growth machinery** — full SEO surface (meta, canonical, hreflang, JSON-LD, sitemaps, RSS, fail-closed robots.txt, slug 301s), privacy-friendly D1 analytics with search insights, forms, newsletter (single/double opt-in), moderated comments, HMAC-signed webhooks, public REST API with scoped keys.
+**Growth machinery** — full SEO surface (meta, canonical, hreflang, JSON-LD, sitemaps, RSS, fail-closed robots.txt, slug 301s), privacy-friendly D1 analytics with search insights, forms, newsletter (single/double opt-in), moderated comments, HMAC-signed webhooks, public REST API with scoped keys, and a built-in MCP server so Claude and ChatGPT can read and (with confirmation) manage the site — see [Use Khao Pad from Claude and ChatGPT](#use-khao-pad-from-claude-and-chatgpt).
 
 **Shop plugin** — Thailand-first ecommerce on the plugin runtime: catalog with variants and collections, atomic inventory ledger, session carts, localized checkout, BeamCheckout payments (PromptPay QR, cards, LINE Pay, TrueMoney), discount codes, abandoned-cart recovery, article↔product federation, funnel analytics. Money is integer satang throughout — no floats in the price path.
 
@@ -74,6 +74,23 @@ The short version — [docs/MILESTONES.md](docs/MILESTONES.md) has the complete 
 **Theme/engine split (v4.2–v4.3)** — everything in [The two-layer model](#the-two-layer-model): chrome registry, checkout slots, deployment head fragment, theme tokens, and the versioned, CI-guarded contract. Plus render-regression guards (`guard:css`, `guard:head`) that catch the class of bug where every check stays green while the page renders wrong.
 
 **Platform fundamentals** — one Worker, two surfaces (`/` public, `/admin`); Better Auth with four roles (super_admin > admin > editor > author); rate-limited credential endpoints; real staging + production pipeline; sub-10ms D1 reads worldwide.
+
+## Use Khao Pad from Claude and ChatGPT
+
+Every Khao Pad site has a built-in [MCP](https://modelcontextprotocol.io) server at `https://<your-site>/mcp`. Connect an AI assistant, then ask in Thai or English: _"How did sales go last week?"_, _"Which products are almost out of stock?"_, _"Draft a bilingual post about our new collection."_ Nothing to set up: deploy, run migrations, connect.
+
+| Client                                  | How                                                                                                                                                                         |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Claude** (claude.ai, Desktop, mobile) | Settings → Connectors → **Add custom connector** → URL `https://<your-site>/mcp` → Connect → **Allow** on your site's consent screen                                        |
+| **Claude Code**                         | `claude mcp add --transport http khaopad https://<your-site>/mcp`, then `/mcp` → Authenticate. Or add `--header "Authorization: Bearer $KHAOPAD_API_KEY"` to use an API key |
+| **ChatGPT**                             | Settings → Apps & Connectors → Advanced → **Developer mode** on → Create → URL `https://<your-site>/mcp`, auth OAuth → approve                                              |
+
+- **It acts as the person who approved it**, limited by their role at the moment of each call. Demote or delete the user and access stops on the next request. API keys act as their creator, limited by the key's scopes.
+- **Reads** cover articles, pages, products, stock, orders and sales summaries. Customer details are shown to admins only.
+- **Writes** cover drafts, edits, publishing, stock, prices, order notes and marking orders shipped. Anything public-facing, stock- or money-related, or customer-emailing shows a **preview first** and needs your confirmation. **Refunds stay in the admin.**
+- Every change is in the audit log as `mcp.<tool>`. Disconnect apps at **Admin → Connected AI apps** (`/admin/oauth/apps`).
+
+Full guide, tool list and security model: [docs/mcp.md](docs/mcp.md).
 
 ## Architecture
 
@@ -166,7 +183,7 @@ Cloudflare bindings are provisioned once (`pnpm setup` runs all three), then ref
 | ---------------------- | --------------------------------------- | --------------------------------------------------------------------------- |
 | Bindings               | `wrangler.toml` `[[d1_databases]]` etc. | `DB`, `MEDIA_BUCKET`                                                        |
 | Plain vars             | `wrangler.toml` `[vars]`                | `SUPPORTED_LOCALES`, `DEFAULT_LOCALE`, `PUBLIC_SITE_URL`, `BETTER_AUTH_URL` |
-| Cloudflare secrets     | `wrangler secret put`                   | `BETTER_AUTH_SECRET` (`openssl rand -base64 32`)                            |
+| Cloudflare secrets     | `wrangler secret put`                   | `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `CRON_SECRET`             |
 | GitHub Actions secrets | repo/org → Settings → Secrets           | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`                             |
 
 Secrets are **never** committed to `wrangler.toml` — they leak to the dashboard and CI logs. Integration credentials (payments, email) can instead be managed at `/admin/settings/secrets` (AES-GCM encrypted at rest; env always wins). `BETTER_AUTH_SECRET` itself stays a Cloudflare secret — it is the root of trust.
@@ -203,18 +220,18 @@ There are two i18n layers, kept deliberately separate: **Paraglide** message key
 
 ## Scripts
 
-| Command                   | Description                                           |
-| ------------------------- | ----------------------------------------------------- |
-| `pnpm dev`                | Local dev server (plain Vite)                         |
-| `pnpm wrangler:dev`       | Local dev with D1/R2/KV simulators                    |
-| `pnpm build`              | Production build                                      |
-| `pnpm test`               | Full test suite                                       |
-| `pnpm run guard:css`      | CSS-inventory render-regression guard                 |
-| `pnpm run guard:contract` | Theme-contract guard ([docs](docs/THEME-CONTRACT.md)) |
-| `pnpm db:generate`        | Generate migration from schema changes                |
-| `pnpm db:migrate`         | Apply migrations locally                              |
-| `pnpm db:migrate:remote`  | Apply migrations to production D1                     |
-| `pnpm deploy`             | Build + deploy to Cloudflare Workers                  |
+| Command                                          | Description                                           |
+| ------------------------------------------------ | ----------------------------------------------------- |
+| `pnpm dev`                                       | Local dev server (plain Vite)                         |
+| `pnpm wrangler:dev`                              | Local dev with D1/R2/KV simulators                    |
+| `pnpm build`                                     | Production build                                      |
+| `pnpm test`                                      | Full test suite                                       |
+| `pnpm run guard:css`                             | CSS-inventory render-regression guard                 |
+| `pnpm run guard:contract`                        | Theme-contract guard ([docs](docs/THEME-CONTRACT.md)) |
+| `pnpm db:generate`                               | Generate migration from schema changes                |
+| `pnpm db:migrate`                                | Apply migrations locally                              |
+| `pnpm db:migrate:remote:staging` / `:production` | Apply migrations to that env's remote D1              |
+| `pnpm run deploy:staging` / `deploy:production`  | Build + deploy that env to Cloudflare Workers         |
 
 ## Version history
 

@@ -38,6 +38,21 @@ export interface CreateInviteInput {
   ttlHours?: number;
 }
 
+/** Invitation emails are stored lower-cased; normalise lookups the same way. */
+export function normaliseInviteEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+/**
+ * Create an invitation, replacing any earlier unredeemed one for the same
+ * email.
+ *
+ * One address holds at most one live link: re-inviting someone (a lost
+ * email, a different role) revokes the previous link in the same batch
+ * as the insert, instead of leaving several valid credentials for one
+ * address in circulation. The caller decides whether the actor may
+ * replace those earlier invitations (see `listPendingInvitationsForEmail`).
+ */
 export async function createInvitation(
   d1: D1Database,
   input: CreateInviteInput,
@@ -47,17 +62,68 @@ export async function createInvitation(
   const token = generateInviteToken();
   const ttl = input.ttlHours ?? DEFAULT_INVITE_TTL_HOURS;
   const expiresAt = new Date(Date.now() + ttl * 3600 * 1000).toISOString();
+  const email = normaliseInviteEmail(input.email);
 
-  await db.insert(schema.invitations).values({
-    id,
-    email: input.email.trim().toLowerCase(),
-    role: input.role,
-    token,
-    expiresAt,
-    createdBy: input.createdBy,
-  });
+  await db.batch([
+    db
+      .delete(schema.invitations)
+      .where(
+        and(
+          eq(schema.invitations.email, email),
+          isNull(schema.invitations.acceptedAt),
+        ),
+      ),
+    db.insert(schema.invitations).values({
+      id,
+      email,
+      role: input.role,
+      token,
+      expiresAt,
+      createdBy: input.createdBy,
+    }),
+  ]);
 
   return { id, token, expiresAt };
+}
+
+/** Unredeemed invitations (expired or not) for one email address. */
+export async function listPendingInvitationsForEmail(
+  d1: D1Database,
+  email: string,
+): Promise<Array<{ id: string; role: InvitationRole }>> {
+  const db = drizzle(d1, { schema });
+  return db
+    .select({ id: schema.invitations.id, role: schema.invitations.role })
+    .from(schema.invitations)
+    .where(
+      and(
+        eq(schema.invitations.email, normaliseInviteEmail(email)),
+        isNull(schema.invitations.acceptedAt),
+      ),
+    )
+    .all();
+}
+
+/** Look up one invitation's role and creator (for permission checks). */
+export async function findInvitationById(
+  d1: D1Database,
+  invitationId: string,
+): Promise<{
+  id: string;
+  role: InvitationRole;
+  createdBy: string | null;
+} | null> {
+  const db = drizzle(d1, { schema });
+  const row = await db
+    .select({
+      id: schema.invitations.id,
+      role: schema.invitations.role,
+      createdBy: schema.invitations.createdBy,
+    })
+    .from(schema.invitations)
+    .where(eq(schema.invitations.id, invitationId))
+    .get();
+  return row ?? null;
 }
 
 export interface InviteLookup {

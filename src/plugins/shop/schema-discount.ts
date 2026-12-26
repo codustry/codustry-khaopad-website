@@ -33,7 +33,9 @@
  * 5. **discountSatang on order**: v3.2 already added the column;
  *    v3.5 now populates it via the discount-apply flow at checkout.
  */
+import { sql } from "drizzle-orm";
 import {
+  index,
   integer,
   primaryKey,
   real,
@@ -53,8 +55,10 @@ export const shopDiscountCodes = sqliteTable(
      * cannot drop NOT NULL via ALTER, and a table swap (with an
      * incoming FK from shop_discount_redemptions) buys nothing here.
      * Automatic rows carry an auto-generated `AUTO-<nanoid>` sentinel
-     * (see createDiscount); validateDiscount filters on method='code'
-     * so a sentinel can never be typed in at checkout.
+     * (see createDiscount). 0052: unique-code promotions carry a
+     * `SET-<nanoid>` sentinel the same way. Checkout looks codes up in
+     * shop_discount_redeem_codes only, where sentinels never appear, so
+     * a sentinel can never be typed in.
      */
     code: text("code").notNull(),
     /**
@@ -93,9 +97,118 @@ export const shopDiscountCodes = sqliteTable(
     createdBy: text("created_by"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
+
+    // ── Promotions v2 (0052). All nullable or defaulted: a v1 row keeps
+    // exactly its v1 behaviour. Read by the v2 engine; the JSON columns
+    // hold the neutral promotion shapes from
+    // contracts/connectors/promotions.md.
+    /** 1 = v1 semantics (kind/value/min order); 2 = v2 columns. */
+    engineVersion: integer("engine_version").notNull().default(1),
+    title: text("title"),
+    titleLocalizationsJson: text("title_localizations_json"),
+    /** NULL = derive from `kind`. */
+    type: text("type"),
+    /** product | order | shipping; NULL = derive (free_shipping → shipping, else order). */
+    discountClass: text("discount_class"),
+    valueJson: text("value_json"),
+    targetsJson: text("targets_json"),
+    conditionsJson: text("conditions_json"),
+    rewardsJson: text("rewards_json"),
+    eligibilityJson: text("eligibility_json"),
+    /** NULL = combines with nothing (v1 behaviour). */
+    combinesWithJson: text("combines_with_json"),
+    usesPerOrderLimit: integer("uses_per_order_limit"),
+    priority: integer("priority").notNull().default(0),
+    campaignId: text("campaign_id"),
+    /** NULL (one code, `code`) | shared | unique (codes in shop_discount_redeem_codes). */
+    codeSetKind: text("code_set_kind"),
+    /** Default per-code expiry, in days from issue, for codes issued locally. */
+    codeExpiryDays: integer("code_expiry_days"),
+    /** local | global (global = central reservation across channels). */
+    redemptionScope: text("redemption_scope").notNull().default("local"),
+    offlinePolicy: text("offline_policy").notNull().default("accept"),
+    /** `local` or `connector:<connector_id>`. */
+    source: text("source").notNull().default("local"),
+    externalId: text("external_id"),
+    externalVersion: integer("external_version"),
+    /** Emergency pause on a connector-managed row. */
+    pausedLocally: integer("paused_locally", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    archivedAt: text("archived_at"),
+    // ── Promotions v2, Admin API (0071).
+    /**
+     * draft | active | paused | ended | archived. NULL on v1 rows: the
+     * status is then derived from `active`. `active` stays the switch
+     * checkout reads and is written as `status = 'active'`.
+     */
+    status: text("status"),
+    /** free_shipping: `{ max_shipping_satang, destinations }`. */
+    shippingJson: text("shipping_json"),
+    /** Optional spend cap; reported, enforced by the connector. */
+    budgetSatang: integer("budget_satang"),
+    /** Code-set defaults (contract `code_set`) for codes added later. */
+    codeSetJson: text("code_set_json"),
   },
   (t) => ({
     codeUnique: uniqueIndex("shop_discount_codes_code_unique").on(t.code),
+    sourceExtUnique: uniqueIndex("shop_discount_codes_source_ext_uq")
+      .on(t.source, t.externalId)
+      .where(sql`${t.externalId} IS NOT NULL`),
+  }),
+);
+
+/**
+ * 0052: the codes a customer can type. Checkout looks codes up ONLY in
+ * this table, so the AUTO-/SET- sentinels in `shop_discount_codes.code`
+ * can never be redeemed by typing them in.
+ *
+ * One row per code. A promotion created with a single code gets one row
+ * whose `code` equals the promotion's `code`; a unique-code promotion
+ * gets one row per personal code.
+ */
+export const shopDiscountRedeemCodes = sqliteTable(
+  "shop_discount_redeem_codes",
+  {
+    id: text("id").primaryKey(),
+    discountId: text("discount_id")
+      .notNull()
+      .references(() => shopDiscountCodes.id, { onDelete: "cascade" }),
+    /** Canonical upper-case. Unique across every promotion. */
+    code: text("code").notNull(),
+    /** NULL = unlimited (shared code), 1 = single use. */
+    maxUses: integer("max_uses"),
+    /**
+     * Binding. When any of the three is set, the checkout identity must
+     * match at least one: signed-in user id, lower-case email, or E.164
+     * phone.
+     */
+    customerId: text("customer_id"),
+    customerEmail: text("customer_email"),
+    customerPhone: text("customer_phone"),
+    /** Per-code expiry; the effective end is min(promotion ends_at, this). */
+    expiresAt: text("expires_at"),
+    status: text("status", { enum: ["active", "disabled"] })
+      .notNull()
+      .default("active"),
+    /** manual | used_elsewhere | expired | connector */
+    disabledReason: text("disabled_reason"),
+    batchId: text("batch_id"),
+    /** The connector's own id for this code. */
+    externalRef: text("external_ref"),
+    issuedAt: text("issued_at").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => ({
+    codeUnique: uniqueIndex("shop_discount_redeem_codes_code_uq").on(t.code),
+    discountIdx: index("shop_discount_redeem_codes_discount_idx").on(
+      t.discountId,
+      t.status,
+    ),
+    extUnique: uniqueIndex("shop_discount_redeem_codes_ext_uq")
+      .on(t.discountId, t.externalRef)
+      .where(sql`${t.externalRef} IS NOT NULL`),
   }),
 );
 
@@ -114,12 +227,114 @@ export const shopDiscountRedemptions = sqliteTable(
     /** How much this code took off — snapshotted at redemption time. */
     amountSatang: integer("amount_satang").notNull(),
     redeemedAt: text("redeemed_at").notNull(),
+    /**
+     * 0038: 'reserved' while the order is unpaid — it already counts
+     * against the caps, so N open checkouts cannot all claim a
+     * single-use code — and 'redeemed' once the order is paid. A
+     * reservation is deleted when its order is cancelled or expires.
+     */
+    status: text("status", { enum: ["reserved", "redeemed"] })
+      .notNull()
+      .default("redeemed"),
+    /** 0052: the redeem code used (the per-code cap key); NULL for automatics. */
+    redeemCodeId: text("redeem_code_id"),
+    /** 0052: E.164 phone, the third identity for per-customer caps. */
+    customerPhone: text("customer_phone"),
+    /** 0052: NULL (local only) | pending | reserved | committed | released | conflict. */
+    centralStatus: text("central_status"),
+    centralReservationId: text("central_reservation_id"),
+    /** 0073: the connector that holds the central reservation. */
+    centralConnectorId: text("central_connector_id"),
   },
   (t) => ({
     pk: primaryKey({ columns: [t.discountId, t.orderId] }),
+    codeIdx: index("shop_discount_redemptions_code_idx")
+      .on(t.redeemCodeId)
+      .where(sql`${t.redeemCodeId} IS NOT NULL`),
+  }),
+);
+
+/**
+ * 0071: the latest state of every use a promotion ever had on an order,
+ * for the connector redemption feed (GET /discount-redemptions). Unlike
+ * shop_discount_redemptions (live uses only: a released use is deleted
+ * there so it stops counting), a released use stays here.
+ */
+export const shopDiscountRedemptionFeed = sqliteTable(
+  "shop_discount_redemption_feed",
+  {
+    id: text("id").primaryKey(),
+    discountId: text("discount_id").notNull(),
+    orderId: text("order_id").notNull(),
+    redeemCodeId: text("redeem_code_id"),
+    status: text("status", {
+      enum: ["reserved", "redeemed", "released"],
+    }).notNull(),
+    amountSatang: integer("amount_satang").notNull(),
+    centralStatus: text("central_status"),
+    /** released: cancelled | expired. */
+    reason: text("reason"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => ({
+    uq: uniqueIndex("shop_discount_redemption_feed_uq").on(
+      t.discountId,
+      t.orderId,
+    ),
+    updatedIdx: index("shop_discount_redemption_feed_updated_idx").on(
+      t.updatedAt,
+      t.id,
+    ),
   }),
 );
 
 export type ShopDiscountCode = typeof shopDiscountCodes.$inferSelect;
 export type ShopDiscountRedemption =
   typeof shopDiscountRedemptions.$inferSelect;
+export type ShopDiscountRedeemCode =
+  typeof shopDiscountRedeemCodes.$inferSelect;
+
+/**
+ * 0072: one row per discount applied to an order (the promotions engine
+ * can apply several). Application order is `position`: product, order,
+ * shipping. shop_orders.discount_id stays the primary discount.
+ */
+export const shopOrderDiscounts = sqliteTable(
+  "shop_order_discounts",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id").notNull(),
+    discountId: text("discount_id").notNull(),
+    redeemCodeId: text("redeem_code_id"),
+    code: text("code").notNull(),
+    title: text("title"),
+    type: text("type").notNull(),
+    discountClass: text("discount_class").notNull(),
+    method: text("method").notNull(),
+    valueJson: text("value_json"),
+    amountSatang: integer("amount_satang").notNull(),
+    shippingSatang: integer("shipping_satang").notNull().default(0),
+    position: integer("position").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => ({
+    orderDiscountIdx: uniqueIndex("shop_order_discounts_order_discount_idx").on(
+      t.orderId,
+      t.discountId,
+    ),
+  }),
+);
+
+/** 0072: per order line, per order discount. */
+export const shopOrderItemDiscounts = sqliteTable(
+  "shop_order_item_discounts",
+  {
+    orderItemId: text("order_item_id").notNull(),
+    orderDiscountId: text("order_discount_id").notNull(),
+    amountSatang: integer("amount_satang").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.orderItemId, t.orderDiscountId] }),
+  }),
+);

@@ -14,6 +14,15 @@
 	import { page } from '$app/state';
 	import Seo from '$lib/components/seo/Seo.svelte';
 	import CookieBanner from '$lib/components/consent/CookieBanner.svelte';
+	import { onMount } from 'svelte';
+	import { loadAnalyticsBeacon, readConsentCookie, type ConsentRecord } from '$lib/consent';
+	import { afterNavigate } from '$app/navigation';
+	import {
+		applyPixelConsent,
+		browserHost,
+		pixelConfigFromSettings,
+		trackPixel,
+	} from '$lib/marketing/pixels';
 	import SiteHeader from '$lib/components/www/SiteHeader.svelte';
 	import SiteFooter from '$lib/components/www/SiteFooter.svelte';
 	import { getChrome } from '$lib/components/www/chrome';
@@ -50,6 +59,71 @@
 	 * every deployment — see #174 for why that line is drawn where it is.
 	 */
 	let { children, data }: { children: Snippet; data: LayoutData } = $props();
+
+	// ─── Consent + Web Analytics beacon ─────────────────────────
+	// Consent is read from the visitor's own cookie in the browser, never
+	// from SSR data: cookieless public HTML is edge-cached by URL and
+	// served to everyone (see $lib/server/http/cache-policy.ts). `null`
+	// until mounted, so the banner neither flashes for visitors who have
+	// decided nor hides for those who have not.
+	//
+	// Cloudflare Web Analytics beacon (v1.8): loaded only when the
+	// operator set a cfaToken in /admin/settings AND the visitor opted in
+	// to analytics. The CSP allows its origins only when a token is set.
+	// The first-party D1 page-view counter runs regardless.
+	let consent = $state<ConsentRecord | null>(null);
+	// PDPA consent v2: the "manage" sheet opens from any element marked
+	// `data-consent-manage` (the default footer's "Privacy settings" link;
+	// a deployment footer adds the same attribute) or from a
+	// `#privacy-settings` link, so withdrawing is one click from every page.
+	let consentManageOpen = $state(false);
+	let consentManageSource = $state<'footer' | 'account'>('footer');
+	onMount(() => {
+		consent = readConsentCookie(document.cookie);
+		const openManage = (source: string | undefined) => {
+			consentManageSource = source === 'account' ? 'account' : 'footer';
+			consentManageOpen = true;
+		};
+		const onClick = (e: MouseEvent) => {
+			const el = (e.target as Element | null)?.closest?.('[data-consent-manage]');
+			if (!(el instanceof HTMLElement)) return;
+			e.preventDefault();
+			openManage(el.dataset.consentManage);
+		};
+		const onHash = () => {
+			if (location.hash === '#privacy-settings') openManage('footer');
+		};
+		document.addEventListener('click', onClick);
+		window.addEventListener('hashchange', onHash);
+		onHash();
+		return () => {
+			document.removeEventListener('click', onClick);
+			window.removeEventListener('hashchange', onHash);
+		};
+	});
+	$effect(() => {
+		if (consent) loadAnalyticsBeacon(document, data.siteSettings?.cfaToken, consent);
+	});
+
+	// ─── Marketing pixels (consent-gated) ──────────────────────
+	// GA4 waits for analytics consent; Meta, TikTok and LINE Tag wait for
+	// marketing consent. Nothing loads, and no third-party request is
+	// made, before the visitor's own cookie says yes ($lib/marketing/pixels).
+	const pixelConfig = $derived(pixelConfigFromSettings(data.siteSettings));
+	let pixelsStarted = false;
+	$effect(() => {
+		if (!consent) return;
+		const host = browserHost();
+		if (!host) return;
+		const added = applyPixelConsent(host, pixelConfig, consent);
+		if (added.length > 0 && !pixelsStarted) {
+			pixelsStarted = true;
+			trackPixel('page_view', {});
+		}
+	});
+	afterNavigate((nav) => {
+		if (nav.type !== 'enter' && pixelsStarted) trackPixel('page_view', {});
+	});
 
 	// Read at render time so a deployment's startup registration is picked up
 	// regardless of module evaluation order.
@@ -186,9 +260,16 @@
 	class="min-h-screen flex flex-col bg-background text-foreground"
 	style={themeStyle}
 >
+	<!-- Skip link: the first tab stop, past the header controls. -->
+	<a
+		href="#main-content"
+		class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
+	>
+		{m.skip_to_content()}
+	</a>
 	<HeaderComponent {...headerProps} />
 
-	<main class="flex-1">
+	<main id="main-content" tabindex="-1" class="flex-1 focus:outline-none">
 		{@render children()}
 	</main>
 
@@ -196,22 +277,19 @@
 </div>
 
 <!--
-	Cloudflare Web Analytics beacon (v1.8). Only loaded when:
-	- the operator set a token in /admin/settings, AND
-	- the visitor opted in to analytics via the cookie banner.
-	The first-party D1 page-view counter runs regardless.
+	Cookie banner. Rendered only after hydration, once the visitor's own
+	consent cookie has been read: the SSR HTML is shared through the edge
+	cache, so it must not depend on any one visitor's decision.
 -->
-{#if data.siteSettings?.cfaToken && data.consent?.analytics}
-	<script
-		defer
-		src="https://static.cloudflareinsights.com/beacon.min.js"
-		data-cf-beacon={`{"token": "${data.siteSettings.cfaToken}"}`}
-	></script>
+{#if consent}
+	<CookieBanner
+		{consent}
+		policyVersion={data.siteSettings?.consentPolicyVersion}
+		bind:manageOpen={consentManageOpen}
+		manageSource={consentManageSource}
+		onchange={(next) => (consent = next)}
+		privacyHref={data.hasPrivacyPage
+			? localePath(toLocale(data.locale), '/privacy-policy')
+			: undefined}
+	/>
 {/if}
-
-<CookieBanner
-	consent={data.consent}
-	privacyHref={data.hasPrivacyPage
-		? localePath(toLocale(data.locale), '/privacy-policy')
-		: undefined}
-/>

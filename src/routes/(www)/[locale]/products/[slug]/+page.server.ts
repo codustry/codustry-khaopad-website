@@ -11,16 +11,31 @@
  * src/routes/(www) or (admin) directly.
  */
 import { error } from "@sveltejs/kit";
-import { marked } from "marked";
-import { toLocale } from "$lib/i18n";
-import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
+import * as m from "$lib/paraglide/messages";
+import { renderMarkdown } from "$lib/markdown";
+import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
+import {
+  breadcrumbJsonLd,
+  canonicalUrl,
+  resolveOrigin,
+  type PageSeo,
+} from "$lib/seo";
+import { metaDescriptionFromMarkdown } from "$lib/seo/text";
+import { applyTitleTemplate } from "$lib/seo/title-template";
+import type { Locale } from "$lib/server/content/types";
 import { ShopService } from "$plugins/shop/service";
 import { relatedProducts } from "$plugins/shop/related";
 import { buildProductJsonLd } from "$plugins/shop/jsonld";
+import { storefrontGallery } from "$lib/shop/gallery";
 import { ReviewService } from "$plugins/reviews/service";
 import type { PageServerLoad } from "./$types";
 
-export const load: PageServerLoad = async ({ params, url, platform }) => {
+export const load: PageServerLoad = async ({
+  params,
+  url,
+  platform,
+  locals,
+}) => {
   const locale = toLocale(params.locale);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
@@ -62,10 +77,10 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
   // Reviews (#160 D2) degrade the same way as recommendations: a
   // broken reviews query must never take down the product page.
   const reviewSvc = new ReviewService(env.DB);
-  const [descriptionHtml, related, reviews, reviewAggregate] =
+  const [descriptionHtml, related, reviews, reviewAggregate, gallery] =
     await Promise.all([
       localization.descriptionMarkdown
-        ? marked.parse(localization.descriptionMarkdown, { async: true })
+        ? Promise.resolve(renderMarkdown(localization.descriptionMarkdown))
         : Promise.resolve(null),
       relatedProducts(env.DB, { productId: product.id }).catch((err) => {
         console.error("relatedProducts failed", err);
@@ -79,13 +94,18 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
         console.error("review aggregate failed", err);
         return { average: null, count: 0 };
       }),
+      // Gallery (0057). Degrades to the featured image alone, never to
+      // a broken page.
+      svc.listProductMedia(product.id).catch((err) => {
+        console.error("listProductMedia failed", err);
+        return [];
+      }),
     ]);
 
   // JSON-LD payload — one Offer per active variant OR AggregateOffer
   // when there are ≥2. Availability keys off computed available count.
   const jsonLd = buildProductJsonLd({
-    siteOrigin: origin,
-    slug: product.slug,
+    canonicalUrl: canonical,
     title: localization.title,
     description: localization.descriptionMarkdown,
     brand: product.vendor,
@@ -108,15 +128,67 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
     },
   });
 
+  // ── Search listing ──
+  // Title/description: this locale's override (0051) → the legacy
+  // product-level override (English only) → the title / plain-text
+  // description. The
+  // description is Markdown rendered to text and cut on a word boundary
+  // (Intl.Segmenter, so Thai is never split mid-word or mid-cluster).
+  // The site title template (Settings) wraps the title.
+  const settings = await locals.content.getSettings().catch(() => null);
+  const siteName = settings?.siteName ?? "Khao Pad";
+  const seoLocale = localizationFellBack ? "en" : locale;
+  // The legacy product-level override is the English one (0051 moved
+  // it onto the en row), so other locales never inherit it.
+  const legacy = seoLocale === "en" ? product : null;
+  const seoTitle =
+    localization.seoTitle?.trim() ||
+    legacy?.seoTitle?.trim() ||
+    localization.title;
+  const seoDescription =
+    localization.seoDescription?.trim() ||
+    legacy?.seoDescription?.trim() ||
+    metaDescriptionFromMarkdown(localization.descriptionMarkdown, seoLocale);
+  // hreflang only for locales that really have this product's copy: an
+  // untranslated locale serves the English text, which is a duplicate,
+  // not an alternate.
+  const alternates: Partial<Record<Locale, string>> = {};
+  for (const l of SUPPORTED_LOCALES) {
+    if (product.localizations[l]) {
+      alternates[l] = canonicalUrl(origin, `/${l}/products/${product.slug}`);
+    }
+  }
+  // og:image: the featured image, else the first variant image, so a
+  // link shared in chat apps shows the product rather than the site logo.
+  const ogMediaId =
+    product.featuredMediaId ??
+    activeVariants.find((v) => v.mediaId)?.mediaId ??
+    null;
   const seo: PageSeo = {
-    title: product.seoTitle ?? localization.title,
-    description:
-      product.seoDescription ??
-      (localization.descriptionMarkdown
-        ? localization.descriptionMarkdown.slice(0, 200)
-        : undefined),
+    title: applyTitleTemplate(seoTitle, {
+      template: settings?.seoTitleTemplate,
+      siteName,
+    }),
+    description: seoDescription,
     canonical,
+    locale,
+    alternates,
+    image: ogMediaId ? `${origin}/api/media/${ogMediaId}` : undefined,
     ogType: "product",
+    robots: product.noindex ? "noindex,follow" : undefined,
+    jsonLd: [
+      breadcrumbJsonLd([
+        {
+          name: m.nav_home({}, { locale }),
+          url: canonicalUrl(origin, `/${locale}`),
+        },
+        {
+          name: m.nav_shop({}, { locale }),
+          url: canonicalUrl(origin, `/${locale}/products`),
+        },
+        { name: localization.title, url: canonical },
+      ]),
+    ],
   };
 
   return {
@@ -131,6 +203,8 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
       // For the recently-viewed capture (#160 A6) — the client stores
       // the thumbnail media id alongside title/price at view time.
       featuredMediaId: product.featuredMediaId,
+      // Ordered gallery; the featured image alone when there is none.
+      images: storefrontGallery(gallery, product.featuredMediaId),
       variants: activeVariants.map((v) => ({
         id: v.id,
         sku: v.sku,

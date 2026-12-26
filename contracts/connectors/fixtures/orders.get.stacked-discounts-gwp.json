@@ -1,0 +1,236 @@
+{
+  "id": "ord_Gw7d2",
+  "order_number": "KHP-2026-00123",
+  "channel": "online_store",
+  "origin_connector": null,
+  "external_source": null,
+  "external_id": null,
+  "currency": "THB",
+  "email": "a@example.com",
+  "customer": {
+    "name": "สมชาย ใจดี",
+    "phone": "+66812345678",
+    "user_id": "usr_19dk"
+  },
+  "financial_status": "paid",
+  "fulfillment_status": "unfulfilled",
+  "return_status": null,
+  "tax_mode": "inclusive",
+  "amounts": {
+    "subtotal_satang": 254000,
+    "discount_satang": 61900,
+    "shipping_satang": 5000,
+    "shipping_discount_satang": 5000,
+    "tax_satang": 0,
+    "tax_included_satang": 12894,
+    "total_satang": 197100,
+    "refunded_satang": 0,
+    "net_paid_satang": 197100,
+    "paid_satang": 197100,
+    "unapplied_satang": 0,
+    "cod_fee_satang": 0
+  },
+  "discount": {
+    "code": "NY-7KQ2M9TA",
+    "kind": "gift_with_purchase",
+    "value": null
+  },
+  "discounts": [
+    {
+      "id": "odc_1",
+      "discount_id": "dsc_9f2",
+      "external_id": "prm_01JGWP",
+      "code": "NY-7KQ2M9TA",
+      "code_external_ref": "pcd_1",
+      "title": "Free mini with ฿1,500",
+      "type": "gift_with_purchase",
+      "class": "product",
+      "value": null,
+      "amount_satang": 35000,
+      "campaign_id": "cmp_newyear"
+    },
+    {
+      "id": "odc_2",
+      "discount_id": "dsc_auto10",
+      "external_id": null,
+      "code": null,
+      "code_external_ref": null,
+      "title": "10% off everything",
+      "type": "amount_off_order",
+      "class": "order",
+      "value": {
+        "kind": "percent",
+        "percent": 10,
+        "fixed_satang": null,
+        "applies_on_each_item": false,
+        "max_discount_satang": null
+      },
+      "amount_satang": 21900,
+      "campaign_id": null
+    },
+    {
+      "id": "odc_3",
+      "discount_id": "dsc_ship",
+      "external_id": null,
+      "code": null,
+      "code_external_ref": null,
+      "title": "Free shipping over ฿1,000",
+      "type": "free_shipping",
+      "class": "shipping",
+      "value": null,
+      "amount_satang": 5000,
+      "campaign_id": null
+    }
+  ],
+  "attribution": {
+    "first_touch": {
+      "channel": "paid_social",
+      "source": "facebook",
+      "medium": "paid_social",
+      "campaign": "xmas-2026",
+      "content": "carousel-a",
+      "term": "none",
+      "referrer_host": "facebook.com",
+      "landing_path": "/th/collections/gift-sets",
+      "click_id_type": "fbclid",
+      "click_id": "IwAR3xYz",
+      "at": "2026-12-20"
+    },
+    "last_touch": {
+      "channel": "email",
+      "source": "newsletter",
+      "medium": "email",
+      "campaign": "xmas-reminder",
+      "content": "none",
+      "term": "none",
+      "referrer_host": null,
+      "landing_path": "/th/products/gift-box",
+      "click_id_type": null,
+      "click_id": null,
+      "at": "2026-12-24"
+    },
+    "discount_code": "XMAS10",
+    "referring_article_id": null
+  },
+  "lines": [
+    {
+      "id": "oli_1",
+      "sku": "TEE-M-BLK",
+      "variant_id": "var_a1",
+      "title": "Sample tee — M / Black",
+      "quantity": 2,
+      "unit_price_satang": 45000,
+      "line_subtotal_satang": 90000,
+      "discount_allocated_satang": 9000,
+      "discount_allocations": [
+        {
+          "order_discount_id": "odc_2",
+          "amount_satang": 9000
+        }
+      ],
+      "is_gift": false,
+      "line_tax_satang": 5299,
+      "taxable": true,
+      "requires_shipping": true
+    },
+    {
+      "id": "oli_2",
+      "sku": "JKT-L",
+      "variant_id": "var_b7",
+      "title": "Trail jacket — L",
+      "quantity": 1,
+      "unit_price_satang": 129000,
+      "line_subtotal_satang": 129000,
+      "discount_allocated_satang": 12900,
+      "discount_allocations": [
+        {
+          "order_discount_id": "odc_2",
+          "amount_satang": 12900
+        }
+      ],
+      "is_gift": false,
+      "line_tax_satang": 7595,
+      "taxable": true,
+      "requires_shipping": true
+    },
+    {
+      "id": "oli_3",
+      "sku": "MINI-5ML",
+      "variant_id": "var_m5",
+      "title": "Mini 5 ml (free gift)",
+      "quantity": 1,
+      "unit_price_satang": 35000,
+      "line_subtotal_satang": 35000,
+      "discount_allocated_satang": 35000,
+      "discount_allocations": [
+        {
+          "order_discount_id": "odc_1",
+          "amount_satang": 35000
+        }
+      ],
+      "is_gift": true,
+      "line_tax_satang": 0,
+      "taxable": true,
+      "requires_shipping": true
+    }
+  ],
+  "tax_lines": [
+    {
+      "name": "VAT",
+      "rate_bps": 700,
+      "amount_satang": 12894,
+      "inclusive": true
+    }
+  ],
+  "shipping": {
+    "method": "Kerry Express",
+    "amount_satang": 5000,
+    "address": {
+      "name": "สมชาย ใจดี",
+      "line1": "99/1 ถ.สุขุมวิท",
+      "line2": null,
+      "district": "คลองเตย",
+      "province": "กรุงเทพมหานคร",
+      "postal_code": "10110",
+      "country": "TH",
+      "phone": "+66812345678"
+    },
+    "tax_satang": 0,
+    "discount_satang": 5000
+  },
+  "billing_address": null,
+  "tax_invoice_request": null,
+  "payment": {
+    "provider": "beam",
+    "charge_id": "chg_test_91a2",
+    "method": "promptpay",
+    "paid_at": "2026-12-25T10:12:00Z"
+  },
+  "payments": [
+    {
+      "id": "ptx_Gw7d2a",
+      "kind": "charge",
+      "provider": "beam",
+      "method": "promptpay",
+      "status": "succeeded",
+      "amount_satang": 197100,
+      "currency": "THB",
+      "fee_satang": null,
+      "provider_charge_id": "chg_test_91a2",
+      "reference": "KHP-2026-00123",
+      "settlement_ref": null,
+      "captured_at": "2026-12-25T10:12:00Z",
+      "created_at": "2026-12-25T10:05:00Z",
+      "resolved_at": null
+    }
+  ],
+  "fulfillments": [],
+  "refunds": [],
+  "created_at": "2026-12-25T10:05:00Z",
+  "updated_at": "2026-12-25T10:12:00Z",
+  "paid_at": "2026-12-25T10:12:00Z",
+  "fulfilled_at": null,
+  "delivered_at": null,
+  "cancelled_at": null,
+  "refunded_at": null
+}

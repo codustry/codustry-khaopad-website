@@ -1,8 +1,9 @@
 /**
  * GET/POST /api/telemetry/cron — weekly anonymous install ping (#199).
  *
- * Mirrors the shop sweep endpoint's shape (Cron Triggers fetch a URL;
- * the shared secret is the only guard) rather than inventing a second
+ * Mirrors the shop sweep endpoint's shape (an external scheduler
+ * fetches a URL with the `X-Cron-Secret` header; the shared secret,
+ * set with `wrangler secret put CRON_SECRET`, is the only guard) rather than inventing a second
  * cron convention. See docs/TELEMETRY.md for what is sent, and
  * `$lib/server/telemetry/payload.ts` for why it is anonymous by
  * construction rather than by promise.

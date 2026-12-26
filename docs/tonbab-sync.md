@@ -6,7 +6,66 @@ transitions into Khao Pad. Outbound (Khao Pad → Tonbab catalog/stock
 calls, authenticated with `TONBAB_API_KEY`) is a later phase; the key is
 stored now so pairing is a one-time ceremony.
 
-## Pairing (Beam model)
+## Pairing with a code (recommended)
+
+Settings → Apps & channels → Tonbab → **Connect** (super admin) creates
+everything in one step and shows a single pairing code,
+`KPPAIR1.<base64url JSON>`, once:
+
+- a pending connector;
+- an API key with `orders:read`, `products:read`, `inventory:read`,
+  `inventory:write`, `customers:read`, `fulfillments:write`,
+  `discounts:read` and `discounts:write` (Tonbab is the promotion master
+  and pushes promotions and personal codes; see
+  [`contracts/connectors/promotions.md`](../contracts/connectors/promotions.md)).
+  A pairing made before the discount scopes existed gets them from
+  **Grant discount access** on the Tonbab page (super admin, audited).
+  The key expires in **30 minutes** unless activated, and a call with an
+  expired, unactivated key gets 401 `pairing_expired`. It never carries
+  `payments:write` (recording cash-on-delivery collections marks orders
+  paid): a shop that wants Tonbab to record them creates a separate key
+  with that scope under **Admin → API keys**;
+- a webhook subscription in the thin `event_v1` format (order,
+  inventory, product and `discount.*` events), signed with the
+  code's `webhook_secret` (`Khaopad-Signature`, v2). It stays disabled
+  until activation;
+- the `inbound_secret` (stored as `TONBAB_INBOUND_SECRET`), which Tonbab
+  uses to sign POS pushes with `Tonbab-Signature`.
+
+Tonbab pastes the code and calls
+`POST /api/v1/admin/connectors/{connector_id}/activate` with the key and
+`{ "webhook_url": "https://…", "tonbab": { … } }`. Khao Pad checks the
+URL (https, public host, at most 2 KB), clears the key's expiry, enables
+the subscription, marks the connector active and sends a signed `ping`.
+`/deactivate` (Tonbab turned it off; shown as paused) and `/health` take
+the same key.
+
+Cross-channel single-use codes (`redemption_scope: "global"`): when
+Tonbab's `activate` carries `tonbab.promotions_api { base_url, token }`,
+checkout reserves such a code at Tonbab before the order is written,
+commits it when the order is paid and releases it on cancel or expiry
+(connector sync jobs, retried). Tonbab unreachable means the code is
+refused ("can't verify this code right now"); codes for this channel
+only keep working. Details: promotions.md §7.
+
+**Generate a new code** revokes the previous key, subscription and
+inbound secret at once. **Disconnect** does the same for an active
+connection and cancels queued work. Every step is in the audit log.
+
+While Tonbab is connected with "Keeps stock counts in step" on, **Tonbab
+owns stock** for every variant with a SKU. The product screen shows
+"Managed in Tonbab" instead of the adjust form, and stock writes from any
+other API key get 409 `conflict` (`details.stock_owner: "tonbab"`).
+Switching that capability off hands stock back to Khao Pad.
+
+**No echo:** events Tonbab caused (its stock writes, fulfilments, POS
+pushes) carry `origin_connector` and are never delivered to Tonbab's own
+subscription. POS orders never emit `order.created`.
+
+The manual pairing below still works for installs that paste the secrets
+by hand.
+
+## Pairing by hand (Beam model)
 
 Tonbab mints **all** credentials; Khao Pad only stores them. Inbound
 traffic is HMAC-signed like Beam's payment webhooks — **not**
@@ -32,10 +91,65 @@ On the Khao Pad side:
 2. `/admin/settings/connections` (admin+) shows pairing status, the
    endpoint URL, and the latest sync activity.
 
-Until `TONBAB_WEBHOOK_SECRET` is stored, the endpoint answers **503
-`SYNC_NOT_CONFIGURED`**.
+Until `TONBAB_INBOUND_SECRET` or `TONBAB_WEBHOOK_SECRET` is stored, the
+endpoint answers **503 `SYNC_NOT_CONFIGURED`**.
+
+**Moving to signature v2.** `TONBAB_INBOUND_SECRET` (same **Tonbab
+sync** group) keys the timestamped `Tonbab-Signature` header described
+below. While only `TONBAB_WEBHOOK_SECRET` is stored, it keys v2 as well
+(raw string, UTF-8), so a sender can switch headers before re-pairing.
+Once `TONBAB_WEBHOOK_SECRET` is removed, legacy `X-Tonbab-Signature`
+pushes are refused with **401 `SIGNATURE_V2_REQUIRED`**.
 
 ## Signature computation
+
+### Preferred: `Tonbab-Signature` (v2, timestamped)
+
+```
+Tonbab-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>
+```
+
+- Key material: the webhook secret's **UTF-8 bytes**, exactly as
+  stored (no base64 decoding). This is the same scheme Tonbab already
+  uses for its own outbound webhooks.
+- Message: the decimal timestamp, a literal `.`, then the raw request
+  body bytes exactly as sent.
+- Digest: lowercase hex. Several `v1=` entries may be sent during a
+  secret rotation; one match is enough.
+- Khao Pad rejects a timestamp more than **5 minutes** from its own
+  clock (`STALE_SIGNATURE`), so a captured request cannot be replayed
+  later. Keep the sender's clock in sync (NTP).
+- When this header is present it is authoritative: a bad or stale v2
+  signature is rejected even if a valid legacy header is also sent.
+
+Example (Node):
+
+```js
+import { createHmac } from "node:crypto";
+
+const secret = process.env.TONBAB_WEBHOOK_SECRET; // exactly as minted
+const body = JSON.stringify(payload); // send THESE exact bytes
+const t = Math.floor(Date.now() / 1000);
+const v1 = createHmac("sha256", secret).update(`${t}.${body}`).digest("hex");
+
+await fetch("https://shop.example.com/api/sync/tonbab", {
+  method: "POST",
+  headers: {
+    "content-type": "application/json",
+    "tonbab-signature": `t=${t},v1=${v1}`,
+  },
+  body,
+});
+```
+
+### Legacy: `X-Tonbab-Signature` (v1, deprecated)
+
+Accepted only when `Tonbab-Signature` is absent, and logged once per
+isolate as deprecated. It has no timestamp, so a captured request can
+be replayed; the endpoint's idempotency on (source, external id) limits
+what a replay can do, but senders should move to v2.
+
+Legacy details (unchanged):
 
 Header: `X-Tonbab-Signature`.
 
@@ -230,13 +344,15 @@ pushes and resend.
 
 Failure responses:
 
-| Status | Code                                      | Meaning                                |
-| ------ | ----------------------------------------- | -------------------------------------- |
-| 503    | `NO_PLATFORM`                             | D1 binding unavailable                 |
-| 503    | `SYNC_NOT_CONFIGURED`                     | `TONBAB_WEBHOOK_SECRET` not stored yet |
-| 401    | `MISSING_SIGNATURE` / `INVALID_SIGNATURE` | HMAC absent or wrong                   |
-| 400    | `INVALID_JSON` / `MALFORMED_PAYLOAD`      | Signed but unusable envelope           |
-| 413    | `BATCH_TOO_LARGE`                         | Over 100 orders or 200 items/order     |
+| Status | Code                                      | Meaning                                                            |
+| ------ | ----------------------------------------- | ------------------------------------------------------------------ |
+| 503    | `NO_PLATFORM`                             | D1 binding unavailable                                             |
+| 503    | `SYNC_NOT_CONFIGURED`                     | neither `TONBAB_INBOUND_SECRET` nor `TONBAB_WEBHOOK_SECRET` stored |
+| 401    | `MISSING_SIGNATURE` / `INVALID_SIGNATURE` | HMAC absent or wrong                                               |
+| 401    | `MALFORMED_SIGNATURE` / `STALE_SIGNATURE` | v2 header unparseable, or `t` more than 5 minutes off              |
+| 401    | `SIGNATURE_V2_REQUIRED`                   | legacy header sent but only the inbound secret is stored           |
+| 400    | `INVALID_JSON` / `MALFORMED_PAYLOAD`      | Signed but unusable envelope                                       |
+| 413    | `BATCH_TOO_LARGE`                         | Over 100 orders or 200 items/order                                 |
 
 Per-order failures (unknown SKU, order not found, invalid refund) are
 `results` entries with `ok: false` — never a non-200. Tonbab should

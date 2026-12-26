@@ -19,8 +19,13 @@
  * ## Usage
  *
  *   pnpm tsx scripts/seed-demo-user.ts                    # local D1
- *   pnpm tsx scripts/seed-demo-user.ts --remote
- *   DEMO_PASSWORD='…' pnpm tsx scripts/seed-demo-user.ts
+ *   DEMO_PASSWORD='…' pnpm tsx scripts/seed-demo-user.ts --remote
+ *
+ * `--remote` targets `khaopad-db-staging` unless D1_DB_NAME says
+ * otherwise, and is refused with the README's published password: a
+ * remote demo account needs its own password (DEMO_PASSWORD or
+ * --password). A warning is printed when the database name has no
+ * -staging / -demo suffix.
  *
  * Idempotent: re-running resets the password and role rather than
  * creating a second account.
@@ -39,6 +44,10 @@ import { randomUUID } from "node:crypto";
 // the salt format and KDF parameters stay whatever the library uses, so
 // a version bump can't silently desync the seed from the login path.
 import { hashPassword, verifyPassword } from "better-auth/crypto";
+import {
+  PUBLISHED_DEMO_PASSWORD,
+  checkDemoUserRemote,
+} from "../src/lib/server/seed/safety";
 
 const args = process.argv.slice(2);
 const remote = args.includes("--remote");
@@ -48,14 +57,28 @@ const flag = (name: string, fallback: string): string => {
 };
 
 const email = flag("email", process.env.DEMO_EMAIL ?? "demo@khaopad.dev");
+const passwordExplicit =
+  args.includes("--password") || Boolean(process.env.DEMO_PASSWORD);
 const password = flag(
   "password",
-  process.env.DEMO_PASSWORD ?? "KhaoPadDemo!2026",
+  process.env.DEMO_PASSWORD || PUBLISHED_DEMO_PASSWORD,
 );
 const name = flag("name", "Demo Editor");
 const role = flag("role", "editor");
 const dbName =
   process.env.D1_DB_NAME ?? (remote ? "khaopad-db-staging" : "khaopad-db");
+
+const remoteCheck = checkDemoUserRemote({
+  remote,
+  password,
+  passwordExplicit,
+  dbName,
+});
+if (remoteCheck.error) {
+  console.error(remoteCheck.error);
+  process.exit(1);
+}
+for (const w of remoteCheck.warnings) console.warn(`⚠  ${w}`);
 
 const VALID_ROLES = ["super_admin", "admin", "editor", "author"];
 if (!VALID_ROLES.includes(role)) {
@@ -178,6 +201,9 @@ if (!(await verifyPassword({ hash: storedHash, password }))) {
 }
 
 console.log(
-  `\n✓ Verified: the stored hash authenticates "${password}".\n` +
-    `  Sign in at /admin/login with ${email}`,
+  // Echo the password only when it is the published one; an explicit
+  // password should not end up in terminal scrollback or CI logs.
+  `\n✓ Verified: the stored hash authenticates ${
+    passwordExplicit ? "the password you set" : `"${password}"`
+  }.\n` + `  Sign in at /admin/login with ${email}`,
 );

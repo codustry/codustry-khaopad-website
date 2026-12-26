@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
-	import { Boxes } from 'lucide-svelte';
+	import { Boxes } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import { PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
 	import * as m from '$lib/paraglide/messages';
@@ -53,7 +53,7 @@
 {/snippet}
 
 {#snippet statusCell(c: Collection)}
-	<StatusBadge status={c.status} />
+	<StatusBadge domain="product" status={c.status} />
 {/snippet}
 
 <svelte:head><title>{m.shop_admin_collections()} — {m.cms_app_name()}</title></svelte:head>
@@ -73,7 +73,7 @@
 
 	<div class="space-y-4">
 		{#if form?.error}
-			<div
+			<div role="alert"
 				class="rounded-md border border-red-300 bg-red-100 p-3 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-500/15 dark:text-red-300"
 			>
 				{form.error}

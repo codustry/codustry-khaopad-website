@@ -69,12 +69,7 @@ export type BrowseFilters = {
 
 /** A facet dimension identifier, used to ignore "own" dimension when counting. */
 export type FacetDimension =
-  | "collection"
-  | "vendor"
-  | "type"
-  | "price"
-  | "stock"
-  | `opt:${string}`;
+  "collection" | "vendor" | "type" | "price" | "stock" | `opt:${string}`;
 
 const OPTION_PARAM_PREFIX = "opt.";
 

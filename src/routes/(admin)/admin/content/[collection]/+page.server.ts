@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * /admin/content/[collection] — field schema + entry list — Phase 4.
  *
@@ -187,7 +188,8 @@ export const actions: Actions = {
       };
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to remove field",
+        error:
+          err instanceof Error ? dbErrorMessage(err) : "Failed to remove field",
       });
     }
   },
@@ -210,7 +212,8 @@ export const actions: Actions = {
       return { success: true, message: "Entry deleted" };
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to delete entry",
+        error:
+          err instanceof Error ? dbErrorMessage(err) : "Failed to delete entry",
       });
     }
   },

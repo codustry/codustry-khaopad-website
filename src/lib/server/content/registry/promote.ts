@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Hot-field promotion — Phase 2, the "inverted index" for hot paths.
  *
@@ -314,7 +315,7 @@ export class PromotionService {
       } catch (err) {
         failed.push({
           field: `${target.collectionApiId}.${target.fieldApiId}`,
-          reason: err instanceof Error ? err.message : String(err),
+          reason: err instanceof Error ? dbErrorMessage(err) : String(err),
         });
       }
     }

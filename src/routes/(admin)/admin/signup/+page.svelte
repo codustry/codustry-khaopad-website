@@ -3,7 +3,7 @@
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { ArrowRight, Crown } from 'lucide-svelte';
+	import { ArrowRight, Crown } from '@lucide/svelte';
 
 	let { form }: { form: { ok?: boolean; error?: string } | null } = $props();
 	let loading = $state(false);
@@ -83,7 +83,7 @@
 				}}
 			>
 				{#if form?.error}
-					<div
+					<div role="alert"
 						class="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
 					>
 						{form.error}

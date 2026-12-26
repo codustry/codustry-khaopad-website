@@ -1,11 +1,41 @@
 <script lang="ts">
+	/**
+	 * The admin sidebar.
+	 *
+	 * Groups follow the operator's tasks (Home, Content, Shop, Site,
+	 * Plugins; see sidebar-nav.ts). The Administration group is not listed:
+	 * its items are the Settings hub's cards, behind the pinned Settings
+	 * entry. Settings and the user menu are pinned to the footer, outside
+	 * the scrolling list, so they are on screen at 900px (AUDIT S3).
+	 * Profile and Sign out live in the user menu.
+	 *
+	 * The phone drawer (variant "drawer", opened by the tab bar's More)
+	 * starts with Create shortcuts.
+	 *
+	 * Count badges (pending comments and reviews, orders to fulfil) come
+	 * from the layout load as `counts`, keyed by href. In the collapsed
+	 * (64px) rail a count becomes a dot.
+	 *
+	 * Group headings are 12px, medium weight and sentence case: no
+	 * uppercase and no tracking, which pulled Thai tone marks apart at the
+	 * old 10px uppercase style (AUDIT S9).
+	 */
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { ChevronLeft, LogOut } from 'lucide-svelte';
-	import { Avatar, Separator } from '$lib/components/ui';
+	import { ChevronLeft, ChevronsUpDown, LogOut, Plus, UserCircle, X } from '@lucide/svelte';
+	import { Avatar } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
 	import { cn } from '$lib/utils';
-	import { listNavGroups, type NavItem } from './sidebar-nav';
+	import ActionMenu, { type MenuAction } from './ActionMenu.svelte';
+	import {
+		isNavItemActive,
+		isPinnedNavHref,
+		isSettingsHubGroup,
+		listNavGroups,
+		quickCreateItems,
+		type NavItem
+	} from './sidebar-nav';
+	import { isPluginEnabled } from '$lib/plugins/optional';
 
 	type User = { name: string; role: string };
 
@@ -13,6 +43,10 @@
 		user,
 		onLogout,
 		enabledPlugins = [],
+		counts = {},
+		siteName = null,
+		variant = 'rail',
+		onClose
 	}: {
 		user: User;
 		onLogout?: () => void;
@@ -23,199 +57,271 @@
 		 * static registry narrowed by the same array.
 		 */
 		enabledPlugins?: ReadonlyArray<string>;
+		/** Badge counts by nav href, from the layout load. */
+		counts?: Record<string, number>;
+		/** The site's own name from settings; falls back to the engine name. */
+		siteName?: string | null;
+		/** `rail` = desktop (collapsible); `drawer` = mobile (close button). */
+		variant?: 'rail' | 'drawer';
+		onClose?: () => void;
 	} = $props();
 
-	// Sidebar collapse state — persist across reloads via localStorage,
-	// hydrated on mount to avoid SSR/CSR mismatch.
-	let collapsed = $state(false);
+	const COLLAPSE_KEY = 'khaopad:cms:sidebar:collapsed';
+
+	// Collapse state persists across reloads via localStorage, hydrated on
+	// mount to avoid an SSR/CSR mismatch. The drawer never collapses.
+	let storedCollapsed = $state(false);
 
 	$effect(() => {
 		if (typeof window === 'undefined') return;
 		try {
-			collapsed = localStorage.getItem('khaopad:cms:sidebar:collapsed') === '1';
+			storedCollapsed = localStorage.getItem(COLLAPSE_KEY) === '1';
 		} catch {
-			// Private mode etc — fall back to expanded.
+			// Private mode etc: fall back to expanded.
 		}
 	});
 
+	const collapsed = $derived(variant === 'rail' && storedCollapsed);
+
 	function toggleCollapsed() {
-		collapsed = !collapsed;
+		storedCollapsed = !storedCollapsed;
 		try {
-			localStorage.setItem('khaopad:cms:sidebar:collapsed', collapsed ? '1' : '0');
+			localStorage.setItem(COLLAPSE_KEY, storedCollapsed ? '1' : '0');
 		} catch {
 			// ignore
 		}
 	}
 
 	const currentPath = $derived(page.url.pathname);
-
-	// Snapshot the registry once per render — plugin boot must complete
-	// before the sidebar mounts, which it does since plugins register
-	// server-side at module load. Re-reading each render is cheap.
 	const groups = $derived(listNavGroups(enabledPlugins));
+	const allItems = $derived(groups.flatMap((g) => g.items));
 
-	function isActive(href: string) {
-		// Exact match wins; otherwise treat as section root (e.g. /admin/articles
-		// stays active on /admin/articles/new and /admin/articles/[id]).
-		return currentPath === href || currentPath.startsWith(href + '/');
+	function isActive(item: NavItem) {
+		return isNavItemActive(currentPath, item, allItems);
 	}
 
-	function visibleItems(items: readonly NavItem[]): NavItem[] {
-		return items.filter(
-			(it) => !it.roles || (it.roles as readonly string[]).includes(user.role),
-		);
+	function canSee(item: NavItem) {
+		return !item.roles || (item.roles as readonly string[]).includes(user.role);
 	}
 
-	const widthClass = $derived(collapsed ? 'w-[64px]' : 'w-64');
+	const visibleGroups = $derived(
+		groups
+			.map((g) => ({
+				id: g.id,
+				title: g.title,
+				items: g.items.filter(
+					(it) => canSee(it) && it.inSidebar !== false && !isPinnedNavHref(it.href)
+				)
+			}))
+			.filter((g) => !isSettingsHubGroup(g.id))
+			.filter((g) => g.items.length > 0)
+	);
+
+	const settingsItem = $derived(
+		allItems.find((it) => it.href === '/admin/settings' && canSee(it)) ?? null
+	);
+
+	const createItems = $derived(
+		variant === 'drawer'
+			? quickCreateItems().filter(
+					(it) => canSee(it) && (!it.plugin || isPluginEnabled(it.plugin, enabledPlugins))
+				)
+			: []
+	);
+
+	const ROLE_LABELS: Record<string, () => string> = {
+		super_admin: m.cms_role_super_admin,
+		admin: m.cms_role_admin,
+		editor: m.cms_role_editor,
+		author: m.cms_role_author
+	};
+	const roleLabel = $derived(ROLE_LABELS[user.role]?.() ?? user.role);
+	const displayName = $derived(siteName || 'Codustry');
+
+	const userMenu = $derived<MenuAction[]>([
+		{ label: m.cms_profile(), href: resolve('/(admin)/admin/profile'), icon: UserCircle },
+		...(onLogout ? [{ label: m.account_sign_out(), onSelect: onLogout, icon: LogOut }] : [])
+	]);
+
+	const linkBase =
+		'relative flex items-center gap-2.5 rounded-md px-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring';
+	const linkIdle =
+		'text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground';
+	const linkActive = 'bg-card font-medium text-foreground shadow-[var(--admin-shadow-card)]';
 </script>
+
+{#snippet navLink(item: NavItem)}
+	{@const Icon = item.icon}
+	{@const active = isActive(item)}
+	{@const count = counts[item.href] ?? 0}
+	<a
+		href={resolve(item.href)}
+		title={collapsed ? item.label() : undefined}
+		class={cn(
+			linkBase,
+			// Denser rail on desktop; 44px tap targets in the phone drawer.
+			variant === 'drawer' ? 'min-h-11' : 'min-h-8',
+			active ? linkActive : linkIdle,
+			collapsed && 'justify-center px-0'
+		)}
+		aria-current={active ? 'page' : undefined}
+	>
+		<Icon class="h-4 w-4 shrink-0" aria-hidden="true" />
+		{#if collapsed}
+			<span class="sr-only">{item.label()}</span>
+			{#if count > 0}
+				<span
+					class="absolute right-2 top-1.5 h-2 w-2 rounded-full bg-[color:var(--admin-attention)]"
+					aria-hidden="true"
+				></span>
+				<span class="sr-only">{m.admin_nav_badge({ count: String(count) })}</span>
+			{/if}
+		{:else}
+			<span class="min-w-0 flex-1 truncate">{item.label()}</span>
+			{#if count > 0}
+				<span
+					class="ml-auto min-w-5 rounded-full bg-[color:var(--admin-attention-subdued)] px-1.5 text-center text-xs font-medium leading-5 tabular-nums text-[color:var(--admin-attention-text)]"
+				>
+					<span aria-hidden="true">{count > 99 ? '99+' : count}</span>
+					<span class="sr-only">{m.admin_nav_badge({ count: String(count) })}</span>
+				</span>
+			{/if}
+		{/if}
+	</a>
+{/snippet}
 
 <aside
 	class={cn(
-		'flex h-full flex-col border-r border-sidebar-border bg-sidebar-background',
+		'flex h-full flex-col border-r border-sidebar-border bg-sidebar-background text-sidebar-foreground',
 		'transition-[width] duration-200 ease-out',
-		widthClass,
+		collapsed ? 'w-16' : variant === 'drawer' ? 'w-72 max-w-[85vw]' : 'w-60'
 	)}
-	aria-label="Admin navigation"
 >
-	<!-- Brand row -->
-	<div class="flex h-14 shrink-0 items-center gap-3 border-b border-sidebar-border px-3">
+	<!-- Site row -->
+	<div class="flex h-14 shrink-0 items-center gap-2 px-3">
 		<a
 			href={resolve('/(admin)/admin/dashboard')}
-			class="flex min-w-0 items-center gap-2.5 text-sidebar-foreground"
-			title="Codustry CMS"
+			class={cn(
+				'flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring',
+				collapsed && 'justify-center'
+			)}
+			title={displayName}
 		>
 			<span
-				class="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-primary font-bold text-primary-foreground"
+				class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground"
 				aria-hidden="true"
 			>
-				ข
+				{displayName.trim().charAt(0).toUpperCase() || 'K'}
 			</span>
-			{#if !collapsed}
-				<span class="truncate text-sm font-semibold tracking-tight">Codustry</span>
+			{#if collapsed}
+				<span class="sr-only">{displayName}</span>
+			{:else}
+				<span class="truncate text-sm font-semibold">{displayName}</span>
 			{/if}
 		</a>
-		{#if !collapsed}
+		{#if variant === 'drawer' && onClose}
+			<button
+				type="button"
+				onclick={onClose}
+				class="grid h-11 w-11 shrink-0 place-items-center rounded-md text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+				aria-label={m.admin_menu_close()}
+			>
+				<X class="h-4 w-4" aria-hidden="true" />
+			</button>
+		{:else if variant === 'rail' && !collapsed}
 			<button
 				type="button"
 				onclick={toggleCollapsed}
-				class="ml-auto grid h-7 w-7 place-items-center rounded-md text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-				aria-label="Collapse sidebar"
+				class="grid h-8 w-8 shrink-0 place-items-center rounded-md text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+				aria-label={m.admin_sidebar_collapse()}
+				title={m.admin_sidebar_collapse()}
 			>
-				<ChevronLeft class="h-4 w-4" />
+				<ChevronLeft class="h-4 w-4" aria-hidden="true" />
 			</button>
 		{/if}
 	</div>
 
-	<!-- Navigation groups -->
-	<nav class="flex-1 overflow-y-auto p-2">
-		{#each groups as group, i (group.id)}
-			{@const items = visibleItems(group.items)}
-			{#if items.length > 0}
-				{#if i > 0}
-					<div class="my-2 px-2">
-						<Separator />
-					</div>
-				{/if}
-				{#if !collapsed}
-					<div
-						class="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/50"
-					>
-						{group.title()}
-					</div>
-				{/if}
-				<ul class="space-y-0.5">
-					{#each items as item (item.href)}
+	<!-- Navigation groups (the only scrolling part) -->
+	<nav class="flex-1 overflow-y-auto px-2 pb-3" aria-label={m.admin_nav_label()}>
+		{#if createItems.length > 0}
+			<div class="mb-4">
+				<div class="px-2 pb-1 text-xs font-medium text-sidebar-foreground/70">
+					{m.admin_quick_create()}
+				</div>
+				<ul class="grid grid-cols-1 gap-1">
+					{#each createItems as item (item.href)}
 						{@const Icon = item.icon}
-						{@const active = isActive(item.href)}
 						<li>
 							<a
 								href={resolve(item.href)}
-								title={collapsed ? item.label() : undefined}
-								class={cn(
-									'flex items-center gap-3 rounded-md px-2 py-1.5 text-sm transition-colors',
-									active
-										? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
-										: 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-									collapsed && 'justify-center',
-								)}
-								aria-current={active ? 'page' : undefined}
+								class={cn(linkBase, linkIdle, 'min-h-11 border border-sidebar-border')}
 							>
-								<Icon class="h-4 w-4 shrink-0" aria-hidden="true" />
-								{#if !collapsed}
-									<span class="truncate">{item.label()}</span>
-								{/if}
+								<Plus class="h-4 w-4 shrink-0" aria-hidden="true" />
+								<span class="min-w-0 flex-1 truncate">{item.label()}</span>
+								<Icon class="h-4 w-4 shrink-0 text-sidebar-foreground/60" aria-hidden="true" />
 							</a>
 						</li>
 					{/each}
 				</ul>
-			{/if}
+			</div>
+		{/if}
+		{#each visibleGroups as group, i (group.id)}
+			<div class={cn(i > 0 && 'mt-4')}>
+				{#if collapsed}
+					{#if i > 0}<div class="mx-2 mb-2 border-t border-sidebar-border"></div>{/if}
+				{:else if i > 0}
+					<!-- The first group (Home) needs no heading. -->
+					<div class="px-2 pb-1 text-xs font-medium text-sidebar-foreground/70">
+						{group.title()}
+					</div>
+				{/if}
+				<ul id={`nav-group-${group.id}`} class="space-y-0.5">
+					{#each group.items as item (item.href)}
+						<li>{@render navLink(item)}</li>
+					{/each}
+				</ul>
+			</div>
 		{/each}
 	</nav>
 
-	<!-- User chip + collapse-to-icon -->
-	<div class="border-t border-sidebar-border p-2">
-		{#if collapsed}
-			<div class="flex flex-col items-center gap-1.5">
-				<a
-					href={resolve('/(admin)/admin/profile')}
-					title={m.cms_profile()}
-					aria-label={m.cms_profile()}
-					class="rounded-full ring-offset-sidebar-background hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-				>
-					<Avatar name={user.name} size="sm" />
-				</a>
+	<!-- Pinned footer: Settings + user menu, outside the scroll area -->
+	<div class="shrink-0 space-y-1 border-t border-sidebar-border p-2">
+		{#if settingsItem}
+			{@render navLink(settingsItem)}
+		{/if}
+		<div class={cn('flex items-center gap-1', collapsed && 'flex-col')}>
+			<ActionMenu
+				items={userMenu}
+				label={m.admin_user_menu({ name: user.name })}
+				align="start"
+				placement="top"
+				triggerClass={cn(
+					'flex min-w-0 flex-1 items-center gap-2.5 rounded-md p-1.5 text-left hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring',
+					collapsed && 'justify-center'
+				)}
+			>
+				{#snippet trigger()}
+					<Avatar name={user.name} size={collapsed ? 'sm' : 'md'} />
+					{#if !collapsed}
+						<span class="min-w-0 flex-1">
+							<span class="block truncate text-sm font-medium">{user.name}</span>
+							<span class="block truncate text-xs text-sidebar-foreground/70">{roleLabel}</span>
+						</span>
+						<ChevronsUpDown class="h-4 w-4 shrink-0 text-sidebar-foreground/60" aria-hidden="true" />
+					{/if}
+				{/snippet}
+			</ActionMenu>
+			{#if collapsed}
 				<button
 					type="button"
 					onclick={toggleCollapsed}
-					class="grid h-7 w-7 place-items-center rounded-md text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-					aria-label="Expand sidebar"
+					class="grid h-8 w-8 place-items-center rounded-md text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+					aria-label={m.admin_sidebar_expand()}
+					title={m.admin_sidebar_expand()}
 				>
-					<ChevronLeft class="h-4 w-4 rotate-180" />
+					<ChevronLeft class="h-4 w-4 rotate-180" aria-hidden="true" />
 				</button>
-				{#if onLogout}
-					<button
-						type="button"
-						onclick={onLogout}
-						class="grid h-7 w-7 place-items-center rounded-md text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-						aria-label="Sign out"
-					>
-						<LogOut class="h-4 w-4" />
-					</button>
-				{/if}
-			</div>
-		{:else}
-			<div class="flex items-center gap-2.5 rounded-md p-2">
-				<!--
-					The chip is the natural place to look for "my account", so it
-					links to the self-service profile page. It used to be inert
-					text, which left the password-change page undiscoverable even
-					once it existed.
-				-->
-				<a
-					href={resolve('/(admin)/admin/profile')}
-					title={m.cms_profile()}
-					class="flex min-w-0 flex-1 items-center gap-2.5 rounded-md hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-				>
-					<Avatar name={user.name} size="md" />
-					<div class="min-w-0 flex-1">
-						<div class="truncate text-sm font-medium text-sidebar-foreground">{user.name}</div>
-						<div class="truncate text-xs capitalize text-sidebar-foreground/60">
-							{user.role.replace('_', ' ')}
-						</div>
-					</div>
-				</a>
-				{#if onLogout}
-					<button
-						type="button"
-						onclick={onLogout}
-						class="grid h-7 w-7 place-items-center rounded-md text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-						aria-label="Sign out"
-						title="Sign out"
-					>
-						<LogOut class="h-4 w-4" />
-					</button>
-				{/if}
-			</div>
-		{/if}
+			{/if}
+		</div>
 	</div>
 </aside>

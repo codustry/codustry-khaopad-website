@@ -45,7 +45,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  like,
   lt,
   lte,
   ne,
@@ -92,7 +91,9 @@ function requireColumn(
   name: string,
   ctx: string,
 ): SQLiteColumnLike {
-  const col = columnsOf(table)[name];
+  const columns = columnsOf(table);
+  // Own keys only: `constructor` / `toString` must not resolve to a column.
+  const col = Object.hasOwn(columns, name) ? columns[name] : undefined;
   if (!col) {
     throw new QueryError(`Unknown field "${name}" on ${ctx}`, "UNKNOWN_FIELD");
   }
@@ -109,7 +110,14 @@ type SQLiteColumnLike = Column;
 
 /** Normalizes a populate spec to its object form. */
 function toNode(spec: PopulateSpec): PopulateNode {
-  return spec === true ? {} : spec === false ? {} : spec;
+  if (!spec || typeof spec !== "object") return {};
+  // Copy own properties only, so an inherited (polluted or crafted)
+  // prototype can't smuggle in `populate` / `fields` / `locale`.
+  const node: PopulateNode = {};
+  if (Object.hasOwn(spec, "fields")) node.fields = spec.fields;
+  if (Object.hasOwn(spec, "populate")) node.populate = spec.populate;
+  if (Object.hasOwn(spec, "locale")) node.locale = spec.locale;
+  return node;
 }
 
 export interface QueryEngineOptions {
@@ -183,6 +191,11 @@ export class QueryEngine {
     );
     const page = Math.max(1, Math.floor(query.page ?? 1));
     const offset = (page - 1) * limit;
+    // `page=Infinity` / `1e20` would bind a non-integer OFFSET and fail
+    // inside SQLite as a 500; it is a caller error.
+    if (!Number.isSafeInteger(offset)) {
+      throw new QueryError("page is out of range", "INVALID_PARAM");
+    }
 
     this.assertDepth(query.populate, 1);
 
@@ -267,15 +280,22 @@ export class QueryEngine {
     // with default fields. Expanded here rather than in the parser
     // because only the registry knows what "every relation" means.
     const expanded: Record<string, PopulateSpec> =
-      populate["*"] !== undefined && populate["*"] !== false
+      Object.hasOwn(populate, "*") &&
+      populate["*"] !== undefined &&
+      populate["*"] !== false
         ? Object.fromEntries(
-            Object.keys(collection.relations).map((name) => [name, true]),
+            Object.entries(collection.relations)
+              // Inverse relations are opt-in by name — see RelationDef.
+              .filter(([, r]) => r.kind !== "inverseEntryRelation")
+              .map(([name]) => [name, true]),
           )
         : populate;
 
     for (const [relationName, spec] of Object.entries(expanded)) {
       if (spec === false) continue;
-      const relation = collection.relations[relationName];
+      const relation = Object.hasOwn(collection.relations, relationName)
+        ? collection.relations[relationName]
+        : undefined;
       if (!relation) {
         throw new QueryError(
           `Unknown relation "${relationName}" on ${collection.apiId}`,
@@ -348,6 +368,17 @@ export class QueryEngine {
           sourceRows,
           targetRows,
           locale,
+          parent,
+        );
+      case "inverseEntryRelation":
+        return this.resolveInverseEntryRelation(
+          relation,
+          relationName,
+          sourceRows,
+          targetRows,
+          node,
+          locale,
+          depth,
           parent,
         );
       case "entryRelation":
@@ -455,18 +486,21 @@ export class QueryEngine {
     const empty = relation.cardinality === "one" ? null : [];
     if (parentIds.length === 0) return;
 
-    const edges = (await this.loadChunked(parentIds, (chunk) =>
-      this.db
-        .select()
-        .from(entryRelations)
-        .where(
-          and(
-            inArray(entryRelations.entryId, chunk),
-            eq(entryRelations.fieldApiId, relation.fieldApiId),
-          ),
-        )
-        .orderBy(asc(entryRelations.position))
-        .all(),
+    const edges = (await this.loadChunked(
+      parentIds,
+      (chunk) =>
+        this.db
+          .select()
+          .from(entryRelations)
+          .where(
+            and(
+              inArray(entryRelations.entryId, chunk),
+              eq(entryRelations.fieldApiId, relation.fieldApiId),
+            ),
+          )
+          .orderBy(asc(entryRelations.position))
+          .all(),
+      1,
     )) as EntryRow[];
 
     if (edges.length === 0) {
@@ -521,6 +555,123 @@ export class QueryEngine {
         target,
         rows,
         projected,
+        node.populate,
+        locale,
+        depth + 1,
+      );
+    }
+  }
+
+  /**
+   * Inverse of an `entryRelation`: "which entries point AT these rows
+   * through field F of collection C?" — the reverse lookup that
+   * `entry_relations_reverse_idx` exists for.
+   *
+   * Same batching as the forward case (edges, then sources: two queries
+   * per level however many parents), chunked for D1's bind limit.
+   *
+   * Always a list. Order is deterministic: edge `position`, then the
+   * source entry's `createdAt`, then its id. (`position` is the order
+   * within the SOURCE's own list, so it only carries meaning when the
+   * owning field is `many`; for a `one` field every edge is 0 and the
+   * order falls through to creation time.)
+   *
+   * Edges are fetched by `field_api_id` alone — apiIds are only unique
+   * per collection, so another collection's same-named field also
+   * matches. Loading the sources through the owner's `scopeFilter`
+   * discards those, and applies the inherited publish/visibility rules
+   * so a draft product line never rides inside a public brand payload.
+   */
+  private async resolveInverseEntryRelation(
+    relation: Extract<RelationDef, { kind: "inverseEntryRelation" }>,
+    relationName: string,
+    sourceRows: EntryRow[],
+    targetRows: EntryRow[],
+    node: PopulateNode,
+    locale: string | undefined,
+    depth: number,
+    parent: CollectionDef,
+  ): Promise<void> {
+    const owner = this.resolveCollection(relation.target);
+    if (!owner) {
+      throw new QueryError(
+        `Relation "${relationName}" targets unknown collection "${relation.target}"`,
+        "UNKNOWN_COLLECTION",
+      );
+    }
+
+    const parentIds = this.collectIds(sourceRows, parent.primaryKey);
+    if (parentIds.length === 0) return;
+
+    const edges = (await this.loadChunked(
+      parentIds,
+      (chunk) =>
+        this.db
+          .select()
+          .from(entryRelations)
+          .where(
+            and(
+              inArray(entryRelations.targetEntryId, chunk),
+              eq(entryRelations.fieldApiId, relation.fieldApiId),
+              eq(entryRelations.targetKind, "entry"),
+            ),
+          )
+          .all(),
+      2,
+    )) as EntryRow[];
+
+    const ownerIds = Array.from(new Set(edges.map((e) => String(e.entryId))));
+    const rows = await this.loadPopulateTargets(
+      owner,
+      ownerIds,
+      this.visibility,
+    );
+
+    const rawById = new Map<string, EntryRow>();
+    const projected = new Map<string, EntryRow>();
+    for (const r of rows) {
+      const id = String(r[owner.primaryKey]);
+      rawById.set(id, r);
+      projected.set(id, this.projectScalars(owner, r, node.fields));
+    }
+
+    const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    const ordered = [...edges].sort(
+      (a, b) =>
+        Number(a.position ?? 0) - Number(b.position ?? 0) ||
+        cmp(
+          String(rawById.get(String(a.entryId))?.createdAt ?? ""),
+          String(rawById.get(String(b.entryId))?.createdAt ?? ""),
+        ) ||
+        cmp(String(a.entryId), String(b.entryId)),
+    );
+
+    const grouped = new Map<string, EntryRow[]>();
+    const seen = new Set<string>();
+    for (const edge of ordered) {
+      const hit = projected.get(String(edge.entryId));
+      if (!hit) continue;
+      const parentId = String(edge.targetEntryId);
+      // The same source can't appear twice under one parent.
+      const dedupe = `${parentId}\u0000${String(edge.entryId)}`;
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      const list = grouped.get(parentId) ?? [];
+      list.push(hit);
+      grouped.set(parentId, list);
+    }
+
+    for (let i = 0; i < targetRows.length; i++) {
+      const id = String(sourceRows[i][parent.primaryKey]);
+      targetRows[i][relationName] = grouped.get(id) ?? [];
+    }
+
+    if (node.populate && rows.length > 0) {
+      this.assertDepth(node.populate, depth + 1);
+      await this.populateLevel(
+        owner,
+        rows,
+        rows.map((r) => projected.get(String(r[owner.primaryKey]))!),
         node.populate,
         locale,
         depth + 1,
@@ -751,13 +902,21 @@ export class QueryEngine {
   private async loadChunked<T>(
     ids: string[],
     load: (chunk: string[]) => Promise<T[]>,
+    /**
+     * Binds the statement carries besides the id list (a field apiId, a
+     * scope, a status…). D1's limit is on TOTAL binds, so the id slice
+     * shrinks to leave room — a full 100-id slice plus one filter bind
+     * is 101 and fails.
+     */
+    extraBinds = 0,
   ): Promise<T[]> {
     if (ids.length === 0) return [];
-    if (ids.length <= MAX_BIND_PARAMS) return this.tracked(() => load(ids));
+    const size = MAX_BIND_PARAMS - extraBinds;
+    if (ids.length <= size) return this.tracked(() => load(ids));
 
     const out: T[] = [];
-    for (let i = 0; i < ids.length; i += MAX_BIND_PARAMS) {
-      const chunk = ids.slice(i, i + MAX_BIND_PARAMS);
+    for (let i = 0; i < ids.length; i += size) {
+      const chunk = ids.slice(i, i + size);
       out.push(...(await this.tracked(() => load(chunk))));
     }
     return out;
@@ -818,12 +977,16 @@ export class QueryEngine {
       );
     }
 
-    return (await this.loadChunked(ids, (chunk) =>
-      this.db
-        .select()
-        .from(target.table)
-        .where(and(inArray(idColumn, chunk), ...extra))
-        .all(),
+    return (await this.loadChunked(
+      ids,
+      (chunk) =>
+        this.db
+          .select()
+          .from(target.table)
+          .where(and(inArray(idColumn, chunk), ...extra))
+          .all(),
+      // scope + status + publishedAt, worst case.
+      3,
     )) as EntryRow[];
   }
 
@@ -952,7 +1115,9 @@ export class QueryEngine {
       case "$contains":
         // Escape LIKE wildcards in user input so a `%` in a search term
         // is matched literally instead of turning into "match anything".
-        return like(col, `%${this.escapeLike(String(raw))}%`);
+        // SQLite has no default LIKE escape character, so the ESCAPE
+        // clause is what makes the backslashes from escapeLike count.
+        return sql`${col} LIKE ${`%${this.escapeLike(String(raw))}%`} ESCAPE '\\'`;
       case "$null":
         return raw === false ? isNotNull(col) : isNull(col);
       case "$notNull":
@@ -1017,7 +1182,7 @@ export class QueryEngine {
       );
     }
     for (const spec of Object.values(populate)) {
-      if (spec && typeof spec === "object" && spec.populate) {
+      if (spec && typeof spec === "object" && Object.hasOwn(spec, "populate")) {
         this.assertDepth(spec.populate, depth + 1);
       }
     }

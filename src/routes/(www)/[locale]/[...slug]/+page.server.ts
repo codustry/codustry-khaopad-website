@@ -1,9 +1,11 @@
+import { background } from "$lib/server/background";
 import { error, redirect } from "@sveltejs/kit";
-import { marked } from "marked";
+import { renderMarkdown } from "$lib/markdown";
 import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
 import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
+import { applyTitleTemplate } from "$lib/seo/title-template";
 import { expandBlocks } from "$lib/server/content/blocks";
-import { trackView } from "$lib/server/analytics";
+import { trackView, trackVisitorSource } from "$lib/server/analytics";
 import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
 import type { Locale } from "$lib/server/content/types";
 import type { PageServerLoad } from "./$types";
@@ -23,6 +25,7 @@ export const load: PageServerLoad = async ({
   locals,
   params,
   url,
+  request,
   cookies,
   platform,
 }) => {
@@ -52,7 +55,8 @@ export const load: PageServerLoad = async ({
     locals.content,
     locale,
   );
-  const htmlContent = await marked(expanded);
+  // Sanitised: raw HTML in a body is reduced to an allowlist.
+  const htmlContent = renderMarkdown(expanded);
 
   const origin = resolveOrigin(url, platform?.env?.PUBLIC_SITE_URL);
   const canonical = canonicalUrl(origin, `/${locale}/${page.slug}`);
@@ -66,8 +70,13 @@ export const load: PageServerLoad = async ({
   const seoTitle = localization.seoTitle ?? localization.title;
   const seoDescription = localization.seoDescription ?? undefined;
 
+  // Site title template (Settings → Search engine listing).
+  const settings = await locals.content.getSettings().catch(() => null);
   const seo: PageSeo = {
-    title: seoTitle,
+    title: applyTitleTemplate(seoTitle, {
+      template: settings?.seoTitleTemplate,
+      siteName: settings?.siteName,
+    }),
     description: seoDescription,
     canonical,
     locale,
@@ -83,10 +92,30 @@ export const load: PageServerLoad = async ({
 
   if (platform?.env?.DB) {
     const consent = parseConsent(cookies.get(CONSENT_COOKIE));
-    void trackView(
-      platform.env.DB,
-      { path: url.pathname, kind: "page", refId: page.id },
-      consent,
+    background(
+      platform,
+      trackView(
+        platform.env.DB,
+        { path: url.pathname, kind: "page", refId: page.id },
+        consent,
+      ),
+    );
+    // Same consent gate; background() keeps the write alive past the
+    // response. The referrer is reduced to an origin and the utm_*
+    // values to bounded tokens inside trackVisitorSource — nothing
+    // here forwards a full referring URL.
+    background(
+      platform,
+      trackVisitorSource(
+        platform.env.DB,
+        {
+          path: url.pathname,
+          referrer: request.headers.get("referer"),
+          params: url.searchParams,
+          selfHost: url.hostname,
+        },
+        consent,
+      ),
     );
   }
 

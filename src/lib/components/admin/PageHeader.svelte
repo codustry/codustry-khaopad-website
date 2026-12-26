@@ -15,12 +15,11 @@
 	 * than a route segment.
 	 */
 	import { cn } from '$lib/utils';
-	import { ChevronRight } from 'lucide-svelte';
+	import { ArrowLeft, ChevronRight } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 	import type { Snippet } from 'svelte';
-	// `ComponentType`, not `Component`: lucide-svelte still ships legacy
-	// component constructors, and this is the same type `sidebar-nav.ts`
-	// uses for exactly the same icons.
-	import type { ComponentType } from 'svelte';
+	// Same icon type `sidebar-nav.ts` uses for exactly the same icons.
+	import type { LucideIcon } from '@lucide/svelte';
 
 	export type Crumb = { label: string; href?: string };
 
@@ -29,20 +28,33 @@
 		description,
 		icon: Icon,
 		breadcrumbs,
+		backHref,
+		backLabel,
+		titleMeta,
 		actions,
 		class: className = ''
 	}: {
 		title: string;
 		description?: string;
-		icon?: ComponentType;
+		icon?: LucideIcon;
 		breadcrumbs?: Crumb[];
+		/**
+		 * One back link, shown as an arrow before the title (the Polaris
+		 * rule: a back arrow replaces breadcrumbs for a depth of two).
+		 * Already resolved by the caller.
+		 */
+		backHref?: string;
+		/** Accessible name of the back link, e.g. "Articles". */
+		backLabel?: string;
+		/** Status badges beside the title. */
+		titleMeta?: Snippet;
 		/** Primary and secondary actions, rendered top-right. */
 		actions?: Snippet;
 		class?: string;
 	} = $props();
 </script>
 
-<header class={cn('mb-6', className)}>
+<header class={cn('mb-5 lg:mb-6', className)}>
 	{#if breadcrumbs?.length}
 		<!--
 			`aria-label` distinguishes this nav from the sidebar nav; without
@@ -77,13 +89,30 @@
 		</nav>
 	{/if}
 
-	<div class="flex flex-wrap items-start justify-between gap-3">
-		<div class="flex min-w-0 items-start gap-3">
-			{#if Icon}
-				<Icon class="mt-0.5 h-6 w-6 shrink-0 text-muted-foreground" aria-hidden="true" />
+	<div class="flex flex-wrap items-start justify-between gap-x-3 gap-y-3">
+		<!-- min width: on a phone a long title wraps the actions onto their own row instead of shrinking to nothing. -->
+		<div class="flex min-w-[min(100%,12rem)] flex-1 items-start gap-2">
+			{#if backHref}
+				<a
+					href={backHref}
+					class="-ml-1 mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:mt-0"
+					aria-label={backLabel ? m.admin_back_to({ label: backLabel }) : m.admin_back()}
+					title={backLabel ? m.admin_back_to({ label: backLabel }) : m.admin_back()}
+				>
+					<ArrowLeft class="h-4 w-4" aria-hidden="true" />
+				</a>
 			{/if}
-			<div class="min-w-0">
-				<h1 class="truncate text-2xl font-semibold tracking-tight">{title}</h1>
+			{#if Icon}
+				<!-- Optional and hidden below sm, where it pushed the description in by 36px (X17). -->
+				<Icon class="mt-0.5 hidden h-6 w-6 shrink-0 text-muted-foreground sm:block" aria-hidden="true" />
+			{/if}
+			<div class="min-w-0 flex-1">
+				<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+					<h1 class="min-w-0 truncate text-xl font-semibold tracking-tight lg:text-2xl">{title}</h1>
+					{#if titleMeta}
+						<div class="flex flex-wrap items-center gap-1.5">{@render titleMeta()}</div>
+					{/if}
+				</div>
 				{#if description}
 					<p class="mt-1 text-sm text-muted-foreground">{description}</p>
 				{/if}

@@ -13,6 +13,20 @@ name: Deploy to Cloudflare Workers
 # pipeline anyone scaffolding their own install will copy, and because
 # the gate job is useful to run by hand. Every push-triggered run before
 # this failed at the Cloudflare step by design, which was noise.
+#
+# Publish mode (one-click update, docs/UPDATING.md): dispatched with
+# environment=production and khaopad_update_tag=vX.Y.Z by the admin page
+# /admin/settings/updates. It deploys the already-verified branch
+# khaopad-update/<tag> instead of the dispatch ref, and around the deploy:
+#   1. records a D1 Time Travel bookmark (logged in the run summary),
+#   2. applies migrations,
+#   3. deploys, then health-checks /api/health with cache-busting,
+#   4. on failure rolls the Worker back (`wrangler rollback`) and prints
+#      the bookmark for a manual database restore,
+#   5. on success merges the update pull request.
+run-name: >-
+  ${{ inputs.khaopad_update_tag != '' && format('Khao Pad publish {0}', inputs.khaopad_update_tag) || format('Deploy {0}', inputs.environment) }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -21,6 +35,18 @@ on:
         required: true
         type: choice
         options: [staging, production]
+      khaopad_update_tag:
+        description: "Publish a prepared Khao Pad update (vX.Y.Z). Leave empty for a normal deploy."
+        required: false
+        type: string
+        default: ""
+
+# Least privilege for GITHUB_TOKEN: every job only checks out the repo.
+# Cloudflare access comes from CLOUDFLARE_API_TOKEN, which is passed only
+# to the individual wrangler steps in the deploy job — never to a job's
+# env, the install step or the build step.
+permissions:
+  contents: read
 
 concurrency:
   group: deploy-${{ github.ref }}
@@ -28,18 +54,88 @@ concurrency:
 
 jobs:
   # ──────────────────────────────────────
+  # Which commit to deploy. Normally the dispatch ref. In publish mode,
+  # the head of khaopad-update/<tag>, which must still contain the
+  # default branch (else main moved since Prepare and the update would
+  # drop those commits from production) and have an open pull request.
+  # Inputs reach the script through env only.
+  # ──────────────────────────────────────
+  resolve-ref:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      ref: ${{ steps.pick.outputs.ref }}
+      publish: ${{ steps.pick.outputs.publish }}
+      tag: ${{ steps.pick.outputs.tag }}
+      branch: ${{ steps.pick.outputs.branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: pick
+        env:
+          TAG: ${{ inputs.khaopad_update_tag }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TAG" ]]; then
+            echo "ref=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::khaopad_update_tag must look like v1.2.3."
+            exit 1
+          fi
+          if [[ "$ENVIRONMENT" != "production" ]]; then
+            echo "::error::Publishing an update targets production only."
+            exit 1
+          fi
+          BRANCH="khaopad-update/${TAG}"
+          SHA=$(git rev-parse -q --verify "refs/remotes/origin/${BRANCH}") || {
+            echo "::error::${BRANCH} does not exist. Run Prepare first."
+            exit 1
+          }
+          if ! git merge-base --is-ancestor "refs/remotes/origin/${DEFAULT_BRANCH}" "$SHA"; then
+            echo "::error::${DEFAULT_BRANCH} has moved since Prepare. Run Prepare again."
+            exit 1
+          fi
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // ""')
+          if [[ -z "$pr" ]]; then
+            echo "::error::No open pull request for ${BRANCH}. Run Prepare again."
+            exit 1
+          fi
+          {
+            echo "ref=${SHA}"
+            echo "publish=true"
+            echo "tag=${TAG}"
+            echo "branch=${BRANCH}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Publishing Khao Pad ${TAG}: ${BRANCH} @ ${SHA} (PR #${pr})" >> "$GITHUB_STEP_SUMMARY"
+
+  # ──────────────────────────────────────
   # Gate: same checks as ci.yml. If these fail, nothing deploys.
   # ──────────────────────────────────────
   gate:
     runs-on: ubuntu-latest
+    needs: resolve-ref
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-ref.outputs.ref }}
+          persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 9
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -68,24 +164,33 @@ jobs:
   # ──────────────────────────────────────
   resolve-env:
     runs-on: ubuntu-latest
-    needs: gate
+    needs: [resolve-ref, gate]
     outputs:
       environment: ${{ steps.pick.outputs.environment }}
       public_url: ${{ steps.pick.outputs.public_url }}
       d1_name: ${{ steps.pick.outputs.d1_name }}
     steps:
       # Needed so the step below can read the D1 name out of wrangler.toml.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-ref.outputs.ref }}
+          persist-credentials: false
 
       - id: pick
         env:
           STAGING_URL: ${{ vars.STAGING_PUBLIC_URL }}
           PRODUCTION_URL: ${{ vars.PRODUCTION_PUBLIC_URL }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            ENV="${{ github.event.inputs.environment }}"
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            ENV="$INPUT_ENVIRONMENT"
+            if [[ "$ENV" != "staging" && "$ENV" != "production" ]]; then
+              echo "::error::Unknown environment."
+              exit 1
+            fi
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             ENV="production"
           else
             ENV="staging"
@@ -124,23 +229,38 @@ jobs:
   # ──────────────────────────────────────
   deploy:
     runs-on: ubuntu-latest
-    needs: [gate, resolve-env]
+    needs: [resolve-ref, gate, resolve-env]
     environment:
       name: ${{ needs.resolve-env.outputs.environment }}
       url: ${{ needs.resolve-env.outputs.public_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-ref.outputs.ref }}
+          persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 9
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
+      # --ignore-scripts: this job later hands CLOUDFLARE_API_TOKEN to
+      # wrangler, so no dependency lifecycle script (postinstall etc.) may
+      # run in it — one could rewrite node_modules/.bin/wrangler and read
+      # the token in a later step. Nothing here needs an install script:
+      # esbuild, workerd and the Tailwind engine resolve their prebuilt
+      # binaries from optional dependencies, and better-sqlite3 is only
+      # used by the gate job's tests.
+      #
+      # The build below still executes dependency code (Vite plugins, the
+      # Svelte compiler). For full isolation, build and bundle in a job
+      # without the token (`wrangler deploy --dry-run --outdir dist`) and
+      # deploy that output from a job that installs nothing.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
 
       # Each GitHub job gets a FRESH runner, so the gate job's compile
       # output does not carry over — and src/lib/paraglide is gitignored.
@@ -163,9 +283,63 @@ jobs:
       # D1 — Edit. Otherwise apply migrations out of band:
       #
       #   npx wrangler d1 migrations apply <db> --remote --env <env>
+      # Publish mode: a restore point BEFORE anything touches the database.
+      # Mandatory there — no bookmark, no migration, no deploy. Time Travel
+      # keeps 30 days of history (7 on the free plan); the bookmark names
+      # the exact point to restore to if a migration has to be undone.
+      - name: Record D1 Time Travel bookmark
+        id: bookmark
+        if: needs.resolve-ref.outputs.publish == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_NAME: ${{ needs.resolve-env.outputs.d1_name }}
+          ENVIRONMENT: ${{ needs.resolve-env.outputs.environment }}
+        run: |
+          set -euo pipefail
+          out=$(pnpm exec wrangler d1 time-travel info "$D1_NAME" --env "$ENVIRONMENT" --json)
+          bookmark=$(printf '%s' "$out" | jq -r '.bookmark // empty' 2>/dev/null || true)
+          if [[ -z "$bookmark" ]]; then
+            bookmark=$(printf '%s' "$out" | grep -oE '[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}' | head -1 || true)
+          fi
+          if [[ ! "$bookmark" =~ ^[0-9a-f][0-9a-f-]{15,127}$ ]]; then
+            echo "::error::Could not read a D1 Time Travel bookmark; refusing to migrate without a restore point."
+            exit 1
+          fi
+          echo "bookmark=${bookmark}" >> "$GITHUB_OUTPUT"
+          # Read back by the admin page if the publish fails.
+          echo "KHAOPAD_D1_BOOKMARK ${bookmark}"
+          {
+            echo "### D1 restore point"
+            echo
+            echo "Bookmark before migrations: \`${bookmark}\`"
+            echo
+            echo "\`npx wrangler d1 time-travel restore ${D1_NAME} --env ${ENVIRONMENT} --bookmark=${bookmark}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Publish mode: remember the live version so a failed deploy rolls
+      # back to exactly it, not to whatever "previous" means by then.
+      - name: Record current Worker version
+        id: current
+        if: needs.resolve-ref.outputs.publish == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ENVIRONMENT: ${{ needs.resolve-env.outputs.environment }}
+        run: |
+          set -uo pipefail
+          version=$(pnpm exec wrangler deployments status --env "$ENVIRONMENT" --json 2>/dev/null |
+            jq -r '.versions[0].version_id // empty' 2>/dev/null || true)
+          if [[ "$version" =~ ^[0-9a-f-]{36}$ ]]; then
+            echo "version=${version}" >> "$GITHUB_OUTPUT"
+            echo "Live version before publish: \`${version}\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Could not read the live Worker version; a rollback would use the previous deployment."
+          fi
+
       - name: Apply D1 migrations (${{ needs.resolve-env.outputs.environment }})
-        if: vars.RUN_D1_MIGRATIONS == 'true'
-        uses: cloudflare/wrangler-action@v3
+        if: vars.RUN_D1_MIGRATIONS == 'true' || needs.resolve-ref.outputs.publish == 'true'
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -176,11 +350,80 @@ jobs:
           command: d1 migrations apply ${{ needs.resolve-env.outputs.d1_name }} --remote --env ${{ needs.resolve-env.outputs.environment }}
 
       - name: Deploy Worker (${{ needs.resolve-env.outputs.environment }})
-        uses: cloudflare/wrangler-action@v3
+        id: deploy
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy --env ${{ needs.resolve-env.outputs.environment }}
+
+      # Publish mode: the new version must answer /api/health (strict,
+      # cache-busted) or it is rolled back below.
+      - name: Health check
+        if: needs.resolve-ref.outputs.publish == 'true'
+        env:
+          URL: ${{ needs.resolve-env.outputs.public_url }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$URL" ]]; then
+            echo "::error::PRODUCTION_PUBLIC_URL is required to publish an update (the health check needs it)."
+            exit 1
+          fi
+          bash scripts/khaopad-health-check.sh "$URL"
+
+      - name: Roll back Worker
+        if: failure() && needs.resolve-ref.outputs.publish == 'true' && steps.deploy.outcome != 'skipped'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ENVIRONMENT: ${{ needs.resolve-env.outputs.environment }}
+          VERSION: ${{ steps.current.outputs.version }}
+          TAG: ${{ needs.resolve-ref.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # VERSION was format-checked when recorded; empty = previous.
+          pnpm exec wrangler rollback ${VERSION:+"$VERSION"} --env "$ENVIRONMENT" \
+            --message "Automatic rollback: Khao Pad ${TAG} failed its health check" --yes
+          echo "### Worker rolled back" >> "$GITHUB_STEP_SUMMARY"
+          echo "The code is back on ${VERSION:-the previous deployment}." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report database restore point
+        if: failure() && needs.resolve-ref.outputs.publish == 'true' && steps.bookmark.outputs.bookmark != ''
+        env:
+          BOOKMARK: ${{ steps.bookmark.outputs.bookmark }}
+          D1_NAME: ${{ needs.resolve-env.outputs.d1_name }}
+          ENVIRONMENT: ${{ needs.resolve-env.outputs.environment }}
+        run: |
+          echo "KHAOPAD_D1_BOOKMARK ${BOOKMARK}"
+          echo "::error::Publish failed. The database was NOT restored automatically. If a migration ran and must be undone:"
+          echo "::error::npx wrangler d1 time-travel restore ${D1_NAME} --env ${ENVIRONMENT} --bookmark=${BOOKMARK}"
+
+  # ──────────────────────────────────────
+  # Publish mode: production runs the update branch and is healthy, so
+  # merge its pull request. Only this job can write to the repo.
+  # ──────────────────────────────────────
+  merge-update:
+    runs-on: ubuntu-latest
+    needs: [resolve-ref, deploy]
+    if: needs.resolve-ref.outputs.publish == 'true'
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge update pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ needs.resolve-ref.outputs.branch }}
+          SHA: ${{ needs.resolve-ref.outputs.ref }}
+        run: |
+          set -euo pipefail
+          # --match-head-commit: merge exactly the commit that was deployed.
+          gh pr merge "$BRANCH" --repo "$GITHUB_REPOSITORY" --merge \
+            --match-head-commit "$SHA" --delete-branch || {
+            echo "::error::Production is live on ${BRANCH}, but its pull request could not be merged (branch protection?). Merge it by hand so the default branch matches production."
+            exit 1
+          }
+          echo "Merged ${BRANCH} (${SHA})." >> "$GITHUB_STEP_SUMMARY"
 
   # ──────────────────────────────────────
   # Smoke test: hit the public URL and make sure it responds.
@@ -188,15 +431,21 @@ jobs:
   # ──────────────────────────────────────
   smoke-test:
     runs-on: ubuntu-latest
-    needs: [resolve-env, deploy]
+    needs: [resolve-ref, resolve-env, deploy]
     steps:
+      # The head guard below runs scripts/head-guard.mjs from the repo.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve-ref.outputs.ref }}
+          persist-credentials: false
+
       - name: Probe public URL
         env:
           URL: ${{ needs.resolve-env.outputs.public_url }}
         run: |
           set -euo pipefail
           if [[ -z "${URL}" ]]; then
-            echo "::warning::Public URL not set for ${{ needs.resolve-env.outputs.environment }}; skipping smoke test."
+            echo "::warning::Public URL not set for this environment; skipping smoke test."
             echo "Set STAGING_PUBLIC_URL / PRODUCTION_PUBLIC_URL under repo Settings → Variables to enable."
             exit 0
           fi
@@ -249,5 +498,5 @@ jobs:
             echo "::warning::Public URL not set; skipping head guard."
             exit 0
           fi
+          # head-guard.mjs sets its own exit code (non-zero on a failure).
           node scripts/head-guard.mjs --base "$URL"
-          exit 1

@@ -2,7 +2,9 @@
   import { enhance } from "$app/forms";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { KeyRound } from "lucide-svelte";
+  import { KeyRound } from "@lucide/svelte";
+  import * as m from "$lib/paraglide/messages";
+  import { getLocale } from "$lib/paraglide/runtime";
   import { Button } from "$lib/components/ui";
   import { PageShell, PageHeader, StatusBadge } from "$lib/components/admin";
   import type { ActionData, PageData } from "./$types";
@@ -12,16 +14,16 @@
   const statusFor = (key: string) => data.statuses.find((s) => s.key === key);
 </script>
 
-<svelte:head><title>Integration credentials — Codustry CMS</title></svelte:head>
+<svelte:head><title>{m.admin_secrets_title()} — {m.cms_app_name()}</title></svelte:head>
 
 <PageShell width="form">
   <PageHeader
-    title="Integration credentials"
-    description="API keys for payments and email. Stored encrypted; never shown again after saving."
+    title={m.admin_secrets_title()}
+    description={m.admin_secrets_help()}
     icon={KeyRound}
     breadcrumbs={[
-      { label: "Settings", href: resolve("/(admin)/admin/settings") },
-      { label: "Integration credentials" },
+      { label: m.cms_settings(), href: resolve("/(admin)/admin/settings") },
+      { label: m.admin_secrets_title() },
     ]}
   />
 
@@ -29,16 +31,15 @@
     <div
       class="rounded-md border border-amber-300 bg-amber-100 p-4 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200"
     >
-      Database binding unavailable — credentials cannot be read or stored.
+      {m.admin_secrets_no_db()}
     </div>
   {:else}
     {#if !data.hasMasterSecret}
       <div
         class="mb-6 rounded-md border border-red-300 bg-red-100 p-4 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-500/15 dark:text-red-300"
       >
-        <strong>BETTER_AUTH_SECRET is not set.</strong> It is the key-derivation
-        root for encrypting these values, so nothing can be saved until it exists.
-        Set it as a Cloudflare secret:
+        <strong>{m.admin_secrets_no_master_title()}</strong>
+        {m.admin_secrets_no_master_help()}
         <code class="mt-2 block font-mono text-xs"
           >npx wrangler secret put BETTER_AUTH_SECRET</code
         >
@@ -46,7 +47,7 @@
     {/if}
 
     {#if form?.error}
-      <div
+      <div role="alert"
         class="mb-4 rounded-md border border-red-300 bg-red-100 p-3 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-500/15 dark:text-red-300"
       >
         {form.error}
@@ -55,8 +56,9 @@
       <div
         class="mb-4 rounded-md border border-green-300 bg-green-100 p-3 text-sm text-green-800 dark:border-green-500/40 dark:bg-green-500/15 dark:text-green-300"
       >
-        {form.removed ? "Removed" : "Saved"}
-        {form.key}. Takes effect on the next request.
+        {form.removed
+          ? m.admin_secrets_removed({ key: form.key })
+          : m.admin_secrets_saved({ key: form.key })}
       </div>
     {/if}
 
@@ -66,57 +68,61 @@
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id="payment-health" class="text-sm font-semibold uppercase tracking-wide">
-              Payment health
+              {m.admin_secrets_payment_health()}
             </h2>
             <p class="mt-0.5 text-xs text-muted-foreground">
               Beam Checkout ·
               {h.mode === "live"
-                ? "Live"
+                ? m.admin_secrets_mode_live()
                 : h.mode === "playground"
-                  ? "Playground (test mode — no real money)"
-                  : `Custom API host ${h.apiBaseUrl}`}
+                  ? m.admin_secrets_mode_playground()
+                  : m.admin_secrets_mode_custom({ host: h.apiBaseUrl })}
             </p>
           </div>
           <StatusBadge
             status={h.configured ? "configured" : "not configured"}
             tone={h.configured ? "success" : "danger"}
+            label={h.configured
+              ? m.admin_secrets_status_configured()
+              : m.admin_secrets_status_not_configured()}
           />
         </div>
 
         <dl class="mt-4 grid gap-2 text-sm sm:grid-cols-[10rem_1fr]">
-          <dt class="text-muted-foreground">Credentials</dt>
+          <dt class="text-muted-foreground">{m.admin_nav_credentials()}</dt>
           <dd>
             {#if h.configured}
-              All three keys resolve.
+              {m.admin_secrets_all_keys_resolve()}
             {:else}
               {#if h.missing.length}
-                <span class="block">Not set: <code class="font-mono text-xs">{h.missing.join(", ")}</code></span>
+                <span class="block">{m.admin_secrets_not_set_list()} <code class="font-mono text-xs">{h.missing.join(", ")}</code></span>
               {/if}
               {#if h.undecryptable.length}
                 <span class="block text-destructive">
-                  Saved but cannot be decrypted — re-enter below:
+                  {m.admin_secrets_undecryptable_list()}
                   <code class="font-mono text-xs">{h.undecryptable.join(", ")}</code>
                 </span>
               {/if}
             {/if}
             {#if h.unread.length}
               <span class="block text-amber-700 dark:text-amber-300">
-                Set on the Worker but not read by Khao Pad (check the name):
+                {m.admin_secrets_unread_list()}
                 <code class="font-mono text-xs">{h.unread.join(", ")}</code>
               </span>
             {/if}
           </dd>
 
-          <dt class="text-muted-foreground">Last webhook</dt>
+          <dt class="text-muted-foreground">{m.admin_secrets_last_webhook()}</dt>
           <dd>
             {#if h.lastWebhookAt}
-              {new Date(h.lastWebhookAt).toLocaleString()}
+              {new Date(h.lastWebhookAt).toLocaleString(
+                getLocale() === "th" ? "th-TH" : "en-US",
+              )}
             {:else}
               <span class="text-amber-700 dark:text-amber-300">
-                None received yet. Register
+                {m.admin_secrets_webhook_none_before()}
                 <code class="font-mono text-xs">{page.url.origin}/api/shop/webhook/beam</code>
-                in Beam Lighthouse → Developers → Webhooks. Payments still confirm
-                while the customer's page is open, but not after they close it.
+                {m.admin_secrets_webhook_none_after()}
               </span>
             {/if}
           </dd>
@@ -124,18 +130,18 @@
 
         <form method="POST" action="?/testBeam" use:enhance class="mt-4 flex items-center gap-3">
           <Button type="submit" variant="outline" size="sm" disabled={!h.configured}>
-            Test connection
+            {m.admin_secrets_test_connection()}
           </Button>
           {#if form && "beamTest" in form && form.beamTest}
             {#if form.beamTest.ok}
-              <span class="text-sm text-green-700 dark:text-green-300">Beam accepted these credentials.</span>
+              <span class="text-sm text-green-700 dark:text-green-300">{m.admin_secrets_beam_ok()}</span>
             {:else}
               <span class="text-sm text-destructive">
                 {form.beamTest.status === 401 || form.beamTest.status === 403
-                  ? "Beam rejected the merchant id or API key."
+                  ? m.admin_secrets_beam_rejected()
                   : form.beamTest.status === 0
-                    ? "Could not reach Beam."
-                    : `Beam answered HTTP ${form.beamTest.status}.`}
+                    ? m.admin_secrets_beam_unreachable()
+                    : m.admin_secrets_beam_http({ status: String(form.beamTest.status) })}
               </span>
             {/if}
           {/if}
@@ -167,28 +173,28 @@
                   <StatusBadge
                     status="env"
                     tone="info"
-                    label="Set in Cloudflare"
+                    label={m.admin_secrets_status_env()}
                     class="shrink-0"
                   />
                 {:else if status?.undecryptable}
                   <StatusBadge
                     status="undecryptable"
                     tone="danger"
-                    label="Cannot decrypt"
+                    label={m.admin_secrets_status_undecryptable()}
                     class="shrink-0"
                   />
                 {:else if status?.configured}
                   <StatusBadge
                     status="configured"
                     tone="success"
-                    label="Configured"
+                    label={m.admin_secrets_status_configured()}
                     class="shrink-0"
                   />
                 {:else}
                   <StatusBadge
                     status="not_set"
                     tone="neutral"
-                    label="Not set"
+                    label={m.admin_secrets_status_not_set()}
                     class="shrink-0"
                   />
                 {/if}
@@ -198,7 +204,7 @@
 
               {#if status?.preview}
                 <p class="mt-2 font-mono text-xs">
-                  Current: <span class="rounded bg-muted px-1.5 py-0.5"
+                  {m.admin_secrets_current()} <span class="rounded bg-muted px-1.5 py-0.5"
                     >{status.preview}</span
                   >
                 </p>
@@ -206,16 +212,13 @@
 
               {#if status?.undecryptable}
                 <p class="mt-2 text-xs text-red-700 dark:text-red-300">
-                  A value is stored but could not be decrypted — this happens
-                  when BETTER_AUTH_SECRET is rotated. Re-enter the value below.
+                  {m.admin_secrets_undecryptable_help()}
                 </p>
               {/if}
 
               {#if status?.source === "env"}
                 <p class="mt-3 text-xs text-muted-foreground">
-                  This value comes from a Cloudflare environment variable, which
-                  takes precedence over anything stored here. Remove the env var
-                  to manage it from this page.
+                  {m.admin_secrets_env_help()}
                 </p>
               {:else}
                 <form
@@ -231,13 +234,13 @@
                     type={def.sensitive ? "password" : "text"}
                     autocomplete="off"
                     placeholder={status?.configured
-                      ? "Enter a new value to replace"
-                      : "Paste value"}
+                      ? m.admin_secrets_placeholder_replace()
+                      : m.admin_secrets_placeholder_paste()}
                     class="flex-1 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
                     disabled={!data.hasMasterSecret}
                   />
                   <Button type="submit" size="sm" disabled={!data.hasMasterSecret}>
-                    Save
+                    {m.cms_save()}
                   </Button>
                 </form>
 
@@ -250,7 +253,7 @@
                       size="sm"
                       class="h-auto px-0 text-xs text-destructive hover:bg-transparent hover:underline"
                     >
-                      Remove stored value
+                      {m.admin_secrets_remove()}
                     </Button>
                   </form>
                 {/if}
@@ -262,18 +265,16 @@
     {/each}
 
     <section class="mt-10 rounded-lg border border-dashed border-border p-4">
-      <h2 class="text-sm font-semibold">Managed in Cloudflare only</h2>
+      <h2 class="text-sm font-semibold">{m.admin_secrets_cf_only_title()}</h2>
       <p class="mt-2 text-xs text-muted-foreground">
-        <code class="font-mono">BETTER_AUTH_SECRET</code> cannot be moved here.
-        It is read on every request to validate the session — before we know who
-        you are — so storing it behind this page would be circular. It also signs
-        session cookies, meaning anything able to read it could forge a login as
-        any user.
+        <code class="font-mono">BETTER_AUTH_SECRET</code>
+        {m.admin_secrets_cf_only_auth()}
       </p>
       <p class="mt-2 text-xs text-muted-foreground">
-        <code class="font-mono">CLOUDFLARE_API_TOKEN</code> and
-        <code class="font-mono">CLOUDFLARE_ACCOUNT_ID</code> are deploy-time
-        credentials used to create the Worker, so they cannot live inside it.
+        <code class="font-mono">CLOUDFLARE_API_TOKEN</code>
+        {m.admin_secrets_cf_only_and()}
+        <code class="font-mono">CLOUDFLARE_ACCOUNT_ID</code>
+        {m.admin_secrets_cf_only_deploy()}
       </p>
     </section>
   {/if}

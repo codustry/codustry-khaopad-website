@@ -203,11 +203,7 @@ export interface MaybeSendResult {
   sent: boolean;
   /** Why nothing was sent. Present only when `sent` is false. */
   reason?:
-    | "env-disabled"
-    | "not-enabled"
-    | "no-endpoint"
-    | "not-due"
-    | "failed";
+    "env-disabled" | "not-enabled" | "no-endpoint" | "not-due" | "failed";
 }
 
 /**

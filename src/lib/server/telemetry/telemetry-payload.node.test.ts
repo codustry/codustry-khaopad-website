@@ -165,10 +165,18 @@ describe("payload contains no PII", () => {
       pages: "1-10",
       users: "1-10",
     });
-    // The exact numbers must appear nowhere on the wire.
-    const wire = JSON.stringify(payload);
-    expect(wire).not.toContain("47");
-    expect(wire).not.toContain('"3"');
+    // The exact numbers must appear nowhere on the wire. Compare whole
+    // values, not substrings: the payload carries a random id, and a
+    // substring check failed whenever that id happened to contain "47".
+    const values: unknown[] = [];
+    const walk = (v: unknown): void => {
+      if (v && typeof v === "object") Object.values(v).forEach(walk);
+      else values.push(v);
+    };
+    walk(payload);
+    for (const exact of [47, "47", 3, "3"]) {
+      expect(values).not.toContain(exact);
+    }
   });
 
   it("coarsens location to a continent and drops anything finer", async () => {

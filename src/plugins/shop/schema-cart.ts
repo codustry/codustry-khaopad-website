@@ -81,15 +81,23 @@ export const shopCarts = sqliteTable(
     checkoutStartedAt: text("checkout_started_at"),
     // Multipurpose text column since v3.4:
     //   - `attribution:<articleId>` (v3.4 federation stash)
-    //   - `<discountId>:<code>` (v3.5 discount, after checkout-start)
+    //   - `<discountId>:<code>` (v3.5 discount, after checkout-start;
+    //     no longer written since 0038 — the order carries discount_id)
     //   - Plain code string (v3.5, right after POST /cart/discount but
     //     before checkout-start rewrites to the id:code form)
     // Real v3.5+ discount codes have their own tables — this column
     // now doubles as the cart's temporary bookkeeping slot.
     discountCode: text("discount_code"),
+    // 0072: gift promotions the shopper removed (JSON array of discount
+    // ids): the engine never adds their gift again for this cart.
+    declinedGiftsJson: text("declined_gifts_json"),
     // v3.5: set once the recovery email has been sent for this cart.
     // Prevents re-sending on every sweep tick. NULL = never sent.
     recoveryEmailSentAt: text("recovery_email_sent_at"),
+    // 0053: first/last-touch attribution copied from the visitor's
+    // consent-gated `kp_attr` cookie (JSON, OrderAttribution shape in
+    // $lib/server/analytics/attribution). NULL without analytics consent.
+    attributionJson: text("attribution_json"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -114,6 +122,10 @@ export const shopCartItems = sqliteTable("shop_cart_items", {
   // change mid-session would silently rewrite the customer's cart.
   priceSatangAtAdd: integer("price_satang_at_add").notNull(),
   addedAt: text("added_at").notNull(),
+  // 0072: a line added by a gift promotion (it nets to 0 and holds
+  // stock). The shopper can remove it but not change its quantity.
+  isGift: integer("is_gift", { mode: "boolean" }).notNull().default(false),
+  giftDiscountId: text("gift_discount_id"),
 });
 
 // ─── Reservation ledger ─────────────────────────────────────
@@ -250,6 +262,11 @@ export const shopOrders = sqliteTable(
     deliveredAt: text("delivered_at"),
     refundedAt: text("refunded_at"),
     cancelledAt: text("cancelled_at"),
+    // PDPA consent v2 (0054): the buyer's consent at checkout — cookie
+    // purposes plus marketing channels from the opt-in (JSON,
+    // OrderConsentSnapshot in $lib/server/consent/order). NULL on older
+    // and external orders.
+    marketingConsentJson: text("marketing_consent_json"),
     // ── External identity (0030, #160 Phase E) ──
     // Set only on orders pushed in by an external system (Tonbab POS,
     // marketplaces). `externalSource` names the origin ('tonbab'),
@@ -258,11 +275,43 @@ export const shopOrders = sqliteTable(
     // idempotent at the DB layer.
     externalSource: text("external_source"),
     externalId: text("external_id"),
+    // ── Cart / discount link (0038) ──
+    // The cart this order was created from. markPaid flips exactly this
+    // cart to `ordered`; the partial UNIQUE index below means one cart
+    // can never yield two orders (a double-clicked Pay button). NULL on
+    // pre-0038 and external orders.
+    cartId: text("cart_id"),
+    // The discount applied at checkout. The redemption is reserved
+    // against it when the order is created and finalised at payment —
+    // the same way for every payment provider. NULL = no discount.
+    discountId: text("discount_id"),
+    // 0072: the part of discount_satang paid against shipping.
+    shippingDiscountSatang: integer("shipping_discount_satang")
+      .notNull()
+      .default(0),
+    // ── Payment method (0058) ──
+    // How the order was paid (promptpay | card | truemoney | linepay |
+    // bank_transfer | cash | other), copied from the succeeded payment
+    // row by markPaid. NULL while unpaid, and when the gateway did not
+    // say (a hosted page where the customer picked the method).
+    paymentMethod: text("payment_method"),
+    // ── Cash on delivery (0061) ──
+    // The part of shippingSatang that is the COD fee; 0 otherwise.
+    // Informational: the total formula does not change.
+    codFeeSatang: integer("cod_fee_satang").notNull().default(0),
+    // ── Attribution (0053) ──
+    // Snapshot of the cart's attribution at checkout, plus the discount
+    // code used (JSON, OrderAttribution shape). NULL when the visitor
+    // gave no analytics consent, and on external / pre-0053 orders.
+    attributionJson: text("attribution_json"),
   },
   (t) => ({
     externalUq: uniqueIndex("shop_orders_external_source_id_uq")
       .on(t.externalSource, t.externalId)
       .where(sql`${t.externalSource} IS NOT NULL`),
+    cartUq: uniqueIndex("shop_orders_cart_id_uq")
+      .on(t.cartId)
+      .where(sql`${t.cartId} IS NOT NULL`),
   }),
 );
 
@@ -299,6 +348,9 @@ export const shopOrderItems = sqliteTable(
     discountAllocatedSatang: integer("discount_allocated_satang")
       .notNull()
       .default(0),
+    // 0072: a gift line (100% allocation, holds stock).
+    isGift: integer("is_gift", { mode: "boolean" }).notNull().default(false),
+    giftDiscountId: text("gift_discount_id"),
   },
   (t) => ({
     // Covers the (order_id, id) lookup an external-order REPAIR does
@@ -359,6 +411,204 @@ export const shopOrderAdjustments = sqliteTable("shop_order_adjustments", {
   idempotencyKey: text("idempotency_key"),
 });
 
+// ─── Payment transactions ledger (0058) ─────────────────────
+
+/**
+ * One row per attempt to take money for an order. The order row's
+ * provider_name / provider_charge_id stay the projection every reader
+ * uses; markPaid stays the decision-maker and writes this ledger in the
+ * same D1 batch as the order flip (see payment-ledger.ts).
+ */
+export const PAYMENT_TX_STATUSES = [
+  "pending",
+  "succeeded",
+  "failed",
+  "cancelled",
+  "unapplied",
+] as const;
+export type PaymentTxStatus = (typeof PAYMENT_TX_STATUSES)[number];
+
+export const PAYMENT_TX_KINDS = ["charge", "manual", "external"] as const;
+export type PaymentTxKind = (typeof PAYMENT_TX_KINDS)[number];
+
+export const shopPaymentTransactions = sqliteTable(
+  "shop_payment_transactions",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id")
+      .notNull()
+      .references(() => shopOrders.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: PAYMENT_TX_KINDS }).notNull().default("charge"),
+    // beam | stripe | promptpay_direct | manual | external | unknown
+    provider: text("provider").notNull(),
+    method: text("method"),
+    // The id the attempt was created with (payment-link id, charge id,
+    // Stripe session id).
+    providerRef: text("provider_ref"),
+    // The captured charge's id, set when the attempt succeeds.
+    providerChargeId: text("provider_charge_id"),
+    // Order number sent to the gateway, or a staff reference.
+    reference: text("reference"),
+    status: text("status", { enum: PAYMENT_TX_STATUSES }).notNull(),
+    amountSatang: integer("amount_satang").notNull(),
+    currency: text("currency").notNull().default("THB"),
+    // Gateway fee when known; NULL = unknown (never computed here).
+    feeSatang: integer("fee_satang"),
+    settlementRef: text("settlement_ref"),
+    attempt: text("attempt"),
+    createdBy: text("created_by"),
+    note: text("note"),
+    createdAt: text("created_at").notNull(),
+    // When the row reached a final state (succeeded / failed / …).
+    processedAt: text("processed_at"),
+    updatedAt: text("updated_at").notNull(),
+    // ── Unapplied money resolution (0059) ──
+    // An `unapplied` row is "refund due" until staff (or a matching
+    // gateway refund) resolve it.
+    resolvedAt: text("resolved_at"),
+    resolvedBy: text("resolved_by"),
+    resolutionNote: text("resolution_note"),
+  },
+  (t) => ({
+    orderIdx: index("shop_payment_tx_order_idx").on(t.orderId, t.createdAt),
+    refIdx: index("shop_payment_tx_ref_idx").on(t.providerRef),
+    chargeUq: uniqueIndex("shop_payment_tx_charge_uq")
+      .on(t.provider, t.providerChargeId)
+      .where(
+        sql`${t.providerChargeId} IS NOT NULL AND ${t.status} IN ('succeeded','unapplied')`,
+      ),
+    onePendingUq: uniqueIndex("shop_payment_tx_one_pending_uq")
+      .on(t.orderId)
+      .where(sql`${t.status} = 'pending'`),
+  }),
+);
+
+// ─── Gateway event log (0059) ───────────────────────────────
+
+export const PAYMENT_EVENT_SOURCES = [
+  "webhook",
+  "poll",
+  "cron",
+  "admin",
+] as const;
+export const PAYMENT_EVENT_OUTCOMES = [
+  "settled",
+  "duplicate",
+  "refused",
+  "ignored",
+  "unmatched",
+  "failed",
+  "recorded",
+  "error",
+] as const;
+export type PaymentEventSource = (typeof PAYMENT_EVENT_SOURCES)[number];
+export type PaymentEventOutcome = (typeof PAYMENT_EVENT_OUTCOMES)[number];
+
+/**
+ * One row per gateway decision, with a PII-free copy of the payload.
+ * Kept 180 days (shop cron sweep). See payment-events.ts.
+ */
+export const shopPaymentEvents = sqliteTable(
+  "shop_payment_events",
+  {
+    id: text("id").primaryKey(),
+    provider: text("provider").notNull(),
+    source: text("source", { enum: PAYMENT_EVENT_SOURCES }).notNull(),
+    eventType: text("event_type"),
+    providerChargeId: text("provider_charge_id"),
+    reference: text("reference"),
+    amountSatang: integer("amount_satang"),
+    currency: text("currency"),
+    orderId: text("order_id").references(() => shopOrders.id, {
+      onDelete: "set null",
+    }),
+    transactionId: text("transaction_id"),
+    outcome: text("outcome", { enum: PAYMENT_EVENT_OUTCOMES }).notNull(),
+    detail: text("detail"),
+    payload: text("payload"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => ({
+    createdIdx: index("shop_payment_events_created_idx").on(t.createdAt),
+    chargeIdx: index("shop_payment_events_charge_idx").on(t.providerChargeId),
+    orderIdx: index("shop_payment_events_order_idx").on(t.orderId, t.createdAt),
+  }),
+);
+
+// ─── Transfer-slip checks (0060) ────────────────────────────
+
+export const SLIP_CHECK_STATUSES = [
+  "needs_review",
+  "mismatch",
+  "duplicate",
+  "approved",
+  "rejected",
+] as const;
+export type SlipCheckStatus = (typeof SLIP_CHECK_STATUSES)[number];
+
+export const SLIP_PROVIDER_STATUSES = [
+  "not_configured",
+  "verified",
+  "rejected",
+  "unavailable",
+  "skipped",
+] as const;
+export type SlipProviderStatus = (typeof SLIP_PROVIDER_STATUSES)[number];
+
+/**
+ * One row per transfer slip sent for a direct-PromptPay order. The image
+ * sits in private R2 storage until the retention sweep deletes it. See
+ * slip-service.server.ts for the rules.
+ */
+export const shopSlipChecks = sqliteTable(
+  "shop_slip_checks",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id")
+      .notNull()
+      .references(() => shopOrders.id, { onDelete: "cascade" }),
+    source: text("source", { enum: ["customer", "staff"] }).notNull(),
+    slipR2Key: text("slip_r2_key"),
+    slipMime: text("slip_mime"),
+    slipBytes: integer("slip_bytes"),
+    slipDeletedAt: text("slip_deleted_at"),
+    qrPayload: text("qr_payload"),
+    // `<bank>:<transRef>` from the slip's QR.
+    transRef: text("trans_ref"),
+    expectedSatang: integer("expected_satang").notNull(),
+    slipAmountSatang: integer("slip_amount_satang"),
+    slipAt: text("slip_at"),
+    receiverProxy: text("receiver_proxy"),
+    checksJson: text("checks_json").notNull().default("{}"),
+    provider: text("provider", { enum: ["easyslip", "thunder", "slipok"] }),
+    providerStatus: text("provider_status", {
+      enum: SLIP_PROVIDER_STATUSES,
+    }).notNull(),
+    providerNote: text("provider_note"),
+    status: text("status", { enum: SLIP_CHECK_STATUSES }).notNull(),
+    duplicateOfCheck: text("duplicate_of_check"),
+    duplicateOfPayment: text("duplicate_of_payment"),
+    approvedVia: text("approved_via", { enum: ["provider", "staff"] }),
+    paymentTxId: text("payment_tx_id"),
+    decidedBy: text("decided_by"),
+    decidedAt: text("decided_at"),
+    decisionNote: text("decision_note"),
+    customerNote: text("customer_note"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => ({
+    refLiveUq: uniqueIndex("shop_slip_checks_ref_live_uq")
+      .on(t.transRef)
+      .where(
+        sql`${t.transRef} IS NOT NULL AND ${t.status} NOT IN ('rejected','duplicate')`,
+      ),
+    queueIdx: index("shop_slip_checks_queue_idx").on(t.status, t.createdAt),
+    orderIdx: index("shop_slip_checks_order_idx").on(t.orderId, t.createdAt),
+  }),
+);
+
 // ─── Type exports ───────────────────────────────────────────
 
 export type ShopCart = typeof shopCarts.$inferSelect;
@@ -368,10 +618,16 @@ export type ShopInventoryReservation =
 export type ShopOrder = typeof shopOrders.$inferSelect;
 export type ShopOrderItem = typeof shopOrderItems.$inferSelect;
 export type ShopOrderAdjustment = typeof shopOrderAdjustments.$inferSelect;
+export type ShopPaymentTransaction =
+  typeof shopPaymentTransactions.$inferSelect;
+export type ShopPaymentEvent = typeof shopPaymentEvents.$inferSelect;
+export type ShopSlipCheck = typeof shopSlipChecks.$inferSelect;
 
 /** Cart items with variant + product context for rendering. */
 export type ShopCartItemWithContext = ShopCartItem & {
   variantTitle: string;
+  /** Current variant SKU (ad-platform catalog item id when set). */
+  variantSku: string | null;
   productSlug: string;
   productTitle: string;
   currentPriceSatang: number; // for price-change detection at checkout

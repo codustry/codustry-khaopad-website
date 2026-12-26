@@ -1,11 +1,13 @@
+import { background } from "$lib/server/background";
 import { error, json } from "@sveltejs/kit";
 import {
   HONEYPOT_FIELD,
   RATE_LIMIT_MAX_PER_WINDOW,
   RATE_LIMIT_WINDOW_SECONDS,
-  hashIp,
+  requestIpHash,
   validateSubmission,
 } from "$lib/server/forms";
+import { TURNSTILE_FIELD, verifyTurnstile } from "$lib/server/turnstile";
 import { logAudit } from "$lib/server/audit";
 import { dispatchEvent } from "$lib/server/webhooks";
 import {
@@ -29,15 +31,27 @@ function escapeHtml(value: string): string {
  *
  * Public form submission endpoint (v2.0a). Accepts multipart/form-data
  * or url-encoded; reads the form definition by key and validates the
- * payload. Implements the v2.0 floor for spam defenses: a honeypot
- * field (`_hp`) and a per-IP-hash rate limit (3 submissions per minute
- * per form). No CAPTCHA.
+ * payload. Spam defenses:
+ *   - a honeypot field (`_hp`);
+ *   - a per-IP-hash rate limit (3 submissions per minute per form),
+ *     checked and inserted in one statement so a parallel burst can't
+ *     all pass;
+ *   - optional Cloudflare Turnstile: when the `TURNSTILE_SECRET_KEY`
+ *     secret is set, the post must carry a valid `cf-turnstile-response`
+ *     token (see $lib/server/turnstile.ts, docs/security.md).
+ *
+ * Consent: define a required checkbox field (e.g. `consent`) on the
+ * form; a submission without it ticked is refused with 400, and the
+ * stored row (value "on" + submitted_at) is the consent record.
  *
  * Returns:
  *   201 + { id, message } on success
- *   400 on validation error (including honeypot + rate limit)
+ *   400 on validation error (including honeypot) or a missing/invalid
+ *       Turnstile token
  *   404 when the form key doesn't exist
  *   410 when the form's `enabled` flag is off
+ *   429 when the per-IP limit is reached
+ *   503 when Turnstile is configured but siteverify is unreachable
  */
 export const POST: RequestHandler = async ({
   request,
@@ -69,33 +83,49 @@ export const POST: RequestHandler = async ({
     throw error(400, validation.error);
   }
 
-  // Per-IP rate limit. Hash the IP so we can match without storing
-  // the raw value. Best-effort: a missing client address skips the
-  // check (Cloudflare always supplies one in production).
-  let ipHash: string | undefined;
-  try {
-    const ip = getClientAddress();
-    if (ip) ipHash = await hashIp(ip);
-  } catch {
-    // ignore; getClientAddress may throw in dev
-  }
-
-  if (ipHash) {
-    const recent = await locals.content.countRecentSubmissions(
-      form.id,
-      ipHash,
-      RATE_LIMIT_WINDOW_SECONDS,
+  // Optional bot check, before anything is stored.
+  const turnstileSecret = platform?.env?.TURNSTILE_SECRET_KEY;
+  if (turnstileSecret) {
+    let remoteIp: string | undefined;
+    try {
+      remoteIp = getClientAddress() || undefined;
+    } catch {
+      // dev servers may not know the address
+    }
+    const check = await verifyTurnstile(
+      turnstileSecret,
+      payload[TURNSTILE_FIELD],
+      remoteIp,
     );
-    if (recent >= RATE_LIMIT_MAX_PER_WINDOW) {
-      throw error(429, "Too many submissions. Please try again in a minute.");
+    if (!check.ok) {
+      if (check.reason === "unavailable") {
+        throw error(503, "Verification is unavailable. Please try again.");
+      }
+      throw error(400, "Verification failed. Please try again.");
     }
   }
 
-  const submission = await locals.content.createFormSubmission({
-    formId: form.id,
-    data: validation.data,
-    ipHash,
-  });
+  // Per-IP rate limit. Hash the IP (keyed, see hashIp) so we can match
+  // without storing the raw value. Best-effort: a missing client address
+  // skips the limit (Cloudflare always supplies one in production).
+  const ipHash = await requestIpHash(
+    getClientAddress,
+    platform?.env?.BETTER_AUTH_SECRET,
+  );
+  const submission = await locals.content.createFormSubmissionWithinLimit(
+    {
+      formId: form.id,
+      data: validation.data,
+      ipHash,
+    },
+    {
+      max: RATE_LIMIT_MAX_PER_WINDOW,
+      windowSeconds: RATE_LIMIT_WINDOW_SECONDS,
+    },
+  );
+  if (!submission) {
+    throw error(429, "Too many submissions. Please try again in a minute.");
+  }
 
   if (platform?.env?.DB) {
     // Audit-log every submission so the editor's audit feed surfaces
@@ -145,15 +175,18 @@ export const POST: RequestHandler = async ({
   // v2.0d: fan out the form.submit event. Receivers get the
   // submission id + form key + the data payload so they can route
   // (e.g. CRM ingest, Slack notification, etc.).
-  void dispatchEvent(locals.content, {
-    event: "form.submit",
-    payload: {
-      submissionId: submission.id,
-      formKey: form.key,
-      formLabel: form.label,
-      data: validation.data,
-    },
-  });
+  background(
+    platform,
+    dispatchEvent(locals.content, {
+      event: "form.submit",
+      payload: {
+        submissionId: submission.id,
+        formKey: form.key,
+        formLabel: form.label,
+        data: validation.data,
+      },
+    }),
+  );
 
   return json(
     {

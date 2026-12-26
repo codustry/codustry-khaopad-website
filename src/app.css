@@ -7,6 +7,15 @@
 @source not "../css-inventory.baseline.json";
 @plugin "@tailwindcss/typography";
 
+/* `dark:` follows the `.dark` class, not the OS. Tailwind 4's default is
+ * `prefers-color-scheme`, but dark mode here is an admin feature: the
+ * pre-paint script in app.html adds `.dark` to <html> only on /admin
+ * and only when the admin theme asks for it. On the OS default, an
+ * OS-dark visitor got `dark:text-green-400` on the storefront's light
+ * background (1.57:1), and an admin who picked the light theme still
+ * got every `dark:` override. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* ─── Design tokens ────────────────────────────────────
  * Same shape as shadcn-svelte: HSL-equivalent oklch
  * tokens for both color modes plus a dedicated "sidebar"
@@ -140,9 +149,251 @@
   }
 }
 
-/* Thai has stacked vowel and tone marks; the wide letter-spacing used for
-   small-caps kickers (tracking-[0.12em]…[0.25em]) pulls them apart and reads
-   as broken glyphs. Keep the look for Latin, tighten it on Thai pages. */
-:lang(th) [class*="tracking-[0."] {
+/* Long unbroken strings (URLs, hashes) and wide markdown tables must not
+ * widen the page on phones: a 100-char URL or a 6-column table made the
+ * whole document scroll sideways at 375px. Tables scroll inside their own
+ * box instead; <pre> already has overflow:auto from typography. */
+@layer components {
+  .prose {
+    overflow-wrap: anywhere;
+  }
+  .prose table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
+/* Thai pages (<html lang="th">). Unlayered on purpose, like the admin
+ * rules further down: they must beat the `uppercase` and `tracking-*`
+ * utilities, which live in a cascade layer. Section labels use
+ * `uppercase tracking-wider`; tracking spreads Thai vowel and tone marks
+ * apart, and stacked marks need taller headings. A deployment theme can
+ * re-add tracking with a more specific selector. Line breaking is left to
+ * the browser's built-in Thai word breaker. */
+:root:lang(th) :where(body, body *) {
+  letter-spacing: normal;
+}
+:root:lang(th) .uppercase {
+  text-transform: none;
+}
+:root:lang(th) :where(h1, h2, h3) {
+  line-height: 1.4;
+}
+
+/* ─── Admin surface tokens ─────────────────────────────
+ * Everything below applies only inside `[data-surface="admin"]`, the
+ * root element of the admin layout. Nothing in `@theme` above changes,
+ * so the storefront keeps today's values and every operator theme token
+ * (themePrimaryColor, themeRadius, …) still wins there.
+ *
+ * The block re-points the same shadcn variables the components already
+ * use, the way `.dark` does, so existing admin markup picks up the new
+ * ground and hairlines without being edited.
+ *
+ * It also sets its own font, colour, background and radius. A
+ * deployment's stylesheet is linked from app.head.html, which both
+ * surfaces share, so `body { … }` or `:root { --font-sans: … }` rules
+ * written for the storefront would otherwise reach the admin.
+ * `[data-surface="admin"]` is a closer ancestor than `body`, so its
+ * values win by inheritance. Deployment CSS should not target
+ * `[data-surface="admin"]`: it is engine-internal, not a theme seam.
+ *
+ * Shape: grey page ground, white raised cards, a sidebar one step
+ * darker than the page, badge tone tokens as variables rather than raw
+ * palette classes, and a radius scale of its own so an operator who
+ * squares off the storefront does not square off the admin.
+ */
+@layer base {
+  [data-surface="admin"] {
+    --font-sans:
+      "IBM Plex Sans Thai", "Inter", ui-sans-serif, system-ui, -apple-system,
+      "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+    --font-mono:
+      "IBM Plex Mono", ui-monospace, "JetBrains Mono", "SF Mono", Menlo,
+      Consolas, monospace;
+    --font-display: var(--font-sans);
+
+    --color-background: oklch(0.967 0.003 265);
+    --color-foreground: oklch(0.2 0.01 265);
+    --color-card: oklch(1 0 0);
+    --color-card-foreground: oklch(0.2 0.01 265);
+    --color-popover: oklch(1 0 0);
+    --color-popover-foreground: oklch(0.2 0.01 265);
+    --color-primary: oklch(0.205 0.017 285.82);
+    --color-primary-foreground: oklch(0.985 0 0);
+    --color-secondary: oklch(0.945 0.004 265);
+    --color-secondary-foreground: oklch(0.205 0.017 285.82);
+    --color-muted: oklch(0.955 0.003 265);
+    /* 0.50, not the storefront's 0.556: on the grey ground the lighter
+     * value drops under 4.5:1. */
+    --color-muted-foreground: oklch(0.5 0.01 265);
+    --color-accent: oklch(0.945 0.004 265);
+    --color-accent-foreground: oklch(0.205 0.017 285.82);
+    /* Darker than the storefront red so red text also reaches 4.5:1 on
+     * the grey admin ground (0.577 gave 4.33:1); white on it is 5.2:1. */
+    --color-destructive: oklch(0.55 0.22 27);
+    --color-destructive-foreground: oklch(0.985 0 0);
+    --color-border: oklch(0.905 0.004 265);
+    --color-input: oklch(0.85 0.006 265);
+    --color-ring: oklch(0.55 0.12 265);
+
+    --color-sidebar-background: oklch(0.945 0.004 265);
+    --color-sidebar-foreground: oklch(0.25 0.012 265);
+    --color-sidebar-primary: oklch(0.205 0.017 285.82);
+    --color-sidebar-primary-foreground: oklch(0.985 0 0);
+    --color-sidebar-accent: oklch(0.91 0.005 265);
+    --color-sidebar-accent-foreground: oklch(0.2 0.01 265);
+    --color-sidebar-border: oklch(0.9 0.004 265);
+    --color-sidebar-ring: oklch(0.55 0.12 265);
+
+    /* Badge / banner tones: strong (icons, dots), subdued (fills) and
+     * text (readable on the subdued fill, 4.5:1 or better). */
+    --admin-success: oklch(0.55 0.13 150);
+    --admin-success-subdued: oklch(0.95 0.04 150);
+    --admin-success-text: oklch(0.4 0.1 150);
+    --admin-attention: oklch(0.7 0.15 80);
+    --admin-attention-subdued: oklch(0.95 0.06 90);
+    --admin-attention-text: oklch(0.43 0.09 70);
+    --admin-warning: oklch(0.68 0.17 50);
+    --admin-warning-subdued: oklch(0.94 0.05 55);
+    --admin-warning-text: oklch(0.45 0.13 45);
+    --admin-info: oklch(0.55 0.12 250);
+    --admin-info-subdued: oklch(0.95 0.03 250);
+    --admin-info-text: oklch(0.42 0.11 250);
+    --admin-critical: oklch(0.577 0.245 27.33);
+    --admin-critical-subdued: oklch(0.95 0.03 25);
+    --admin-critical-text: oklch(0.45 0.17 27);
+    --admin-neutral: oklch(0.6 0.01 265);
+    --admin-neutral-subdued: oklch(0.93 0.004 265);
+    --admin-neutral-text: oklch(0.35 0.01 265);
+
+    /* Radius and elevation, separate from the storefront's --radius. */
+    --radius: 0.625rem;
+    --admin-radius-card: 0.75rem;
+    --admin-radius-control: 0.5rem;
+    --admin-shadow-card: 0 1px 0 0 oklch(0 0 0 / 0.05);
+    --admin-shadow-overlay: 0 8px 24px -4px oklch(0 0 0 / 0.16);
+
+    font-family: var(--font-sans);
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    line-height: 1.5;
+    letter-spacing: normal;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Controls sit on the raised surface. Un-migrated admin markup (and
+   * the shared outline Button, which the storefront also uses) paints
+   * inputs and buttons with `bg-background`; on the grey admin ground
+   * that would make them grey. Re-pointing the variable on the control
+   * itself keeps them white (dark: the card colour) without touching the
+   * shared component. :where() keeps this at zero specificity. */
+  [data-surface="admin"] :where(input, select, textarea, button, a, summary) {
+    --color-background: var(--color-card);
+  }
+
+  .dark [data-surface="admin"] {
+    --color-background: oklch(0.17 0.005 265);
+    --color-foreground: oklch(0.97 0 0);
+    --color-card: oklch(0.215 0.006 265);
+    --color-card-foreground: oklch(0.97 0 0);
+    --color-popover: oklch(0.235 0.006 265);
+    --color-popover-foreground: oklch(0.97 0 0);
+    --color-primary: oklch(0.985 0 0);
+    --color-primary-foreground: oklch(0.205 0.017 285.82);
+    --color-secondary: oklch(0.28 0.006 265);
+    --color-secondary-foreground: oklch(0.97 0 0);
+    --color-muted: oklch(0.25 0.006 265);
+    --color-muted-foreground: oklch(0.72 0.01 265);
+    --color-accent: oklch(0.28 0.006 265);
+    --color-accent-foreground: oklch(0.97 0 0);
+    /* One token, two jobs: red text on dark cards (text-destructive) and
+     * the fill under text-destructive-foreground (destructive Button /
+     * Badge, error toast). No red is light enough for the first and dark
+     * enough for white text in the second, so the dark admin uses a light
+     * red with dark text on fills: 6.0:1 on the card, 6.6:1 on fills
+     * (the old 0.62 red gave 4.37:1 and 3.84:1). Checked by
+     * admin-contrast.node.test.ts. */
+    --color-destructive: oklch(0.7 0.19 25);
+    --color-destructive-foreground: oklch(0.17 0.005 265);
+    --color-border: oklch(0.3 0.006 265);
+    --color-input: oklch(0.36 0.008 265);
+    --color-ring: oklch(0.6 0.1 265);
+
+    --color-sidebar-background: oklch(0.145 0.005 265);
+    --color-sidebar-foreground: oklch(0.92 0 0);
+    --color-sidebar-primary: oklch(0.985 0 0);
+    --color-sidebar-primary-foreground: oklch(0.205 0.017 285.82);
+    --color-sidebar-accent: oklch(0.26 0.006 265);
+    --color-sidebar-accent-foreground: oklch(0.97 0 0);
+    --color-sidebar-border: oklch(0.26 0.006 265);
+    --color-sidebar-ring: oklch(0.6 0.1 265);
+
+    --admin-success: oklch(0.7 0.14 150);
+    --admin-success-subdued: oklch(0.3 0.06 150);
+    --admin-success-text: oklch(0.85 0.1 150);
+    --admin-attention: oklch(0.78 0.14 85);
+    --admin-attention-subdued: oklch(0.32 0.06 80);
+    --admin-attention-text: oklch(0.88 0.1 85);
+    --admin-warning: oklch(0.74 0.15 55);
+    --admin-warning-subdued: oklch(0.32 0.07 50);
+    --admin-warning-text: oklch(0.86 0.1 55);
+    --admin-info: oklch(0.7 0.12 250);
+    --admin-info-subdued: oklch(0.3 0.06 250);
+    --admin-info-text: oklch(0.86 0.07 250);
+    --admin-critical: oklch(0.68 0.19 25);
+    --admin-critical-subdued: oklch(0.3 0.08 25);
+    --admin-critical-text: oklch(0.86 0.09 25);
+    --admin-neutral: oklch(0.65 0.01 265);
+    --admin-neutral-subdued: oklch(0.3 0.006 265);
+    --admin-neutral-text: oklch(0.85 0.01 265);
+
+    --admin-shadow-card: 0 0 0 0 transparent;
+    --admin-shadow-overlay: 0 8px 24px -4px oklch(0 0 0 / 0.5);
+  }
+}
+
+/* Thai in the admin (unlayered on purpose: it must beat the `uppercase`
+ * and `tracking-*` utilities, which live in a cascade layer). Thai
+ * stacks vowels and tone marks above and below the consonant: tracking
+ * pulls them apart, uppercase only ever hits the Latin words, and
+ * headings need extra line height for the stacked marks. */
+/* Phone tab bar (MobileTabBar.svelte, below lg): 56px plus the home
+ * indicator. The page ends with a spacer of this height, and the SaveBar
+ * and toasts sit above it. 0 from lg up, where there is no tab bar. */
+[data-surface="admin"] {
+  --admin-tabbar-h: calc(3.5rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 64rem) {
+  [data-surface="admin"] {
+    --admin-tabbar-h: 0px;
+  }
+}
+/* Keep the shell clear of the notch in landscape (admin sets
+ * viewport-fit=cover). */
+.admin-safe-x {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+[data-surface="admin"]:lang(th),
+[data-surface="admin"]:lang(th) * {
+  letter-spacing: normal;
+}
+[data-surface="admin"]:lang(th) .uppercase {
+  text-transform: none;
+}
+[data-surface="admin"]:lang(th) :is(h1, h2, h3) {
+  line-height: 1.4;
+}
+
+/* codustry.com: the engine resets letter-spacing on Thai pages (above).
+   Our small-caps kickers (tracking-[0.12em]…[0.25em]) keep a light 0.03em
+   on Thai so they still read as kickers without pulling stacked vowel and
+   tone marks apart. The extra :root raises specificity over the engine
+   reset, as its comment invites. */
+:root:lang(th) [class*="tracking-[0."] {
   letter-spacing: 0.03em;
 }

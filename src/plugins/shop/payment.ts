@@ -97,6 +97,11 @@ export type ChargeStatusResult =
        * else (a payment link). Refunds need a real charge id.
        */
       chargeId?: string;
+      /**
+       * What the id turned out to be, when the provider can tell: a
+       * charge, or a payment link (whose settled charge is `chargeId`).
+       */
+      kind?: "charge" | "link";
     }
   | { ok: false; code: string; message: string };
 
@@ -105,6 +110,13 @@ export type RefundInput = {
   amount: Satang | number;
   currency: string;
   reason?: string;
+  /**
+   * Dedupe key forwarded to the provider (Stripe `Idempotency-Key`, Beam
+   * `X-Beam-Idempotency-Key`): a resubmitted refund with the same key
+   * returns the original refund instead of moving money twice. The admin
+   * action passes its per-form nonce.
+   */
+  idempotencyKey?: string;
 };
 
 export type RefundResult =
@@ -132,6 +144,12 @@ export type WebhookVerifyResult =
       status: "succeeded" | "failed" | "refunded" | "pending";
       /** Amount at the event moment (for partial refunds this may differ from original charge). */
       amount?: number;
+      /**
+       * ISO currency of `amount` as the provider reported it (e.g.
+       * "THB", any case), when the event carries one. Settlement
+       * refuses an event whose currency differs from the order's.
+       */
+      currency?: string;
       /**
        * Provider-native refund id, present on refund lifecycle events
        * (Beam `refund.succeeded`/`refund.failed` carry `refundId`,

@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Shop CRUD service.
  *
@@ -10,6 +11,11 @@
  * modes are debuggable. Every write is a single db.batch() where
  * possible (single D1 round-trip + atomic).
  */
+import {
+  markProductChanged,
+  markProductSlugChanged,
+  markVariantChanged,
+} from "$lib/server/shop/cache-purge";
 import { drizzle } from "drizzle-orm/d1";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -39,18 +45,55 @@ import { refreshProductIndex } from "./search";
 // in service.ts preserves the import path 13 other modules already use.
 import {
   bundleAvailability,
+  chunk,
   componentValueSatang,
   getBundleComponents,
   setBundleComponents,
+  validateBundleComponents,
   type BundleComponentDetail,
   type BundleComponentInput,
 } from "./bundles";
+// Gallery (0057) and variant-structure edits. Same benign import cycle
+// as bundles.ts: those modules import ShopValidationError from here.
+import {
+  addProductMedia,
+  listProductMedia,
+  removeProductMedia,
+  reorderProductMedia,
+  setFeaturedMedia,
+  setProductMedia,
+  syncFeaturedIntoGallery,
+  validateProductMedia,
+  type ProductMediaInput,
+} from "./product-media";
+import type { GalleryImage } from "$lib/shop/gallery";
+import {
+  addOption,
+  addOptionValue,
+  addVariant,
+  archiveVariant,
+  deleteVariant,
+  getInventorySettings,
+  removeOptionValue,
+  restoreVariant,
+  updateInventorySettings,
+  variantUsage,
+  type InventorySettings,
+  type NewVariantInput,
+  type VariantUsage,
+} from "./variant-editing";
 
 // ─── Types ──────────────────────────────────────────────────
 
 export type LocalizedText = {
   title: string;
   descriptionMarkdown?: string | null;
+  /**
+   * Per-locale search-listing overrides (0051). On write, a key that is
+   * absent leaves the stored value alone; `null` or "" clears it.
+   */
+  seoTitle?: string | null;
+  seoDescription?: string | null;
 };
 
 export type ProductLocalizations = Record<string, LocalizedText>;
@@ -84,6 +127,10 @@ export type VariantInput = {
   optionValueIds: string[];
   /** Initial on-hand stock. Ignored on update — use adjustInventory(). */
   initialOnHand?: number;
+  /** Cost per item (admin-only, for margin). Create only. */
+  costSatang?: number | null;
+  /** Overselling policy. Create only — see updateInventorySettings(). */
+  continueSellingWhenOutOfStock?: boolean;
 };
 
 export type CreateProductInput = {
@@ -166,7 +213,7 @@ function nowIso(): string {
  * `position` — so a "Size / Color" product produces "M / Red", not
  * "Red / M".
  */
-function computeVariantTitle(
+export function computeVariantTitle(
   optionValueIds: string[],
   optionValues: Map<string, { value: string; optionPosition: number }>,
 ): string {
@@ -265,6 +312,8 @@ export class ShopService {
       map.set(l.locale, {
         title: l.title,
         descriptionMarkdown: l.descriptionMarkdown,
+        seoTitle: l.seoTitle,
+        seoDescription: l.seoDescription,
       });
       locsByProduct.set(l.productId, map);
     }
@@ -537,6 +586,8 @@ export class ShopService {
       localizations[l.locale] = {
         title: l.title,
         descriptionMarkdown: l.descriptionMarkdown,
+        seoTitle: l.seoTitle,
+        seoDescription: l.seoDescription,
       };
     }
 
@@ -685,8 +736,8 @@ export class ShopService {
         id: itemId,
         variantId,
         tracked: true,
-        costSatang: null,
-        continueSellingWhenOutOfStock: false,
+        costSatang: v.costSatang ?? null,
+        continueSellingWhenOutOfStock: v.continueSellingWhenOutOfStock ?? false,
       });
       inventoryLevelInserts.push({
         itemId,
@@ -724,7 +775,7 @@ export class ShopService {
         publishedAt,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = dbErrorMessage(err);
       if (msg.includes("UNIQUE") && msg.includes("shop_products.slug")) {
         throw new ShopValidationError(
           `A product with slug "${slug}" already exists.`,
@@ -739,6 +790,8 @@ export class ShopService {
         locale,
         title: loc.title,
         descriptionMarkdown: loc.descriptionMarkdown ?? null,
+        seoTitle: loc.seoTitle?.trim() || null,
+        seoDescription: loc.seoDescription?.trim() || null,
       })),
     );
     if (optionInserts.length) {
@@ -761,6 +814,10 @@ export class ShopService {
     if (inventoryLevelInserts.length) {
       await this.db.insert(shopInventoryLevels).values(inventoryLevelInserts);
     }
+    // Gallery (0057): the featured image is the first gallery image.
+    if (input.featuredMediaId) {
+      await syncFeaturedIntoGallery(this.d1, productId, input.featuredMediaId);
+    }
 
     // Best-effort FTS refresh (matches d1.ts snapshotVersion's policy:
     // a failed index write must not break the write the user cares
@@ -769,6 +826,7 @@ export class ShopService {
       console.error("products_fts refresh failed", err),
     );
 
+    markProductChanged(productId);
     return productId;
   }
 
@@ -792,8 +850,11 @@ export class ShopService {
       featuredMediaId?: string | null;
       /** #165 — marks this product's variants as fixed bundles. */
       isBundle?: boolean;
+      /** 0051 — hide the product page from search engines. */
+      noindex?: boolean;
     },
   ): Promise<void> {
+    markProductChanged(id);
     const existing = await this.db
       .select({ id: shopProducts.id })
       .from(shopProducts)
@@ -814,9 +875,129 @@ export class ShopService {
     if ("tags" in fields)
       set.tags = fields.tags?.length ? JSON.stringify(fields.tags) : null;
     if ("isBundle" in fields) set.isBundle = fields.isBundle ?? false;
+    if ("noindex" in fields) set.noindex = fields.noindex ?? false;
     if ("featuredMediaId" in fields)
       set.featuredMediaId = fields.featuredMediaId ?? null;
     await this.db.update(shopProducts).set(set).where(eq(shopProducts.id, id));
+    // Keep the gallery's first image equal to the featured one (0057).
+    if ("featuredMediaId" in fields) {
+      await syncFeaturedIntoGallery(
+        this.d1,
+        id,
+        fields.featuredMediaId ?? null,
+      );
+    }
+  }
+
+  // ── Gallery (0057) ─────────────────────────────────────
+  // See product-media.ts: the first image is always the featured one.
+
+  listProductMedia(productId: string): Promise<GalleryImage[]> {
+    return listProductMedia(this.d1, productId);
+  }
+
+  setProductMedia(
+    productId: string,
+    items: ProductMediaInput[],
+  ): Promise<GalleryImage[]> {
+    return setProductMedia(this.d1, productId, items);
+  }
+
+  /** `setProductMedia`'s checks, without writing (pre-save validation). */
+  async validateProductMedia(
+    productId: string,
+    items: ProductMediaInput[],
+  ): Promise<void> {
+    await validateProductMedia(this.d1, productId, items);
+  }
+
+  addProductMedia(
+    productId: string,
+    items: ProductMediaInput[],
+  ): Promise<GalleryImage[]> {
+    return addProductMedia(this.d1, productId, items);
+  }
+
+  removeProductMedia(
+    productId: string,
+    mediaId: string,
+  ): Promise<GalleryImage[]> {
+    return removeProductMedia(this.d1, productId, mediaId);
+  }
+
+  reorderProductMedia(
+    productId: string,
+    orderedMediaIds: string[],
+  ): Promise<GalleryImage[]> {
+    return reorderProductMedia(this.d1, productId, orderedMediaIds);
+  }
+
+  setFeaturedMedia(
+    productId: string,
+    mediaId: string,
+  ): Promise<GalleryImage[]> {
+    return setFeaturedMedia(this.d1, productId, mediaId);
+  }
+
+  // ── Variant structure on an existing product ───────────
+  // See variant-editing.ts for the rules (unique combinations, archive
+  // rather than delete anything an order or cart points at).
+
+  addOption(
+    productId: string,
+    name: string,
+    firstValue: string,
+  ): Promise<{ optionId: string; valueId: string }> {
+    return addOption(this.d1, productId, name, firstValue);
+  }
+
+  addOptionValue(
+    productId: string,
+    optionId: string,
+    value: string,
+  ): Promise<{ id: string; value: string }> {
+    return addOptionValue(this.d1, productId, optionId, value);
+  }
+
+  removeOptionValue(productId: string, valueId: string): Promise<void> {
+    return removeOptionValue(this.d1, productId, valueId);
+  }
+
+  addVariant(productId: string, input: NewVariantInput): Promise<string> {
+    return addVariant(this.d1, productId, input);
+  }
+
+  archiveVariant(productId: string, variantId: string): Promise<void> {
+    return archiveVariant(this.d1, productId, variantId);
+  }
+
+  restoreVariant(productId: string, variantId: string): Promise<void> {
+    return restoreVariant(this.d1, productId, variantId);
+  }
+
+  deleteVariant(productId: string, variantId: string): Promise<void> {
+    return deleteVariant(this.d1, productId, variantId);
+  }
+
+  variantUsage(variantIds: string[]): Promise<Map<string, VariantUsage>> {
+    return variantUsage(this.d1, variantIds);
+  }
+
+  /** Cost and overselling policy per variant (admin only). */
+  getInventorySettings(
+    variantIds: string[],
+  ): Promise<Map<string, InventorySettings>> {
+    return getInventorySettings(this.d1, variantIds);
+  }
+
+  updateInventorySettings(
+    variantId: string,
+    fields: {
+      costSatang?: number | null;
+      continueSellingWhenOutOfStock?: boolean;
+    },
+  ): Promise<void> {
+    return updateInventorySettings(this.d1, variantId, fields);
   }
 
   /**
@@ -837,7 +1018,16 @@ export class ShopService {
     bundleVariantId: string,
     components: readonly BundleComponentInput[],
   ): Promise<void> {
+    markVariantChanged(bundleVariantId);
     await setBundleComponents(this.d1, bundleVariantId, components);
+  }
+
+  /** `setBundleComponents`' checks, without writing (pre-save validation). */
+  async validateBundleComponents(
+    bundleVariantId: string,
+    components: readonly BundleComponentInput[],
+  ): Promise<void> {
+    await validateBundleComponents(this.d1, bundleVariantId, components);
   }
 
   /** Hydrated component list for one bundle variant (#165). */
@@ -993,6 +1183,7 @@ export class ShopService {
     locale: string,
     loc: LocalizedText,
   ): Promise<void> {
+    markProductChanged(productId);
     const title = loc.title.trim();
     if (locale === "en" && !title) {
       throw new ShopValidationError(
@@ -1010,6 +1201,13 @@ export class ShopService {
           ),
         );
     } else {
+      // SEO overrides are written only when the caller sent the key, so
+      // a title-only upsert (Admin API, scripts) keeps them.
+      const seo: { seoTitle?: string | null; seoDescription?: string | null } =
+        {};
+      if ("seoTitle" in loc) seo.seoTitle = loc.seoTitle?.trim() || null;
+      if ("seoDescription" in loc)
+        seo.seoDescription = loc.seoDescription?.trim() || null;
       await this.db
         .insert(shopProductLocalizations)
         .values({
@@ -1017,6 +1215,7 @@ export class ShopService {
           locale,
           title,
           descriptionMarkdown: loc.descriptionMarkdown || null,
+          ...seo,
         })
         .onConflictDoUpdate({
           target: [
@@ -1026,6 +1225,7 @@ export class ShopService {
           set: {
             title,
             descriptionMarkdown: loc.descriptionMarkdown || null,
+            ...seo,
           },
         });
     }
@@ -1041,8 +1241,68 @@ export class ShopService {
   }
 
   /**
-   * Update a variant's price / compare-at / SKU. No FTS refresh —
-   * the index only holds localization text.
+   * Throws the same "SKU already used" error `updateVariant` would, but
+   * before anything is written. `updates` are applied in order, as the
+   * product editor applies them, so a SKU moving between two variants
+   * of the same save is judged exactly as the sequential UPDATEs would
+   * judge it. A null / blank SKU never clashes.
+   */
+  async assertVariantSkusAvailable(
+    updates: ReadonlyArray<{ id: string; sku?: string | null }>,
+  ): Promise<void> {
+    const wanted = updates
+      .filter((u) => "sku" in u)
+      .map((u) => ({ id: u.id, sku: u.sku?.trim() || null }));
+    if (wanted.length === 0) return;
+    const skus = [
+      ...new Set(wanted.map((u) => u.sku).filter((v): v is string => !!v)),
+    ];
+    const ids = [...new Set(wanted.map((u) => u.id))];
+    const rows: Array<{ id: string; sku: string | null }> = [];
+    for (const part of chunk(ids)) {
+      rows.push(
+        ...(await this.db
+          .select({ id: shopProductVariants.id, sku: shopProductVariants.sku })
+          .from(shopProductVariants)
+          .where(inArray(shopProductVariants.id, part))
+          .all()),
+      );
+    }
+    for (const part of chunk(skus)) {
+      rows.push(
+        ...(await this.db
+          .select({ id: shopProductVariants.id, sku: shopProductVariants.sku })
+          .from(shopProductVariants)
+          .where(inArray(shopProductVariants.sku, part))
+          .all()),
+      );
+    }
+    const holder = new Map<string, string>(); // sku → variant id
+    const skuOf = new Map<string, string | null>(); // variant id → sku
+    for (const r of rows) {
+      skuOf.set(r.id, r.sku);
+      if (r.sku) holder.set(r.sku, r.id);
+    }
+    for (const u of wanted) {
+      if (u.sku) {
+        const owner = holder.get(u.sku);
+        if (owner && owner !== u.id) {
+          throw new ShopValidationError(
+            `SKU "${u.sku}" is already used by another variant.`,
+            "sku",
+          );
+        }
+      }
+      const prev = skuOf.get(u.id);
+      if (prev && holder.get(prev) === u.id) holder.delete(prev);
+      if (u.sku) holder.set(u.sku, u.id);
+      skuOf.set(u.id, u.sku);
+    }
+  }
+
+  /**
+   * Update a variant's price / compare-at / SKU / barcode / image /
+   * weight. No FTS refresh — the index only holds localization text.
    */
   async updateVariant(
     variantId: string,
@@ -1050,8 +1310,14 @@ export class ShopService {
       priceSatang?: Satang | number;
       compareAtSatang?: Satang | number | null;
       sku?: string | null;
+      barcode?: string | null;
+      /** Variant image (media library id); null falls back to the product's. */
+      mediaId?: string | null;
+      /** Shipping weight in grams; null clears it. */
+      weightGrams?: number | null;
     },
   ): Promise<void> {
+    markVariantChanged(variantId);
     const variant = await this.db
       .select({
         id: shopProductVariants.id,
@@ -1090,6 +1356,18 @@ export class ShopService {
       set.compareAtSatang = compareAt;
     }
     if ("sku" in fields) set.sku = fields.sku?.trim() || null;
+    if ("barcode" in fields) set.barcode = fields.barcode?.trim() || null;
+    if ("mediaId" in fields) set.mediaId = fields.mediaId?.trim() || null;
+    if ("weightGrams" in fields) {
+      const grams = fields.weightGrams ?? null;
+      if (grams !== null && (!Number.isSafeInteger(grams) || grams < 0)) {
+        throw new ShopValidationError(
+          "Weight must be a whole number of grams",
+          "weightGrams",
+        );
+      }
+      set.weightGrams = grams;
+    }
     if (Object.keys(set).length === 0) return;
     try {
       await this.db
@@ -1097,7 +1375,7 @@ export class ShopService {
         .set(set)
         .where(eq(shopProductVariants.id, variantId));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = dbErrorMessage(err);
       if (msg.includes("UNIQUE") && msg.includes("sku")) {
         throw new ShopValidationError(
           `SKU "${set.sku}" is already used by another variant.`,
@@ -1116,6 +1394,7 @@ export class ShopService {
     id: string,
     status: "draft" | "active" | "archived",
   ): Promise<void> {
+    markProductChanged(id);
     const now = nowIso();
     const publishedAt = status === "active" ? now : null;
     await this.db
@@ -1125,6 +1404,13 @@ export class ShopService {
   }
 
   async deleteProduct(id: string): Promise<void> {
+    // Capture the slug first: the purge runs after the row is gone.
+    const gone = await this.db
+      .select({ slug: shopProducts.slug })
+      .from(shopProducts)
+      .where(eq(shopProducts.id, id))
+      .get();
+    if (gone) markProductSlugChanged(gone.slug);
     // FK cascades handle everything downstream (localizations, options,
     // variants, variant_options, inventory items+levels).
     await this.db.delete(shopProducts).where(eq(shopProducts.id, id));
@@ -1148,6 +1434,7 @@ export class ShopService {
     variantId: string,
     delta: number,
   ): Promise<{ onHand: number; reserved: number }> {
+    markVariantChanged(variantId);
     const item = await this.db
       .select()
       .from(shopInventoryItems)

@@ -21,6 +21,8 @@
  * Logging carries order numbers and event types only — never customer
  * email or addresses (no-PII policy, same as the Beam route).
  */
+import { background } from "$lib/server/background";
+import { flushConversions } from "$lib/server/marketing/conversions";
 import { json } from "@sveltejs/kit";
 import { resolveProviderForRequest } from "$plugins/shop/beam-config.server";
 import { OrderService } from "$plugins/shop/order-service";
@@ -28,11 +30,21 @@ import { ShopValidationError } from "$plugins/shop/service";
 import { sendOrderReceipt } from "$plugins/shop/email";
 import { notifyNewOrder } from "$plugins/shop/notify";
 import { drizzle } from "drizzle-orm/d1";
-import { eq } from "drizzle-orm";
-import { shopOrderAdjustments, shopOrders } from "$plugins/shop/schema-cart";
+import { and, eq } from "drizzle-orm";
+import {
+  shopOrderAdjustments,
+  shopOrders,
+  shopPaymentTransactions,
+} from "$plugins/shop/schema-cart";
 import { track, buildEventContext } from "$lib/server/analytics/track";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { findOrderForWebhook } from "../beam/lookup";
+import { applyCapture } from "$plugins/shop/payment-capture.server";
+import { settledProvider } from "$plugins/shop/payment-ledger";
+import {
+  logPaymentEvent,
+  sanitizeStripePayload,
+} from "$plugins/shop/payment-events";
 import type { RequestHandler } from "./$types";
 
 export const POST: RequestHandler = async ({
@@ -125,7 +137,7 @@ export const POST: RequestHandler = async ({
 
   const orderSvc = new OrderService(env.DB, {
     emitEvent: (event, payload) =>
-      void dispatchEvent(locals.content, { event, payload }),
+      background(platform, dispatchEvent(locals.content, { event, payload })),
   });
 
   // Dashboard/API refunds (`charge.refunded`) — mirrors the Beam
@@ -260,21 +272,122 @@ export const POST: RequestHandler = async ({
     return json({ ok: true, orderStatus: "refunded" });
   }
 
-  const paid = await orderSvc.markPaid({
-    orderId: order.id,
-    // Persist the payment_intent over the session id checkout stored —
-    // refunds need pi_..., not cs_.... On the rare event without one,
-    // keep whatever is already stored.
-    providerChargeId:
-      verified.providerChargeId || (order.providerChargeId ?? ""),
+  // Signed, but still checked (parity with Beam): a session whose amount
+  // or client_reference_id doesn't match this order must not mark it
+  // paid — e.g. a session minted before the order's total changed, or a
+  // crossed retry. 200 so Stripe doesn't retry a payload that will never
+  // match. 0059: money that arrived but does not fit (wrong amount, paid
+  // after cancel, a second session on a paid order) is RECORDED as
+  // unapplied — never applied (payment-capture.server.ts).
+  const sessionId =
+    (verified.raw as { data?: { object?: { id?: unknown } } } | undefined)?.data
+      ?.object?.id ?? null;
+  let settled: Awaited<ReturnType<typeof orderSvc.markPaid>> | null = null;
+  const capture = await applyCapture({
+    d1: env.DB,
+    order,
+    provider: "stripe",
+    captureId: verified.providerChargeId,
+    reported: {
+      amount: verified.amount,
+      referenceId: verified.referenceId,
+      currency: verified.currency,
+    },
+    method: "card",
+    settle: async () => {
+      settled = await orderSvc.markPaid({
+        orderId: order.id,
+        // Persist the payment_intent over the session id checkout stored —
+        // refunds need pi_..., not cs_.... On the rare event without one,
+        // keep whatever is already stored.
+        providerChargeId:
+          verified.providerChargeId || (order.providerChargeId ?? ""),
+        // Sessions are card-only (stripe.ts pins payment_method_types).
+        provider: "stripe",
+        method: "card",
+      });
+      return settled;
+    },
+    sameAsSettled: async (storedRef) => {
+      // The same session redelivered with a payment_intent we stored
+      // differently, or two distinct payment_intents.
+      if (typeof sessionId === "string" && sessionId) {
+        const row = await db
+          .select({ id: shopPaymentTransactions.id })
+          .from(shopPaymentTransactions)
+          .where(
+            and(
+              eq(shopPaymentTransactions.orderId, order.id),
+              eq(shopPaymentTransactions.status, "succeeded"),
+              eq(shopPaymentTransactions.providerRef, sessionId),
+            ),
+          )
+          .limit(1)
+          .get();
+        if (row) return true;
+      }
+      if (
+        storedRef.startsWith("pi_") &&
+        verified.providerChargeId.startsWith("pi_")
+      ) {
+        return false;
+      }
+      // Settled by someone else (Beam, staff-recorded, slip, COD): a
+      // Stripe capture is a different payment by definition. "Unknown"
+      // here would 503 every redelivery and the double payment would
+      // never be booked as refund due.
+      const owner = await settledProvider(env.DB, {
+        orderId: order.id,
+        ref: storedRef,
+      });
+      if (owner !== null && owner !== "stripe") return false;
+      return null;
+    },
   });
+  await logPaymentEvent(env.DB, {
+    provider: "stripe",
+    source: "webhook",
+    eventType: verified.eventType || null,
+    providerChargeId: verified.providerChargeId || null,
+    reference: verified.referenceId ?? null,
+    amountSatang: verified.amount ?? null,
+    currency: verified.currency ?? null,
+    orderId: order.id,
+    transactionId: capture.transactionId ?? null,
+    outcome: capture.outcome,
+    detail: capture.detail,
+    payload: sanitizeStripePayload(verified.raw),
+  });
+  if (capture.retry) {
+    return json({ ok: false, code: "CAPTURE_UNCLASSIFIED" }, { status: 503 });
+  }
+  const paid = settled as Awaited<ReturnType<typeof orderSvc.markPaid>> | null;
+  if (
+    !paid ||
+    (capture.outcome !== "settled" && capture.outcome !== "duplicate")
+  ) {
+    console.error(
+      `[shop.webhook] stripe '${verified.eventType || "?"}' for ${order.orderNumber} not applied: ${capture.detail}`,
+    );
+    return json({
+      ok: true,
+      orderStatus: capture.orderStatus,
+      settled: false,
+      ...(capture.outcome === "recorded" ? { unapplied: true } : {}),
+    });
+  }
   // The SETTLING provider is the source of truth for providerName. A
   // crossed retry (Stripe session minted → customer retries with
   // PromptPay, order re-stamped beam → then completes the still-open
   // Stripe session) would otherwise leave a Stripe payment_intent on
   // an order labelled beam — and the admin refund action dispatches on
   // providerName, guaranteeing a wrong-provider 4xx.
-  if ((order.providerName ?? "stripe") !== "stripe") {
+  // 0059: only for the capture that actually paid the order — a second
+  // payment recorded as unapplied must not relabel it.
+  if (
+    (order.providerName ?? "stripe") !== "stripe" &&
+    (paid.justPaid || paid.providerChargeId === verified.providerChargeId)
+  ) {
     await db
       .update(shopOrders)
       .set({ providerName: "stripe", updatedAt: new Date().toISOString() })
@@ -284,22 +397,40 @@ export const POST: RequestHandler = async ({
   // flag so Stripe retries never re-send. Both best-effort — a Resend
   // or LINE hiccup must never fail the webhook.
   if (paid.justPaid) {
-    sendOrderReceipt(env, paid).catch(() => {
-      /* email module already logs failures */
-    });
-    void (async () => {
-      const settings = await locals.content.getSettings().catch(() => null);
-      await notifyNewOrder(env, paid, {
-        notifyEmail: settings?.shopNotifyEmail ?? null,
-      });
-    })().catch(() => {
-      /* notify module already logs failures */
-    });
+    background(
+      platform,
+      sendOrderReceipt(env, paid).catch(() => {
+        /* email module already logs failures */
+      }),
+    );
+    // Consent-gated server-side conversions, off the webhook's path.
+    background(platform, flushConversions(env, { orderId: paid.id }));
+    background(
+      platform,
+      (async () => {
+        const settings = await locals.content.getSettings().catch(() => null);
+        await notifyNewOrder(env, paid, {
+          notifyEmail: settings?.shopNotifyEmail ?? null,
+        });
+      })().catch(() => {
+        /* notify module already logs failures */
+      }),
+    );
   }
-  // Purchase analytics. The Beam route joins the funnel through the
+  // Money on an order that is no longer payable (expired / cancelled):
+  // markPaid ignored it — say so loudly, like the Beam settle path.
+  if (!paid.justPaid && paid.status !== "paid") {
+    console.error(
+      `[shop.webhook] PAYMENT ON ${paid.status.toUpperCase()} ORDER ${paid.orderNumber}: Stripe reports it paid — refund or reinstate it`,
+    );
+  }
+  // Purchase analytics — winner-only, like Beam: Stripe redelivers
+  // events (any non-2xx or timeout), and every redelivery used to record
+  // another purchase. The Beam route joins the funnel through the
   // ordered cart's session id; card checkouts route through the same
   // storefront, so reuse would be identical — kept simpler here (order
   // id as session fallback) until funnel reports need the join.
+  if (!paid.justPaid) return json({ ok: true, orderStatus: "succeeded" });
   await track(
     env.DB,
     "purchase",

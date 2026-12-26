@@ -29,7 +29,7 @@
 	</header>
 
 	<div class="prose prose-lg max-w-none">
-		<!-- eslint-disable-next-line svelte/no-at-html-tags -- trusted: server-rendered markdown from CMS -->
+		<!-- eslint-disable-next-line svelte/no-at-html-tags -- server-rendered by renderMarkdown ($lib/markdown), which reduces raw HTML to an allowlist -->
 		{@html data.htmlContent}
 	</div>
 

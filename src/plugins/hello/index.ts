@@ -9,10 +9,14 @@
  * - Uses audit action "hello.pinged" (open string, works via 1a widening)
  *
  * Copy this folder to bootstrap a new plugin.
+ *
+ * Opt-in (`optional: true`): a fresh install does not show it. Enable
+ * it in Settings → Features to try the plugin runtime.
  */
-import { CircleHelp } from "lucide-svelte";
+import { CircleHelp } from "@lucide/svelte";
 import { defineKhaopadPlugin } from "$lib/plugins/types";
 import { registerNavGroup } from "$lib/components/admin/sidebar-nav";
+import * as m from "$lib/paraglide/messages";
 import { registerWebhookEvent } from "$lib/plugins/webhook-events";
 
 // Module-load registration: side effects run when this file is imported
@@ -23,7 +27,7 @@ registerWebhookEvent("hello.pinged");
 
 registerNavGroup({
   id: "hello",
-  title: () => "Plugins",
+  title: m.admin_nav_group_plugins,
   items: [
     {
       href: "/admin/hello",
@@ -39,6 +43,8 @@ export default defineKhaopadPlugin({
   name: "Hello",
   version: "0.1.0",
   description: "Reference plugin — sends pings, tests the runtime",
+  // Off by default: a demo page has no place in a real admin's nav.
+  optional: true,
   // No onInit needed — registration happens at module load above.
   // The optional onInit hook remains for plugins that need per-cold-start
   // work (e.g. warming a cache, seeding data conditionally).

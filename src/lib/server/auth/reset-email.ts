@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Admin password-reset email.
  *
@@ -172,7 +173,7 @@ export async function sendResetPasswordEmail(
     // eslint-disable-next-line no-console
     console.warn(
       "[auth.reset] Reset email failed:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return false;
   }

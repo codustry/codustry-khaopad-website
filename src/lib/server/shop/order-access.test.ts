@@ -12,6 +12,7 @@ import {
   browserPlacedOrder,
   canViewOrder,
   grantOrderAccess,
+  payLinkOffered,
 } from "./order-access";
 
 const SECRET = "test-secret-at-least-32-characters-long";
@@ -150,9 +151,12 @@ describe("routes that look an order up by number", () => {
   const read = (p: string) =>
     readFileSync(new URL(`../../../routes/${p}`, import.meta.url), "utf8");
 
-  it("the order page load and return action both check access", () => {
+  it("the order page load and every action check access", () => {
     const src = read("(www)/[locale]/order/[orderNumber]/+page.server.ts");
-    expect(src.match(/canViewOrder\(/g)).toHaveLength(2);
+    // load, requestReturn, uploadSlip (PR 6): one check per lookup.
+    const lookups = src.match(/getOrderByNumber\(/g) ?? [];
+    expect(lookups).toHaveLength(3);
+    expect(src.match(/canViewOrder\(/g)).toHaveLength(lookups.length);
     // The old shape: signed-in → no email filter, anonymous → optional one.
     expect(src).not.toMatch(/locals\.user \? undefined/);
   });
@@ -165,5 +169,31 @@ describe("routes that look an order up by number", () => {
   it("checkout/start grants the placing browser access", () => {
     const src = read("api/shop/checkout/start/+server.ts");
     expect(src).toMatch(/grantOrderAccess\(cookies, env\.BETTER_AUTH_SECRET/);
+  });
+});
+
+describe("payLinkOffered", () => {
+  it("offers a pay link for a pending online order", () => {
+    expect(
+      payLinkOffered({ financialStatus: "pending", providerName: "beam" }),
+    ).toBe(true);
+    expect(
+      payLinkOffered({
+        financialStatus: "pending",
+        providerName: "promptpay_direct",
+      }),
+    ).toBe(true);
+  });
+
+  it("never for cash on delivery: the courier collects, the page has nothing to pay", () => {
+    expect(
+      payLinkOffered({ financialStatus: "pending", providerName: "cod" }),
+    ).toBe(false);
+  });
+
+  it("never once paid", () => {
+    expect(
+      payLinkOffered({ financialStatus: "paid", providerName: "beam" }),
+    ).toBe(false);
   });
 });

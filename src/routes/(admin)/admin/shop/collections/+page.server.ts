@@ -40,9 +40,7 @@ export const actions: Actions = {
     const titleTh = String(form.get("titleTh") ?? "").trim();
     const slug = String(form.get("slug") ?? "").trim();
     const status = String(form.get("status") ?? "draft") as
-      | "draft"
-      | "active"
-      | "archived";
+      "draft" | "active" | "archived";
     const productIds = form.getAll("productIds").map(String).filter(Boolean);
 
     const env = platform?.env;

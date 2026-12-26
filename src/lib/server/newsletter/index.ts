@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Newsletter helpers (v2.0b). Everything here is **optional** —
  * the public subscribe form, the CMS subscribers page, and the
@@ -28,8 +29,10 @@ export interface NewsletterConfig {
    *  domain in this address. */
   senderAddress?: string;
   /** When true and resendKey is empty, public signup goes
-   *  single-opt-in (subscribers immediately confirmed). When false,
-   *  public signup is disabled entirely (404 on the public form). */
+   *  single-opt-in (subscribers immediately confirmed). When false OR
+   *  UNSET, public signup without a provider is refused (503). Absent
+   *  used to mean true, which let anyone add any address as a
+   *  confirmed subscriber on an install that never chose this. */
   allowSingleOptIn?: boolean;
 }
 
@@ -47,7 +50,7 @@ export function readNewsletterConfig(settings: SiteSettings): NewsletterConfig {
     senderAddress:
       (settings["newsletter.senderAddress"] as string | undefined) ?? undefined,
     allowSingleOptIn:
-      (settings["newsletter.allowSingleOptIn"] as boolean | undefined) ?? true,
+      (settings["newsletter.allowSingleOptIn"] as boolean | undefined) ?? false,
   };
 }
 
@@ -98,7 +101,7 @@ export async function sendEmail(
   } catch (err) {
     return {
       ok: false,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: err instanceof Error ? dbErrorMessage(err) : String(err),
     };
   }
 }
@@ -152,8 +155,7 @@ export function buildDigestEmail(args: {
         `• ${a.title}\n  ${args.origin}/${args.locale}/blog/${a.slug}${a.excerpt ? "\n  " + a.excerpt : ""}`,
     )
     .join("\n\n");
-  const unsubLabel =
-    args.locale === "th" ? "ยกเลิกการรับข่าวสาร" : "Unsubscribe";
+  const unsubLabel = args.locale === "th" ? "ยกเลิกการรับข่าวสาร" : "Unsubscribe";
   const html = `<!doctype html><html><body style="font-family: -apple-system, sans-serif; line-height: 1.5; max-width: 560px; margin: 2em auto; padding: 0 1em">
     <h2 style="margin: 0 0 1em">${escapeHtml(args.siteName)}</h2>
     <ul style="list-style: none; padding: 0; margin: 0">${itemsHtml}</ul>

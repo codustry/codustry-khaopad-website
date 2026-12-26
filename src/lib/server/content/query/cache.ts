@@ -46,7 +46,7 @@ export interface CacheDeps {
  * Stable stringify — key order must not change the hash, or two
  * identical queries written in different orders would miss each other.
  */
-function stableStringify(value: unknown): string {
+export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) {
     return `[${value.map(stableStringify).join(",")}]`;
@@ -58,19 +58,23 @@ function stableStringify(value: unknown): string {
 }
 
 /**
- * FNV-1a. Not cryptographic — this only needs to distribute query
- * shapes across key space, and a collision costs a wrong cache hit for
- * one query shape, which the generation counter will clear anyway.
- * Kept in-process because SubtleCrypto is async and this sits on the
- * hot read path.
+ * SHA-256, hex. The query shape is caller-controlled, so the digest has
+ * to be collision-resistant: with a 32-bit hash (FNV-1a, used before)
+ * one API-key holder could search out a query whose key collided with a
+ * popular one and plant their own result set under it for every other
+ * consumer until the TTL ran out. The one await is cheap next to the KV
+ * round trip it guards.
  */
-function hash(input: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
+export async function hashKey(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(input),
+  );
+  let hex = "";
+  for (const b of new Uint8Array(digest)) {
+    hex += b.toString(16).padStart(2, "0");
   }
-  return h.toString(36);
+  return hex;
 }
 
 export class QueryCache {
@@ -103,7 +107,9 @@ export class QueryCache {
   ): Promise<string> {
     const gen = await this.generations(collections);
     const shape = stableStringify({ collection, query });
-    return `${PAYLOAD_PREFIX}${collection}:${hash(gen)}:${hash(shape)}`;
+    // One digest over both parts; the NUL separator can't appear in
+    // either (JSON escapes it), so the boundary is unambiguous.
+    return `${PAYLOAD_PREFIX}${collection}:${await hashKey(`${gen}\u0000${shape}`)}`;
   }
 
   async get(
@@ -200,7 +206,7 @@ export function collectionsTouched(
       const target = resolveRelationTarget(collection, name);
       if (!target) continue;
       seen.add(target);
-      if (spec && typeof spec === "object" && spec.populate) {
+      if (spec && typeof spec === "object" && Object.hasOwn(spec, "populate")) {
         walk(target, spec.populate, depth + 1);
       }
     }

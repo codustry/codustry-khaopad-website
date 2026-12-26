@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Tonbab commerce sync — inbound half (#160 Phase E-1).
  *
@@ -35,6 +36,7 @@ import { deductVariantOnHand } from "$plugins/shop/inventory";
 import { shopProductVariants } from "$plugins/shop/schema";
 import { ShopValidationError } from "$plugins/shop/service";
 import { syncLog } from "./schema";
+import { verifySignatureV2 } from "$lib/server/webhooks/signature";
 
 export const TONBAB_SOURCE = "tonbab";
 export const TONBAB_SYNC_ACTOR = "tonbab-sync";
@@ -115,8 +117,7 @@ function timingSafeEqual(a: string, b: string): boolean {
 }
 
 export type TonbabVerifyResult =
-  | { ok: true }
-  | { ok: false; code: "MISSING_SIGNATURE" | "INVALID_SIGNATURE" };
+  { ok: true } | { ok: false; code: "MISSING_SIGNATURE" | "INVALID_SIGNATURE" };
 
 /**
  * Verify `X-Tonbab-Signature` against the raw request body. Strips a
@@ -136,6 +137,95 @@ export async function verifyTonbabSignature(
     return { ok: false, code: "INVALID_SIGNATURE" };
   }
   return { ok: true };
+}
+
+export type TonbabRequestVerifyResult =
+  | { ok: true; scheme: "v2" | "v1" }
+  | {
+      ok: false;
+      code:
+        | "MISSING_SIGNATURE"
+        | "MALFORMED_SIGNATURE"
+        | "STALE_SIGNATURE"
+        | "INVALID_SIGNATURE"
+        | "SIGNATURE_V2_REQUIRED";
+    };
+
+/** Header carrying the timestamped v2 signature (see webhooks/signature.ts). */
+export const TONBAB_SIGNATURE_V2_HEADER = "tonbab-signature";
+/** Legacy header: base64 HMAC of the body alone, no timestamp. */
+export const TONBAB_SIGNATURE_V1_HEADER = "x-tonbab-signature";
+
+/**
+ * Secrets the endpoint may verify with.
+ *
+ * - `inbound`: TONBAB_INBOUND_SECRET, minted by Khao Pad at pairing and
+ *   used only for v2 (key = its UTF-8 bytes).
+ * - `legacy`: TONBAB_WEBHOOK_SECRET, the older Tonbab-minted base64
+ *   secret. It verifies legacy v1 requests and, while no inbound secret
+ *   exists, v2 requests too (its raw string as the key, as for any v2
+ *   secret), so a sender can switch to v2 before re-pairing.
+ *
+ * Once only an inbound secret is stored, legacy v1 is refused outright.
+ */
+export type TonbabSecrets = { inbound?: string | null; legacy?: string | null };
+
+let legacyWarned = false;
+
+/** Test hook: reset the once-per-isolate legacy warning. */
+export function resetTonbabLegacyWarning(): void {
+  legacyWarned = false;
+}
+
+/**
+ * Verify an inbound /api/sync/tonbab request.
+ *
+ * Prefers `Tonbab-Signature` (v2: `t=<unix>,v1=<hex HMAC(secret,
+ * "<t>.<body>")>`, 5-minute window). When that header is present it is
+ * authoritative: a bad or stale v2 signature is rejected even if a legacy
+ * header also matches, so a replayed request cannot fall back to the
+ * weaker scheme.
+ *
+ * Without it, the legacy `X-Tonbab-Signature` is accepted only while the
+ * legacy secret is stored, with a once-per-isolate deprecation warning.
+ * Legacy signatures carry no timestamp, so they can be replayed; the
+ * endpoint's idempotency on (source, external id) limits the damage.
+ */
+export async function verifyTonbabRequest(
+  secrets: TonbabSecrets,
+  rawBody: string,
+  headers: Headers,
+  options: { now?: number; toleranceSeconds?: number } = {},
+): Promise<TonbabRequestVerifyResult> {
+  const v2 = headers.get(TONBAB_SIGNATURE_V2_HEADER);
+  if (v2 !== null) {
+    const key = secrets.inbound || secrets.legacy;
+    if (!key) return { ok: false, code: "INVALID_SIGNATURE" };
+    const r = await verifySignatureV2(key, rawBody, v2, options);
+    return r.ok ? { ok: true, scheme: "v2" } : { ok: false, code: r.code };
+  }
+  const legacyHeader = headers.get(TONBAB_SIGNATURE_V1_HEADER);
+  if (!secrets.legacy) {
+    return {
+      ok: false,
+      code: legacyHeader ? "SIGNATURE_V2_REQUIRED" : "MISSING_SIGNATURE",
+    };
+  }
+  const legacy = await verifyTonbabSignature(
+    secrets.legacy,
+    rawBody,
+    legacyHeader,
+  );
+  if (!legacy.ok) return legacy;
+  if (!legacyWarned) {
+    legacyWarned = true;
+    // eslint-disable-next-line no-console
+    console.warn(
+      "[sync.tonbab] accepted a legacy X-Tonbab-Signature (no timestamp). " +
+        "Move the sender to the timestamped Tonbab-Signature header.",
+    );
+  }
+  return { ok: true, scheme: "v1" };
 }
 
 // ─── Payload types + shape validation ───────────────────────
@@ -296,7 +386,7 @@ async function writeSyncLog(
     // eslint-disable-next-line no-console
     console.error(
       `[sync.tonbab] sync_log write failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
 }
@@ -439,7 +529,7 @@ async function processUpsert(
         // eslint-disable-next-line no-console
         console.error(
           `[sync.tonbab] on-hand deduction failed for SKU ${item.sku}:`,
-          err instanceof Error ? err.message : err,
+          err instanceof Error ? dbErrorMessage(err) : err,
         );
       }
     }
@@ -672,7 +762,7 @@ export async function processTonbabSync(
           (order as { externalId?: string | null }).externalId ?? null,
         action: String((order as { action?: unknown }).action ?? "?"),
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: err instanceof Error ? dbErrorMessage(err) : String(err),
       };
     }
     results.push(result);

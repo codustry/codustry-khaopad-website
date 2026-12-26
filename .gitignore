@@ -43,3 +43,6 @@ graphify-out/
 
 # Generated demo seed SQL (build output, not a migration)
 .seed/
+
+# Paraglide 3 compiler cache
+project.inlang/cache/

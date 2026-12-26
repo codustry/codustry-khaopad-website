@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { logAudit } from "$lib/server/audit";
 import { canManageSecrets } from "$lib/server/auth/permissions";
@@ -100,7 +101,10 @@ export const actions: Actions = {
       await setSecret(env, key, value.trim(), locals.user!.id);
     } catch (err) {
       return fail(500, {
-        error: err instanceof Error ? err.message : "Failed to store secret.",
+        error:
+          err instanceof Error
+            ? dbErrorMessage(err)
+            : "Failed to store secret.",
       });
     }
 

@@ -18,45 +18,23 @@
  *   pnpm tsx scripts/seed-registry-demo.ts --remote
  *   pnpm tsx scripts/seed-registry-demo.ts --file ./my.json
  *
- * The JSON shape is documented in `fixtures/registry-demo.json`.
+ * The JSON shape is documented in `fixtures/registry-demo.json`. The
+ * fixture is validated before anything is written (missing or duplicate
+ * keys, ids that would collide, duplicate slugs, unknown collections or
+ * relation targets), and the summary reports rows counted in the
+ * database afterwards, not the length of the input. See
+ * `src/lib/server/seed/registry-fixture.ts`.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-interface FixtureField {
-  apiId: string;
-  type: string;
-  required?: boolean;
-  localized?: boolean;
-  unique?: boolean;
-  promoted?: boolean;
-  config?: unknown;
-}
-
-interface FixtureCollection {
-  apiId: string;
-  kind?: "collection" | "single" | "component";
-  localized?: boolean;
-  fields: FixtureField[];
-}
-
-interface FixtureEntry {
-  /** Local key used to wire relations within the fixture. */
-  key: string;
-  collection: string;
-  slug?: string;
-  status?: "draft" | "published";
-  data?: Record<string, unknown>;
-  localizations?: Record<string, Record<string, unknown>>;
-  /** Values are fixture `key`s, resolved to real entry ids on insert. */
-  relations?: Record<string, string[]>;
-}
-
-interface Fixture {
-  collections: FixtureCollection[];
-  entries: FixtureEntry[];
-}
+import {
+  countRowsSql,
+  parseCountOutput,
+  seedId as idFor,
+  validateFixture,
+} from "../src/lib/server/seed/registry-fixture";
 
 const args = process.argv.slice(2);
 const remote = args.includes("--remote");
@@ -68,7 +46,15 @@ const fixturePath = resolve(
 );
 const dbName = process.env.D1_DB_NAME ?? "khaopad-db";
 
-const fixture: Fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
+const validation = validateFixture(
+  JSON.parse(readFileSync(fixturePath, "utf8")),
+);
+if (!validation.ok) {
+  console.error(`Fixture ${fixturePath} is invalid; nothing was written:`);
+  for (const error of validation.errors) console.error(`  - ${error}`);
+  process.exit(1);
+}
+const fixture = validation.fixture;
 
 /**
  * Run SQL through wrangler.
@@ -81,8 +67,8 @@ const fixture: Fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
  * Uses execFileSync with an argument array, never a shell string, so
  * fixture content cannot be interpreted as shell syntax.
  */
-function exec(sql: string): void {
-  execFileSync(
+function exec(sql: string, json = false): string {
+  return execFileSync(
     "npx",
     [
       "wrangler",
@@ -92,8 +78,20 @@ function exec(sql: string): void {
       remote ? "--remote" : "--local",
       "--command",
       sql,
+      ...(json ? ["--json"] : []),
     ],
-    { stdio: ["ignore", "pipe", "inherit"] },
+    { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" },
+  );
+}
+
+/** Count how many of `ids` exist in `table`. */
+function countRows(
+  table: "entries" | "entry_relations",
+  ids: readonly string[],
+): number {
+  return countRowsSql(table, ids).reduce(
+    (sum, sql) => sum + parseCountOutput(exec(sql, true)),
+    0,
   );
 }
 
@@ -103,11 +101,6 @@ function lit(value: unknown): string {
   if (typeof value === "number") return String(value);
   if (typeof value === "boolean") return value ? "1" : "0";
   return `'${String(value).replace(/'/g, "''")}'`;
-}
-
-/** Deterministic ids so re-running the seed is idempotent. */
-function idFor(kind: string, key: string): string {
-  return `seed_${kind}_${key}`.replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 60);
 }
 
 const NOW = "2026-07-30T00:00:00.000Z";
@@ -143,15 +136,11 @@ for (const collection of fixture.collections) {
   );
 }
 
-// ── Entries. Two passes: rows first, then edges, so a relation can
-// point at an entry defined later in the fixture.
-const entryIds = new Map<string, string>();
+// ── Entries. Rows first, then edges, so a relation can point at an
+// entry defined later in the fixture. Keys and ids were resolved (and
+// checked for collisions) by validateFixture.
 for (const entry of fixture.entries) {
-  entryIds.set(entry.key, idFor("ent", entry.key));
-}
-
-for (const entry of fixture.entries) {
-  const id = entryIds.get(entry.key)!;
+  const id = entry.id;
   const cid = idFor("col", entry.collection);
   const status = entry.status ?? "published";
   exec(
@@ -172,28 +161,13 @@ for (const entry of fixture.entries) {
   }
 }
 
-let edgeCount = 0;
-for (const entry of fixture.entries) {
-  const id = entryIds.get(entry.key)!;
-  for (const [fieldApiId, targetKeys] of Object.entries(
-    entry.relations ?? {},
-  )) {
-    targetKeys.forEach((targetKey, position) => {
-      const targetId = entryIds.get(targetKey);
-      if (!targetId) {
-        throw new Error(
-          `Entry "${entry.key}" relation "${fieldApiId}" references unknown key "${targetKey}"`,
-        );
-      }
-      exec(
-        `INSERT OR REPLACE INTO entry_relations
-           (id, entry_id, field_api_id, target_entry_id, position, created_at)
-         VALUES (${lit(`${id}_${fieldApiId}_${position}`)}, ${lit(id)},
-                 ${lit(fieldApiId)}, ${lit(targetId)}, ${position}, ${lit(NOW)})`,
-      );
-      edgeCount++;
-    });
-  }
+for (const edge of fixture.edges) {
+  exec(
+    `INSERT OR REPLACE INTO entry_relations
+       (id, entry_id, field_api_id, target_entry_id, position, created_at)
+     VALUES (${lit(edge.id)}, ${lit(edge.entryId)},
+             ${lit(edge.fieldApiId)}, ${lit(edge.targetId)}, ${edge.position}, ${lit(NOW)})`,
+  );
 }
 
 // ── Promotions
@@ -254,9 +228,33 @@ for (const collection of fixture.collections) {
   }
 }
 
+// ── Verify. Count what is actually in the database rather than echoing
+// the size of the input, so the summary cannot claim rows that a
+// constraint (or a REPLACE) quietly dropped.
+const entryRows = countRows(
+  "entries",
+  fixture.entries.map((e) => e.id),
+);
+const edgeRows = countRows(
+  "entry_relations",
+  fixture.edges.map((e) => e.id),
+);
+
 console.log(
-  `  ${fixture.entries.length} entries, ${edgeCount} relation edges, ` +
-    `${promotedCount} promoted columns\n` +
-    `Done. Try:\n` +
+  `  ${entryRows} entries, ${edgeRows} relation edges, ` +
+    `${promotedCount} promoted columns (counted in the database)`,
+);
+
+if (entryRows !== fixture.entries.length || edgeRows !== fixture.edges.length) {
+  console.error(
+    `Mismatch: the fixture has ${fixture.entries.length} entries and ` +
+      `${fixture.edges.length} relation edges, but the database holds ` +
+      `${entryRows} and ${edgeRows} of them.`,
+  );
+  process.exit(1);
+}
+
+console.log(
+  `Done. Try:\n` +
     `  GET /api/public/entries/${fixture.collections[0]?.apiId}?populate=*&locale=en`,
 );

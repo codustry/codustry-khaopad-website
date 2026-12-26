@@ -1,0 +1,31 @@
+# Weekly dependency and GitHub Actions updates.
+#
+# Minor and patch bumps are grouped into one PR per ecosystem so they are
+# reviewed (and CI-tested) together; major bumps arrive as separate PRs.
+# Security updates are not limited by this schedule: enable "Dependabot
+# security updates" under Settings → Code security to get them at once.
+version: 2
+updates:
+  - package-ecosystem: npm # also handles pnpm-lock.yaml
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Vite is pinned to ~5.4 on purpose (see CLAUDE.md, "Tech stack"):
+      # Vite 6 breaks the SvelteKit production build here. Unpin by hand.
+      - dependency-name: vite
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  # Workflows pin actions to full commit SHAs; this keeps the SHAs and
+  # their `# vX.Y.Z` comments current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]

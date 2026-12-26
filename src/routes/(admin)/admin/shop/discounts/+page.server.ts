@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * /admin/shop/discounts — discount code CRUD.
  *
@@ -19,6 +20,10 @@ import {
   shopDiscountRedemptions,
 } from "$plugins/shop/schema-discount";
 import { parseBahtToSatang } from "$plugins/shop/money";
+import { nanoid } from "nanoid";
+import { upsertPromotion } from "$lib/server/admin-api/discounts";
+import { AdminApiError } from "$lib/server/admin-api/errors";
+import { buildPromotionBody } from "$lib/server/shop/promotion-form";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, platform }) => {
@@ -42,12 +47,31 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
     .all();
   const countByDiscount = new Map(counts.map((c) => [c.discountId, c.total]));
 
+  const collections =
+    (
+      await env.DB.prepare(
+        `SELECT c.slug, COALESCE(l.title, c.slug) AS title FROM shop_collections c
+       LEFT JOIN shop_collection_localizations l ON l.collection_id = c.id AND l.locale = 'en'
+       WHERE c.status = 'active' ORDER BY title`,
+      ).all<{ slug: string; title: string }>()
+    ).results ?? [];
+
   return {
+    collections,
     codes: codes.map((c) => ({
       id: c.id,
       code: c.code,
       method: c.method,
       kind: c.kind,
+      // Promotions v2 (engine_version 2): its own type and title, who
+      // manages it, and whether it's paused on this site only.
+      engineVersion: c.engineVersion,
+      type: c.type,
+      title: c.title,
+      source: c.source,
+      status: c.status,
+      pausedLocally: Boolean(c.pausedLocally),
+      codeSetKind: c.codeSetKind,
       valueSatang: c.valueSatang,
       valuePercent: c.valuePercent,
       maxRedemptions: c.maxRedemptions,
@@ -63,6 +87,51 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 };
 
 export const actions: Actions = {
+  /**
+   * Promotions v2: product discounts, buy X get Y, gifts, spend tiers and
+   * personal-code sets. The form becomes a contract body and goes
+   * through the same validation and writer as a promotion pushed by a
+   * connector (source `admin`).
+   */
+  createPromotion: async ({ request, locals, platform }) => {
+    if (!locals.user) throw redirect(302, "/admin/login");
+    if (!hasRole(locals.user, "admin"))
+      return fail(403, { error: "Forbidden" });
+    const env = platform?.env;
+    if (!env) return fail(503, { error: "Platform not ready" });
+    const built = buildPromotionBody(await request.formData());
+    if (!built.ok) return fail(400, { error: built.error });
+    try {
+      const res = await upsertPromotion(
+        env.DB,
+        { source: "admin" },
+        `loc_${nanoid(12)}`,
+        built.body,
+      );
+      const id = res.body.id as string;
+      await logAudit(env.DB, locals.user.id, "discount.created", id, {
+        type: built.body.type,
+        method: built.body.method,
+      });
+      throw redirect(303, `/admin/shop/discounts/${id}`);
+    } catch (err) {
+      if (err instanceof AdminApiError) {
+        const details = err.details as {
+          errors?: string[];
+          features?: { feature: string; sku?: string }[];
+        } | null;
+        const why =
+          details?.errors?.join("; ") ??
+          details?.features
+            ?.map((f) => (f.sku ? `${f.feature} (${f.sku})` : f.feature))
+            .join(", ") ??
+          err.message;
+        return fail(400, { error: why });
+      }
+      throw err;
+    }
+  },
+
   create: async ({ request, locals, platform }) => {
     if (!locals.user) throw redirect(302, "/admin/login");
     if (!hasRole(locals.user, "admin")) {
@@ -77,9 +146,7 @@ export const actions: Actions = {
     // qualifying checkout; best-of arbitration in checkout/start).
     const method = String(fd.get("method") ?? "code") as "code" | "automatic";
     const kind = String(fd.get("kind") ?? "") as
-      | "fixed_satang"
-      | "percent"
-      | "free_shipping";
+      "fixed_satang" | "percent" | "free_shipping";
     const valueBaht = String(fd.get("value_baht") ?? "").trim();
     const valuePercent = Number(String(fd.get("value_percent") ?? "").trim());
     const maxRedemptions = Number(
@@ -161,7 +228,7 @@ export const actions: Actions = {
       };
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to create",
+        error: err instanceof Error ? dbErrorMessage(err) : "Failed to create",
       });
     }
   },

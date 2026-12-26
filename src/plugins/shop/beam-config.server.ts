@@ -34,6 +34,15 @@ import {
 import { BeamPaymentProvider } from "./beam";
 import { StripePaymentProvider } from "./stripe";
 import { getPaymentProvider, type PaymentProvider } from "./payment";
+import {
+  MANUAL_PROVIDER,
+  ManualPaymentProvider,
+  PROMPTPAY_DIRECT,
+  PromptpayDirectProvider,
+  promptpayDirectProblem,
+} from "./promptpay-direct";
+import { readPromptpayDirectSettings } from "./promptpay-direct.server";
+import { COD_METHOD, COD_PROVIDER, CodPaymentProvider } from "./cod";
 
 type BeamEnv = Record<string, unknown> & {
   DB: D1Database;
@@ -115,6 +124,15 @@ export async function resolveProviderForRequest(
   if (registered) return registered;
   if (name === "beam") return resolveBeamProvider(env);
   if (name === "stripe") return resolveStripeProvider(env);
+  // Offline rails: always resolvable so refunds of existing orders work
+  // even after the method is switched off (they never move money).
+  if (name === PROMPTPAY_DIRECT) {
+    return new PromptpayDirectProvider(
+      await readPromptpayDirectSettings(env.DB),
+    );
+  }
+  if (name === MANUAL_PROVIDER) return new ManualPaymentProvider();
+  if (name === COD_PROVIDER) return new CodPaymentProvider();
   return null;
 }
 
@@ -134,6 +152,18 @@ export async function resolveProviderForMethod(
   env: BeamEnv,
   method: string | undefined,
 ): Promise<PaymentProvider | null> {
+  // Direct PromptPay only when the owner switched it on with a valid ID
+  // and account name; never a silent fallback to a gateway (the buyer
+  // chose a bank transfer, not a card page).
+  // Cash on delivery is chosen at checkout/start (the fee is part of the
+  // total); /pay only re-confirms a COD order. Never a gateway.
+  if (method === COD_METHOD) return new CodPaymentProvider();
+  if (method === PROMPTPAY_DIRECT) {
+    const settings = await readPromptpayDirectSettings(env.DB);
+    return promptpayDirectProblem(settings)
+      ? null
+      : new PromptpayDirectProvider(settings);
+  }
   if (method === "card") {
     const stripe = await resolveProviderForRequest(env, "stripe");
     if (stripe) return stripe;

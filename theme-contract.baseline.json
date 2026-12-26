@@ -1,5 +1,5 @@
 {
-  "contractVersion": "1.0.0",
+  "contractVersion": "1.3.0",
   "chromeSlots": ["footer", "header", "home"],
   "siteHeaderProps": [
     "alternateHref",
@@ -12,6 +12,16 @@
   ],
   "siteFooterProps": ["footerNav", "locale"],
   "homePageProps": ["data"],
+  "homeLoaderContext": ["cookies", "locale", "locals", "platform", "url"],
+  "sitemapSourceContext": ["locale", "locals", "origin", "platform"],
+  "sitemapSourceEntry": [
+    "alternates",
+    "changefreq",
+    "lastmod",
+    "path",
+    "priority"
+  ],
+  "homeSeoOverrideKey": ["seoOverrides"],
   "checkoutSlots": ["afterAddress", "beforeContact", "beforePayment"],
   "checkoutSlotProps": [
     "contribute",

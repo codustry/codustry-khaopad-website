@@ -1,27 +1,30 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
- * Abandoned-cart recovery email.
+ * Abandoned-checkout recovery email.
  *
- * Sent by the sweep cron on carts that have been inactive for 24h
- * with at least one item + a captured email address (customer got
- * to checkout, entered email, then didn't complete). Email includes
- * a resume link that carries the cart's session id in a signed query
- * param so the customer's cart is restored on click.
+ * OFF by default — set SHOP_ABANDONED_CART_EMAILS=on to enable. It is a
+ * marketing-adjacent mail to an address captured at checkout, so the
+ * operator opts in (and owns the consent wording on the checkout form).
  *
- * v3.5 MVP: 24h reminder only. #60 spec calls for 24h + 72h; the 72h
- * escalation is a small follow-up (same email module, different
- * copy + template). Deferred until the 24h email proves out.
+ * Sent by the sweep cron for checkouts that lapsed unpaid (see
+ * CartService.listCartsForRecoveryEmail). The "Continue checkout" link
+ * carries a restore TOKEN, never the cart's session id: an HMAC over
+ * (cart id, expiry) keyed by BETTER_AUTH_SECRET, valid for
+ * RESTORE_TOKEN_TTL_MS and single-use (CartService.restoreRecoveredCart
+ * retires the source cart on first use). Following it opens the cart
+ * page, which only OFFERS the restore: the items are copied into the
+ * visitor's own cart when they press the button (a POST), so a mail
+ * scanner that prefetches the link cannot use the token up. It grants no
+ * access to the old cart, its session or any order.
  *
- * Every cart is emailed AT MOST ONCE — we record `abandonedEmailSentAt`
- * on the cart to prevent re-sending on subsequent cron ticks. Falls
- * back gracefully when Resend isn't configured (silent no-op, matches
- * the order-receipt pattern).
+ * Every cart is emailed AT MOST ONCE — `recoveryEmailSentAt` is stamped
+ * before sending. Silent no-op when Resend isn't configured.
  */
 import type { ShopCartItemWithContext } from "./schema-cart";
 import { formatSatang, type Satang } from "./money";
 
 export type AbandonedCartInput = {
   cartId: string;
-  sessionId: string;
   email: string;
   items: ShopCartItemWithContext[];
   subtotalSatang: number;
@@ -31,7 +34,74 @@ export type ResendAbandonedEnv = {
   RESEND_API_KEY?: string;
   RESEND_FROM?: string;
   PUBLIC_SITE_URL?: string;
+  BETTER_AUTH_SECRET?: string;
+  SHOP_ABANDONED_CART_EMAILS?: string;
 };
+
+/** Recovery mail is opt-in: SHOP_ABANDONED_CART_EMAILS=on. */
+export function abandonedCartEmailsEnabled(env: {
+  SHOP_ABANDONED_CART_EMAILS?: string;
+}): boolean {
+  const v = (env.SHOP_ABANDONED_CART_EMAILS ?? "").trim().toLowerCase();
+  return v === "on" || v === "true" || v === "1";
+}
+
+/** How long a restore link stays valid. */
+export const RESTORE_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function restoreMac(
+  secret: string,
+  cartId: string,
+  expiresAt: number,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`cart-restore:${cartId}:${expiresAt}`),
+  );
+  return btoa(String.fromCharCode(...new Uint8Array(mac)))
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+/** `<cartId>.<expiresAtMs>.<mac>` — what the recovery link carries. */
+export async function signRestoreToken(
+  secret: string,
+  cartId: string,
+  now: number = Date.now(),
+): Promise<string> {
+  const expiresAt = now + RESTORE_TOKEN_TTL_MS;
+  return `${cartId}.${expiresAt}.${await restoreMac(secret, cartId, expiresAt)}`;
+}
+
+/** The cart id a valid, unexpired token names; null otherwise. */
+export async function verifyRestoreToken(
+  secret: string | undefined,
+  token: string | null | undefined,
+  now: number = Date.now(),
+): Promise<string | null> {
+  if (!secret || !token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [cartId, expRaw, mac] = parts;
+  const expiresAt = Number(expRaw);
+  if (!cartId || !Number.isFinite(expiresAt) || expiresAt < now) return null;
+  const expected = await restoreMac(secret, cartId, expiresAt);
+  if (expected.length !== mac.length) return null;
+  let diff = 0;
+  for (let i = 0; i < mac.length; i++) {
+    diff |= mac.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  return diff === 0 ? cartId : null;
+}
 
 function escape(s: string): string {
   return s
@@ -41,20 +111,17 @@ function escape(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function buildResumeUrl(siteUrl: string, sessionId: string): string {
-  // The cart cookie is HttpOnly, so we can't restore it from a link
-  // click alone. Instead, we take the visitor to /cart with a
-  // ?restore=<sessionId> hint that the server's cart page reads to
-  // re-cookie the session before rendering. Implementation of the
-  // restore-hint reader is a small follow-up on the /cart route —
-  // for MVP the link points at /cart directly and shows a note if
-  // the browser has no cart cookie (visitor may need to sign in).
-  const url = new URL("/cart", siteUrl || "https://example.com");
-  url.searchParams.set("restore", sessionId);
+function buildResumeUrl(siteUrl: string, token: string): string {
+  const url = new URL("/en/cart", siteUrl || "https://example.com");
+  url.searchParams.set("restore", token);
   return url.toString();
 }
 
-function buildHtml(input: AbandonedCartInput, siteUrl: string): string {
+function buildHtml(
+  input: AbandonedCartInput,
+  siteUrl: string,
+  token: string,
+): string {
   const itemRows = input.items
     .slice(0, 5) // cap to 5 in the email preview
     .map(
@@ -66,7 +133,7 @@ function buildHtml(input: AbandonedCartInput, siteUrl: string): string {
             <div style="font-size:12px;color:#666;">Qty ${item.quantity}</div>
           </td>
           <td style="padding:8px 0;border-bottom:1px solid #eee;text-align:right;font-variant-numeric:tabular-nums;">
-            ${formatSatang((item.priceSatangAtAdd * item.quantity) as Satang)}
+            ${formatSatang((item.currentPriceSatang * item.quantity) as Satang)}
           </td>
         </tr>`,
     )
@@ -77,7 +144,7 @@ function buildHtml(input: AbandonedCartInput, siteUrl: string): string {
       ? `<p style="font-size:12px;color:#666;margin-top:8px;">+${input.items.length - 5} more items in your cart</p>`
       : "";
 
-  const resumeUrl = buildResumeUrl(siteUrl, input.sessionId);
+  const resumeUrl = buildResumeUrl(siteUrl, token);
 
   return `<!doctype html>
 <html>
@@ -114,10 +181,6 @@ function buildHtml(input: AbandonedCartInput, siteUrl: string): string {
 }
 
 /**
- * Send the recovery email via Resend. Returns true on success, false
- * (with console.warn) on any failure — never throws.
- */
-/**
  * Resolve the Resend key: env first, then the encrypted secrets table.
  * Returns undefined without a DB binding, keeping this usable in tests.
  */
@@ -135,6 +198,11 @@ async function resolveAbandonedResendKey(
   );
 }
 
+/**
+ * Send the recovery email via Resend. Returns true on success, false
+ * (with console.warn) on any failure — never throws. Needs
+ * BETTER_AUTH_SECRET to sign the restore link; without it, no mail.
+ */
 export async function sendAbandonedCartEmail(
   env: ResendAbandonedEnv,
   input: AbandonedCartInput,
@@ -142,10 +210,11 @@ export async function sendAbandonedCartEmail(
   // env-first, then the encrypted managed_secrets table so the key can be
   // set from /admin/settings/secrets. Silent no-op when unset.
   const apiKey = await resolveAbandonedResendKey(env);
-  if (!apiKey || !env.RESEND_FROM) return false;
+  if (!apiKey || !env.RESEND_FROM || !env.BETTER_AUTH_SECRET) return false;
   if (input.items.length === 0) return false;
   const siteUrl = env.PUBLIC_SITE_URL ?? "";
-  const html = buildHtml(input, siteUrl);
+  const token = await signRestoreToken(env.BETTER_AUTH_SECRET, input.cartId);
+  const html = buildHtml(input, siteUrl, token);
   try {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -172,7 +241,7 @@ export async function sendAbandonedCartEmail(
     // eslint-disable-next-line no-console
     console.warn(
       `[shop.abandoned] recovery email for cart ${input.cartId} failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return false;
   }

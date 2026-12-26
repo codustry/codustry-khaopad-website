@@ -144,3 +144,23 @@ export function websiteJsonLd(input: {
   }
   return ld;
 }
+
+/**
+ * `JSON.stringify` for the body of an inline
+ * `<script type="application/ld+json">`.
+ *
+ * The HTML tokenizer ends a script element at `</script` followed by
+ * whitespace, `/` or `>` — not only at the exact `</script>` — and
+ * `<!--` changes how it scans, so matching one spelling is not enough.
+ * Every `<` (and `>` / `&` for good measure) is written as a JSON
+ * unicode escape, which parses back to the same value. U+2028 / U+2029
+ * are escaped too, for consumers that evaluate the JSON as script.
+ */
+export function jsonForScript(value: unknown): string {
+  return (JSON.stringify(value) ?? "null")
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}

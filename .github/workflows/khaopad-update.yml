@@ -1,0 +1,268 @@
+name: Khao Pad update
+
+# One-click update, step 1 ("Prepare"). Dispatched by the admin page
+# /admin/settings/updates through the updater GitHub App, or by hand from
+# the Actions tab. See docs/UPDATING.md.
+#
+#   verify       merge the release tag into khaopad-update/<tag>, then
+#                install, compile messages, svelte-check, vitest, build.
+#                Read-only token, no secrets: dependency code runs here.
+#   push         redo the same merge (no install, no dependency code),
+#                prove it produced the same tree, push the branch and
+#                open or update the pull request.
+#   staging      build that commit and deploy it to the staging Worker.
+#
+# Any conflict or failed check stops the run before anything is pushed;
+# the admin page reads the conflicted files back from the job log.
+#
+# Inputs reach shell steps through `env:` only, never as `${{ }}` inside
+# a script, so a crafted input cannot become shell code.
+
+run-name: Khao Pad update ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Khao Pad release tag (vX.Y.Z)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: khaopad-update
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: codustry/khaopad
+
+jobs:
+  verify:
+    # The engine repo has nothing to update itself from.
+    if: github.repository != 'codustry/khaopad'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+      base_sha: ${{ steps.merge.outputs.base_sha }}
+      branch: ${{ steps.merge.outputs.branch }}
+      branch_sha: ${{ steps.merge.outputs.branch_sha }}
+      tree: ${{ steps.merge.outputs.tree }}
+    steps:
+      - name: Validate tag
+        id: validate
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag must look like v1.2.3."
+            exit 1
+          fi
+          # Must be a published (non-draft, non-prerelease) release.
+          release=$(gh api "repos/${UPSTREAM_REPO}/releases/tags/${TAG}" --jq '[.draft, .prerelease] | @tsv') || {
+            echo "::error::${TAG} is not a release of ${UPSTREAM_REPO}."
+            exit 1
+          }
+          if [[ "$release" != $'false\tfalse' ]]; then
+            echo "::error::${TAG} is a draft or pre-release."
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # Nothing in this job pushes, and dependency install scripts run
+          # below: leave no credential in .git/config for them to find.
+          persist-credentials: false
+
+      # Run the merge script from the default branch, copied out before
+      # the merge rewrites the working tree.
+      - name: Merge release into update branch
+        id: merge
+        env:
+          TAG: ${{ steps.validate.outputs.tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          cp scripts/khaopad-update-merge.sh "$RUNNER_TEMP/merge.sh"
+          bash "$RUNNER_TEMP/merge.sh"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 9
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # Install scripts stay on: better-sqlite3 (integration tests) needs
+      # its native build. This job holds no secrets and a read-only token.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Compile Paraglide messages
+        run: pnpm exec paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide
+
+      - name: Type-check (svelte-check, 0 errors)
+        run: pnpm exec svelte-kit sync && pnpm exec svelte-check --tsconfig ./tsconfig.json --threshold error
+
+      - name: Test (vitest)
+        run: pnpm run test
+
+      - name: Build
+        run: pnpm run build
+
+  push:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      head_sha: ${{ steps.push.outputs.head_sha }}
+      pr_url: ${{ steps.pr.outputs.pr_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # Same script, same inputs, and the remote branch pinned to what the
+      # verify job saw: if anything moved, this fails instead of pushing
+      # code that was never checked. No dependencies are installed here.
+      - name: Re-create the verified merge
+        id: merge
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          BASE_SHA: ${{ needs.verify.outputs.base_sha }}
+          BRANCH_SHA: ${{ needs.verify.outputs.branch_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EXPECTED_TREE: ${{ needs.verify.outputs.tree }}
+        run: |
+          set -euo pipefail
+          cp scripts/khaopad-update-merge.sh "$RUNNER_TEMP/merge.sh"
+          bash "$RUNNER_TEMP/merge.sh"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          if [[ "$tree" != "$EXPECTED_TREE" ]]; then
+            echo "::error::Merge result differs from the verified tree ($tree != $EXPECTED_TREE)."
+            exit 1
+          fi
+
+      - name: Push update branch
+        id: push
+        env:
+          BRANCH: ${{ needs.verify.outputs.branch }}
+        run: |
+          set -euo pipefail
+          # Fast-forward only: never overwrite a developer's push.
+          git push origin "HEAD:refs/heads/${BRANCH}"
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          BRANCH: ${{ needs.verify.outputs.branch }}
+          BASE: ${{ github.event.repository.default_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body_file="$RUNNER_TEMP/pr-body.md"
+          {
+            echo "Updates Khao Pad to [${TAG}](https://github.com/${UPSTREAM_REPO}/releases/tag/${TAG})."
+            echo
+            echo "Prepared by the one-click updater: merge, svelte-check, tests and build passed in [this run](${RUN_URL}), and the branch is deployed to staging."
+            echo
+            echo "Publish from **Admin → Settings → Updates** once staging looks right. Publishing deploys this branch to production and then merges this pull request."
+          } > "$body_file"
+          pr=$(gh pr list --head "$BRANCH" --state open --json url --jq '.[0].url // ""')
+          if [[ -n "$pr" ]]; then
+            gh pr edit "$pr" --body-file "$body_file"
+          else
+            pr=$(gh pr create --base "$BASE" --head "$BRANCH" \
+              --title "Update Khao Pad to ${TAG}" --body-file "$body_file")
+          fi
+          echo "pr_url=${pr}" >> "$GITHUB_OUTPUT"
+          echo "Pull request: ${pr}" >> "$GITHUB_STEP_SUMMARY"
+
+  staging:
+    needs: [verify, push]
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_PUBLIC_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.push.outputs.head_sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 9
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # --ignore-scripts: this job hands CLOUDFLARE_API_TOKEN to wrangler,
+      # so no dependency lifecycle script may run in it (see deploy.yml).
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Compile Paraglide messages
+        run: pnpm exec paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide
+
+      - run: pnpm build
+
+      - name: Resolve staging D1 name
+        id: d1
+        run: |
+          set -euo pipefail
+          D1_NAME=$(
+            awk '
+              /^\[\[env\.staging\.d1_databases\]\]/ { inblock=1; next }
+              inblock && /^\[/ { inblock=0 }
+              inblock && /^database_name/ {
+                gsub(/^database_name[[:space:]]*=[[:space:]]*"|"$/, ""); print; exit
+              }
+            ' wrangler.toml
+          )
+          if [[ -z "$D1_NAME" ]]; then
+            echo "::error::No [[env.staging.d1_databases]] entry in wrangler.toml."
+            exit 1
+          fi
+          echo "name=$D1_NAME" >> "$GITHUB_OUTPUT"
+
+      # Same opt-in as deploy.yml: the token needs D1 — Edit.
+      - name: Apply D1 migrations (staging)
+        if: vars.RUN_D1_MIGRATIONS == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_NAME: ${{ steps.d1.outputs.name }}
+        run: pnpm exec wrangler d1 migrations apply "$D1_NAME" --remote --env staging
+
+      - name: Deploy Worker (staging)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: pnpm exec wrangler deploy --env staging --message "Khao Pad ${TAG} (update branch)"
+
+      - name: Health check (staging)
+        env:
+          URL: ${{ vars.STAGING_PUBLIC_URL }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${URL}" ]]; then
+            echo "::warning::STAGING_PUBLIC_URL is not set; skipping the staging health check."
+            exit 0
+          fi
+          bash scripts/khaopad-health-check.sh "$URL"
+          echo "Staging: ${URL}" >> "$GITHUB_STEP_SUMMARY"

@@ -25,7 +25,7 @@
  * ("no per-collection RBAC").
  */
 import { json } from "@sveltejs/kit";
-import { authenticate, hasScope } from "$lib/server/api-auth";
+import { apiCacheHeaders, authenticate, hasScope } from "$lib/server/api-auth";
 import { parseFindQuery, QueryError } from "$lib/server/content/query";
 import { createRegistryQuery } from "$lib/server/content/registry";
 import type { RequestHandler } from "./$types";
@@ -90,7 +90,7 @@ export const GET: RequestHandler = async ({
     });
     return json(
       { data: result.data, meta: result.meta },
-      { headers: { "cache-control": "public, max-age=60" } },
+      { headers: apiCacheHeaders(60) },
     );
   } catch (err) {
     if (err instanceof QueryError) {

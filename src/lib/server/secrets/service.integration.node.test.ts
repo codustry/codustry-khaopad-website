@@ -211,6 +211,21 @@ describe("env precedence", () => {
 });
 
 describe("status listing (what the admin page receives)", () => {
+  it("ignores a stored row for a key that left the registry (e.g. LINE_NOTIFY_TOKEN)", async () => {
+    // LINE Notify was removed after LINE shut the service down. Instances
+    // that had saved a token still carry the row; it must neither crash
+    // the listing nor surface in it.
+    sqlite
+      .prepare(
+        "INSERT INTO managed_secrets (key, value_encrypted, updated_at, updated_by) VALUES (?, ?, ?, ?)",
+      )
+      .run("LINE_NOTIFY_TOKEN", "v1:AAAA", "2025-01-01T00:00:00Z", "u");
+
+    const statuses = await listSecretStatus(env);
+    expect(statuses.map((s) => s.key)).not.toContain("LINE_NOTIFY_TOKEN");
+    expect(statuses.length).toBeGreaterThan(0);
+  });
+
   it("NEVER returns the plaintext of a sensitive secret", async () => {
     // The single most important assertion here. A regression would put a
     // live payment key into page source, history, and every proxy in path.

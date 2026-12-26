@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Cart service — session-cookie-scoped, wired to inventory reservation
  * primitives. Called by:
@@ -28,9 +29,10 @@
  *    OUT_OF_STOCK line-level error. Never sleep-and-retry.
  */
 import { drizzle } from "drizzle-orm/d1";
-import { and, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import {
+  shopBundleComponents,
   shopProducts,
   shopProductLocalizations,
   shopProductVariants,
@@ -49,6 +51,7 @@ import {
 // an all-or-nothing fan-out across component variants for a bundle.
 // The underlying oversell CAS is unchanged — see bundles.ts.
 import {
+  chunk,
   releaseVariantWithComponents,
   reserveVariantWithComponents,
   sellableQuantity,
@@ -63,6 +66,14 @@ export const RESERVATION_TTL_MS = 15 * 60 * 1000;
 /** 30 days in milliseconds — cart abandonment threshold. */
 export const CART_ABANDONMENT_MS = 30 * 24 * 60 * 60 * 1000;
 
+/**
+ * How long one checkout/start request may hold an OPEN cart's checkout
+ * claim (see startCheckout). Far longer than the reservation loop takes;
+ * only a crashed request ever runs into it, and then the next attempt
+ * may take over.
+ */
+export const CHECKOUT_CLAIM_LEASE_MS = 60 * 1000;
+
 // ─── Errors ─────────────────────────────────────────────────
 
 export class CartError extends Error {
@@ -74,7 +85,11 @@ export class CartError extends Error {
       | "CART_LOCKED"
       | "VARIANT_UNAVAILABLE"
       | "OUT_OF_STOCK"
-      | "MAX_QUANTITY_EXCEEDED",
+      | "MAX_QUANTITY_EXCEEDED"
+      /** A line's price moved since it was added; snapshots refreshed. */
+      | "PRICE_CHANGED"
+      /** 0072: a free gift's quantity is set by its promotion. */
+      | "GIFT_LINE",
     public readonly cartItemId?: string,
     /** OUT_OF_STOCK only: how many units can still be bought. */
     public readonly available?: number,
@@ -98,34 +113,95 @@ export class CartService {
   }
 
   /**
+   * The open cart for a session, or null — never writes a row. For GET
+   * handlers and page loads (cart badge, cart page, checkout page,
+   * shipping quotes): a crawler or a cookieless visitor must not cost a
+   * D1 insert per request.
+   *
+   * `userId` follows ensureCart's rules: a cart bound to a DIFFERENT
+   * account than the requester (or bound to an account while the
+   * requester is signed out, `null`) is not theirs and reads as no cart.
+   * `undefined` skips the ownership check.
+   */
+  async findCart(input: {
+    sessionId: string;
+    userId?: string | null;
+  }): Promise<ShopCart | null> {
+    const existing = await this.selectOpenCart(input.sessionId);
+    if (!existing) return null;
+    return this.belongsToRequester(existing, input.userId) ? existing : null;
+  }
+
+  private selectOpenCart(sessionId: string) {
+    return this.db
+      .select()
+      .from(shopCarts)
+      .where(
+        and(eq(shopCarts.sessionId, sessionId), eq(shopCarts.status, "open")),
+      )
+      .limit(1)
+      .get();
+  }
+
+  /**
+   * May this requester use this cart? A guest cart (no user) is anyone's
+   * on that browser — it gets upgraded on sign-in. A cart bound to an
+   * account is only that account's: after a sign-out, or when someone
+   * else signs in on the same browser, it must not be reused — the next
+   * order would be attributed to (and viewable by) the first account.
+   */
+  private belongsToRequester(
+    cart: ShopCart,
+    userId: string | null | undefined,
+  ): boolean {
+    if (userId === undefined || !cart.userId) return true;
+    return cart.userId === userId;
+  }
+
+  /**
    * Get the open cart for a session, creating one lazily. Idempotent
-   * — safe to call on every request. If a `userId` is supplied and
-   * the cart's userId is null (guest), upgrades the cart to the user.
+   * — safe to call on every write request. If a `userId` is supplied
+   * and the cart's userId is null (guest), upgrades the cart to the
+   * user. If the cart belongs to another account — or to an account
+   * while the requester is signed out (`userId: null`) — that cart is
+   * set aside (session re-pointed to a per-cart tombstone, items kept)
+   * and a fresh cart is started. Pass `userId: undefined` only where the
+   * requester's identity is genuinely unknown.
    */
   async ensureCart(input: {
     sessionId: string;
     userId?: string | null;
   }): Promise<ShopCart> {
-    const existing = await this.db
-      .select()
-      .from(shopCarts)
-      .where(
-        and(
-          eq(shopCarts.sessionId, input.sessionId),
-          eq(shopCarts.status, "open"),
-        ),
-      )
-      .limit(1)
-      .get();
+    const existing = await this.selectOpenCart(input.sessionId);
     if (existing) {
-      if (input.userId && !existing.userId) {
+      if (!this.belongsToRequester(existing, input.userId)) {
+        // Same supersede-by-rename as #154: frees the (session, 'open')
+        // slot without touching the old cart's items.
         await this.db
           .update(shopCarts)
-          .set({ userId: input.userId, updatedAt: this.nowIso() })
-          .where(eq(shopCarts.id, existing.id));
-        return { ...existing, userId: input.userId };
+          .set({
+            sessionId: `superseded:${existing.id}`,
+            previousSessionId: existing.previousSessionId ?? existing.sessionId,
+            updatedAt: this.nowIso(),
+          })
+          .where(
+            and(
+              eq(shopCarts.id, existing.id),
+              eq(shopCarts.sessionId, existing.sessionId),
+            ),
+          );
+      } else {
+        if (input.userId && !existing.userId) {
+          await this.db
+            .update(shopCarts)
+            .set({ userId: input.userId, updatedAt: this.nowIso() })
+            .where(
+              and(eq(shopCarts.id, existing.id), isNull(shopCarts.userId)),
+            );
+          return { ...existing, userId: input.userId };
+        }
+        return existing;
       }
-      return existing;
     }
 
     const id = nanoid();
@@ -140,10 +216,25 @@ export class CartService {
       checkoutStartedAt: null,
       discountCode: null,
       recoveryEmailSentAt: null,
+      declinedGiftsJson: null,
+      attributionJson: null,
       createdAt: now,
       updatedAt: now,
     };
-    await this.db.insert(shopCarts).values(row);
+    try {
+      await this.db.insert(shopCarts).values(row);
+    } catch (err) {
+      // Two first requests of one session racing: the UNIQUE (session,
+      // status) index lets one insert win — use the winner's cart.
+      const msg = dbErrorMessage(err);
+      if (msg.includes("UNIQUE")) {
+        const winner = await this.selectOpenCart(input.sessionId);
+        if (winner && this.belongsToRequester(winner, input.userId)) {
+          return winner;
+        }
+      }
+      throw err;
+    }
     return row;
   }
 
@@ -219,6 +310,7 @@ export class CartService {
       return {
         ...ci,
         variantTitle: v?.titleCached ?? "",
+        variantSku: v?.sku ?? null,
         productSlug: p?.slug ?? "",
         productTitle: p ? (enTitleByProduct.get(p.id) ?? p.slug) : "",
         currentPriceSatang: v?.priceSatang ?? ci.priceSatangAtAdd,
@@ -238,6 +330,12 @@ export class CartService {
     subtotalSatang: number;
     totalWeightGrams: number;
     itemCount: number;
+    /**
+     * True when any line (or, for a bundle, the bundle or any of its
+     * components) has `requiresShipping` — the cart holds physical goods
+     * and checkout must collect an address and charge shipping.
+     */
+    needsShipping: boolean;
   }> {
     const items = await this.db
       .select()
@@ -245,7 +343,12 @@ export class CartService {
       .where(eq(shopCartItems.cartId, cartId))
       .all();
     if (items.length === 0) {
-      return { subtotalSatang: 0, totalWeightGrams: 0, itemCount: 0 };
+      return {
+        subtotalSatang: 0,
+        totalWeightGrams: 0,
+        itemCount: 0,
+        needsShipping: false,
+      };
     }
     const variants = await this.db
       .select()
@@ -264,12 +367,169 @@ export class CartService {
     let totalWeightGrams = 0;
     let itemCount = 0;
     for (const item of items) {
-      subtotalSatang += item.priceSatangAtAdd * item.quantity;
+      // 0072: a free gift nets to 0, so it never counts towards a
+      // free-shipping threshold; its weight still ships.
+      if (!item.isGift) subtotalSatang += item.priceSatangAtAdd * item.quantity;
       totalWeightGrams +=
         (weightByVariant.get(item.variantId) ?? 0) * item.quantity;
       itemCount += item.quantity;
     }
-    return { subtotalSatang, totalWeightGrams, itemCount };
+    let needsShipping = variants.some((v) => v.requiresShipping);
+    if (!needsShipping) {
+      const components = await this.bundleComponentVariants(
+        variants.map((v) => v.id),
+      );
+      needsShipping = components.some((c) => c.requiresShipping);
+    }
+    return { subtotalSatang, totalWeightGrams, itemCount, needsShipping };
+  }
+
+  /** Component variants (+ their product status) of any bundle lines. */
+  private async bundleComponentVariants(variantIds: readonly string[]) {
+    const out: Array<{
+      bundleVariantId: string;
+      variantId: string;
+      variantStatus: string;
+      productStatus: string;
+      requiresShipping: boolean;
+    }> = [];
+    for (const ids of chunk([...new Set(variantIds)])) {
+      const rows = await this.db
+        .select({
+          bundleVariantId: shopBundleComponents.bundleVariantId,
+          variantId: shopProductVariants.id,
+          // Aliased: both tables call the column `status`, and drivers
+          // that key rows by column name would collapse the two.
+          variantStatus: sql<string>`${shopProductVariants.status}`.as(
+            "variant_status",
+          ),
+          productStatus: sql<string>`${shopProducts.status}`.as(
+            "product_status",
+          ),
+          requiresShipping: shopProductVariants.requiresShipping,
+        })
+        .from(shopBundleComponents)
+        .innerJoin(
+          shopProductVariants,
+          eq(shopProductVariants.id, shopBundleComponents.componentVariantId),
+        )
+        .innerJoin(
+          shopProducts,
+          eq(shopProducts.id, shopProductVariants.productId),
+        )
+        .where(inArray(shopBundleComponents.bundleVariantId, ids))
+        .all();
+      out.push(...rows);
+    }
+    return out;
+  }
+
+  /**
+   * Can this variant be sold right now? Both the variant AND its product
+   * must be `active` — archiving (or still drafting) a product withdraws
+   * it even though its variants stay `active` — and, for a bundle, every
+   * component's variant and product too.
+   */
+  private async purchasableVariantIds(
+    variantIds: readonly string[],
+  ): Promise<Set<string>> {
+    const ids = [...new Set(variantIds)];
+    const ok = new Set<string>();
+    for (const part of chunk(ids)) {
+      const rows = await this.db
+        .select({
+          id: shopProductVariants.id,
+          variantStatus: sql<string>`${shopProductVariants.status}`.as(
+            "variant_status",
+          ),
+          productStatus: sql<string>`${shopProducts.status}`.as(
+            "product_status",
+          ),
+        })
+        .from(shopProductVariants)
+        .innerJoin(
+          shopProducts,
+          eq(shopProducts.id, shopProductVariants.productId),
+        )
+        .where(inArray(shopProductVariants.id, part))
+        .all();
+      for (const r of rows) {
+        if (r.variantStatus === "active" && r.productStatus === "active") {
+          ok.add(r.id);
+        }
+      }
+    }
+    for (const c of await this.bundleComponentVariants([...ok])) {
+      if (c.variantStatus !== "active" || c.productStatus !== "active") {
+        ok.delete(c.bundleVariantId);
+      }
+    }
+    return ok;
+  }
+
+  /**
+   * Pre-checkout validation, run before anything is priced:
+   *   - every line must still be purchasable (VARIANT_UNAVAILABLE names
+   *     the first line that is not);
+   *   - every line's price snapshot must match the variant's CURRENT
+   *     price. Stale snapshots are refreshed to the current price and
+   *     the call throws PRICE_CHANGED — the customer reviews the new
+   *     total and submits again. A cart can live 30 days; without this a
+   *     sale price (or an admin's typo price) stayed chargeable that
+   *     long.
+   *
+   * Returns the lines that changed (empty when none) only via the
+   * error; on success the cart is safe to price from its snapshots.
+   */
+  async assertReadyForCheckout(cartId: string): Promise<void> {
+    const items = await this.db
+      .select()
+      .from(shopCartItems)
+      .where(eq(shopCartItems.cartId, cartId))
+      .all();
+    if (items.length === 0) return;
+    const purchasable = await this.purchasableVariantIds(
+      items.map((i) => i.variantId),
+    );
+    const unavailable = items.find((i) => !purchasable.has(i.variantId));
+    if (unavailable) {
+      throw new CartError(
+        "An item in your cart is no longer available — remove it to continue",
+        "VARIANT_UNAVAILABLE",
+        unavailable.id,
+      );
+    }
+    const variants = await this.db
+      .select({
+        id: shopProductVariants.id,
+        priceSatang: shopProductVariants.priceSatang,
+      })
+      .from(shopProductVariants)
+      .where(
+        inArray(
+          shopProductVariants.id,
+          items.map((i) => i.variantId),
+        ),
+      )
+      .all();
+    const priceById = new Map(variants.map((v) => [v.id, v.priceSatang]));
+    let changed: string | undefined;
+    for (const item of items) {
+      const current = priceById.get(item.variantId);
+      if (current === undefined || current === item.priceSatangAtAdd) continue;
+      await this.db
+        .update(shopCartItems)
+        .set({ priceSatangAtAdd: current })
+        .where(eq(shopCartItems.id, item.id));
+      changed ??= item.id;
+    }
+    if (changed) {
+      throw new CartError(
+        "Prices in your cart have changed — review the new total and place the order again",
+        "PRICE_CHANGED",
+        changed,
+      );
+    }
   }
 
   /**
@@ -315,7 +575,11 @@ export class CartService {
       .where(eq(shopProductVariants.id, input.variantId))
       .limit(1)
       .get();
-    if (!variant || variant.status !== "active") {
+    if (
+      !variant ||
+      variant.status !== "active" ||
+      !(await this.purchasableVariantIds([variant.id])).has(variant.id)
+    ) {
       throw new CartError(
         `Variant ${input.variantId} is unavailable`,
         "VARIANT_UNAVAILABLE",
@@ -323,7 +587,8 @@ export class CartService {
     }
 
     // Deduplicate: existing line for this variant gets its quantity
-    // bumped rather than a second row inserted.
+    // bumped rather than a second row inserted. A gift line (0072) is
+    // never merged into: the bought units are a line of their own.
     const existing = await this.db
       .select()
       .from(shopCartItems)
@@ -331,6 +596,7 @@ export class CartService {
         and(
           eq(shopCartItems.cartId, input.cartId),
           eq(shopCartItems.variantId, input.variantId),
+          eq(shopCartItems.isGift, false),
         ),
       )
       .limit(1)
@@ -353,15 +619,21 @@ export class CartService {
           "MAX_QUANTITY_EXCEEDED",
         );
       }
+      // The bumped line is re-snapshotted at the CURRENT price: units
+      // added today must not inherit a price from weeks ago.
       await this.db
         .update(shopCartItems)
-        .set({ quantity: newQty })
+        .set({ quantity: newQty, priceSatangAtAdd: variant.priceSatang })
         .where(eq(shopCartItems.id, existing.id));
       await this.db
         .update(shopCarts)
         .set({ updatedAt: now })
         .where(eq(shopCarts.id, cart.id));
-      return { ...existing, quantity: newQty };
+      return {
+        ...existing,
+        quantity: newQty,
+        priceSatangAtAdd: variant.priceSatang,
+      };
     }
 
     const row: ShopCartItem = {
@@ -371,6 +643,8 @@ export class CartService {
       quantity: input.quantity,
       priceSatangAtAdd: variant.priceSatang,
       addedAt: now,
+      isGift: false,
+      giftDiscountId: null,
     };
     await this.db.insert(shopCartItems).values(row);
     await this.db
@@ -415,6 +689,14 @@ export class CartService {
       )
       .limit(1)
       .get();
+    // 0072: a gift line's quantity is the promotion's, not the shopper's.
+    if (line?.isGift) {
+      throw new CartError(
+        "A free gift's quantity can't be changed",
+        "GIFT_LINE",
+        line.id,
+      );
+    }
     // #215: raising a line past what's in stock is refused. Lowering is
     // always allowed — stock may have dropped below what the cart holds,
     // and the customer must be able to come back down to it.
@@ -506,6 +788,33 @@ export class CartService {
     cartId: string;
     cartItemId: string;
   }): Promise<void> {
+    // 0072: removing a gift line declines that gift for this cart, so
+    // pricing doesn't put it straight back.
+    const line = await this.db
+      .select({
+        isGift: shopCartItems.isGift,
+        giftDiscountId: shopCartItems.giftDiscountId,
+      })
+      .from(shopCartItems)
+      .where(
+        and(
+          eq(shopCartItems.id, input.cartItemId),
+          eq(shopCartItems.cartId, input.cartId),
+        ),
+      )
+      .limit(1)
+      .get();
+    if (line?.isGift && line.giftDiscountId) {
+      await this.d1
+        .prepare(
+          `UPDATE shop_carts SET declined_gifts_json = json_insert(
+             COALESCE(declined_gifts_json, '[]'), '$[#]', ?2)
+           WHERE id = ?1 AND NOT EXISTS (
+             SELECT 1 FROM json_each(COALESCE(declined_gifts_json, '[]')) WHERE value = ?2)`,
+        )
+        .bind(input.cartId, line.giftDiscountId)
+        .run();
+    }
     await this.db
       .delete(shopCartItems)
       .where(
@@ -524,6 +833,17 @@ export class CartService {
    * Flip an open cart to `checkout_started` and reserve inventory
    * for every line for 15 minutes. Atomic per-line: if any reserve
    * fails, all previously-reserved lines in this call are released.
+   *
+   * Concurrency: the cart is CLAIMED before anything is reserved, with a
+   * conditional UPDATE (`... WHERE status = 'open' AND <no live claim>`,
+   * checked via `meta.changes`). Two concurrent requests for one cart —
+   * a double-clicked Pay button, two tabs — used to both pass a
+   * read-then-check and both reserve; now exactly one wins and the other
+   * gets CART_LOCKED. The claim lives on `checkout_started_at` while the
+   * cart is still `open` (so a failed reservation simply drops the claim
+   * and never has to flip the status back through the UNIQUE (session,
+   * status) index), with a CHECKOUT_CLAIM_LEASE_MS lease so a crashed
+   * request cannot wedge the cart.
    *
    * Returns the reservation records so the checkout page can display
    * "Reservation expires in 14:52" countdowns.
@@ -548,19 +868,67 @@ export class CartService {
       throw new CartError(`Cart is already ${cart.status}`, "CART_LOCKED");
     }
 
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const staleClaim = new Date(
+      now.getTime() - CHECKOUT_CLAIM_LEASE_MS,
+    ).toISOString();
+    const claim = await this.d1
+      .prepare(
+        `UPDATE shop_carts
+         SET checkout_started_at = ?2, updated_at = ?2
+         WHERE id = ?1 AND status = 'open'
+           AND (checkout_started_at IS NULL OR checkout_started_at < ?3)`,
+      )
+      .bind(input.cartId, nowIso, staleClaim)
+      .run();
+    if (((claim.meta as { changes?: number })?.changes ?? 0) !== 1) {
+      throw new CartError(
+        "Checkout is already in progress for this cart",
+        "CART_LOCKED",
+      );
+    }
+    const dropClaim = async () => {
+      try {
+        await this.d1
+          .prepare(
+            `UPDATE shop_carts SET checkout_started_at = NULL
+             WHERE id = ?1 AND status = 'open' AND checkout_started_at = ?2`,
+          )
+          .bind(input.cartId, nowIso)
+          .run();
+      } catch {
+        /* the lease expires on its own */
+      }
+    };
+
     const items = await this.db
       .select()
       .from(shopCartItems)
       .where(eq(shopCartItems.cartId, input.cartId))
       .all();
     if (items.length === 0) {
+      await dropClaim();
       throw new ShopValidationError("Cart is empty", "cart");
+    }
+    // Re-checked under the claim: a product archived since the page
+    // loaded must not be reserved and sold.
+    const purchasable = await this.purchasableVariantIds(
+      items.map((i) => i.variantId),
+    );
+    const unavailable = items.find((i) => !purchasable.has(i.variantId));
+    if (unavailable) {
+      await dropClaim();
+      throw new CartError(
+        "An item in your cart is no longer available — remove it to continue",
+        "VARIANT_UNAVAILABLE",
+        unavailable.id,
+      );
     }
 
     // Try to reserve every line. Track successes so we can roll back
     // on the first failure — atomic-per-cart even though the underlying
     // reserves are per-line.
-    const now = new Date();
     const expiresAt = new Date(
       now.getTime() + RESERVATION_TTL_MS,
     ).toISOString();
@@ -575,6 +943,19 @@ export class CartService {
       releaseReason: null;
     }> = [];
     const rolledBack: Array<{ variantId: string; quantity: number }> = [];
+    const rollback = async () => {
+      for (const back of rolledBack) {
+        try {
+          await releaseVariantWithComponents(
+            this.d1,
+            back.variantId,
+            back.quantity,
+          );
+        } catch {
+          /* best-effort rollback */
+        }
+      }
+    };
 
     try {
       for (const item of items) {
@@ -592,7 +973,7 @@ export class CartService {
               cartItemId: item.id,
               variantId: item.variantId,
               quantity: item.quantity,
-              reservedAt: now.toISOString(),
+              reservedAt: nowIso,
               expiresAt,
               releasedAt: null,
               releaseReason: null,
@@ -614,24 +995,15 @@ export class CartService {
           cartItemId: item.id,
           variantId: item.variantId,
           quantity: item.quantity,
-          reservedAt: now.toISOString(),
+          reservedAt: nowIso,
           expiresAt,
           releasedAt: null,
           releaseReason: null,
         });
       }
     } catch (err) {
-      for (const back of rolledBack) {
-        try {
-          await releaseVariantWithComponents(
-            this.d1,
-            back.variantId,
-            back.quantity,
-          );
-        } catch {
-          /* best-effort rollback */
-        }
-      }
+      await rollback();
+      await dropClaim();
       throw err;
     }
 
@@ -657,6 +1029,7 @@ export class CartService {
         and(
           eq(shopCarts.sessionId, cart.sessionId),
           eq(shopCarts.status, "checkout_started"),
+          ne(shopCarts.id, input.cartId),
         ),
       )
       .limit(1)
@@ -668,27 +1041,44 @@ export class CartService {
           sessionId: `superseded:${staleCheckout.id}`,
           previousSessionId:
             staleCheckout.previousSessionId ?? staleCheckout.sessionId,
-          updatedAt: now.toISOString(),
+          updatedAt: nowIso,
         })
         .where(eq(shopCarts.id, staleCheckout.id));
     }
-    await this.db
-      .update(shopCarts)
-      .set({
-        status: "checkout_started",
-        email: input.email,
-        checkoutStartedAt: now.toISOString(),
-        updatedAt: now.toISOString(),
-      })
-      .where(eq(shopCarts.id, input.cartId));
+    // The flip is conditional on still owning the claim; losing it (only
+    // possible past the lease) means another request owns this cart now.
+    const flip = await this.d1
+      .prepare(
+        `UPDATE shop_carts
+         SET status = 'checkout_started', email = ?2, updated_at = ?3
+         WHERE id = ?1 AND status = 'open' AND checkout_started_at = ?3`,
+      )
+      .bind(input.cartId, input.email, nowIso)
+      .run();
+    if (((flip.meta as { changes?: number })?.changes ?? 0) !== 1) {
+      await rollback();
+      await this.db
+        .update(shopInventoryReservations)
+        .set({ releasedAt: nowIso, releaseReason: "released" })
+        .where(
+          inArray(
+            shopInventoryReservations.id,
+            reservationInserts.map((r) => r.id),
+          ),
+        );
+      throw new CartError(
+        "Checkout is already in progress for this cart",
+        "CART_LOCKED",
+      );
+    }
 
     return {
       cart: {
         ...cart,
         status: "checkout_started",
         email: input.email,
-        checkoutStartedAt: now.toISOString(),
-        updatedAt: now.toISOString(),
+        checkoutStartedAt: nowIso,
+        updatedAt: nowIso,
       },
       reservations: reservationInserts.map((r) => ({
         cartItemId: r.cartItemId,
@@ -697,6 +1087,166 @@ export class CartService {
         expiresAt: r.expiresAt,
       })),
     };
+  }
+
+  /**
+   * Undo a startCheckout whose order could not be created (a price
+   * moved, the discount's last use went elsewhere, a write failed):
+   * release this cart's live, not-yet-ordered holds and put the cart
+   * back to `open` so the customer can simply try again. Each hold is
+   * released through a CAS on its ledger row, so the sweep and this path
+   * can never both give the same units back.
+   */
+  async abortCheckout(cartId: string): Promise<void> {
+    const nowIso = this.nowIso();
+    const itemIds = (
+      await this.db
+        .select({ id: shopCartItems.id })
+        .from(shopCartItems)
+        .where(eq(shopCartItems.cartId, cartId))
+        .all()
+    ).map((r) => r.id);
+    const holds = itemIds.length
+      ? await this.db
+          .select()
+          .from(shopInventoryReservations)
+          .where(
+            and(
+              inArray(shopInventoryReservations.cartItemId, itemIds),
+              isNull(shopInventoryReservations.releasedAt),
+              isNull(shopInventoryReservations.orderId),
+            ),
+          )
+          .all()
+      : [];
+    for (const hold of holds) {
+      const res = await this.d1
+        .prepare(
+          `UPDATE shop_inventory_reservations
+           SET released_at = ?2, release_reason = 'released'
+           WHERE id = ?1 AND released_at IS NULL`,
+        )
+        .bind(hold.id, nowIso)
+        .run();
+      if (((res.meta as { changes?: number })?.changes ?? 0) === 0) continue;
+      try {
+        await releaseVariantWithComponents(
+          this.d1,
+          hold.variantId,
+          hold.quantity,
+        );
+      } catch {
+        /* nothing was held */
+      }
+    }
+    try {
+      await this.d1
+        .prepare(
+          `UPDATE shop_carts
+           SET status = 'open', checkout_started_at = NULL, updated_at = ?2
+           WHERE id = ?1 AND status = 'checkout_started'`,
+        )
+        .bind(cartId, nowIso)
+        .run();
+    } catch (err) {
+      // The session already started a new open cart (an add-to-cart
+      // landed meanwhile): retire this one instead of colliding.
+      const msg = dbErrorMessage(err);
+      if (!msg.includes("UNIQUE")) throw err;
+      await this.d1
+        .prepare(
+          `UPDATE shop_carts
+           SET status = 'expired', previous_session_id = COALESCE(previous_session_id, session_id),
+               session_id = 'superseded:' || id, updated_at = ?2
+           WHERE id = ?1 AND status = 'checkout_started'`,
+        )
+        .bind(cartId, nowIso)
+        .run();
+    }
+  }
+
+  /**
+   * Make sure a pending order still holds its stock before a new charge
+   * is created for it (/checkout/pay). A hold that lapsed (the sweep
+   * gave the units back after 15 minutes) is re-taken through the same
+   * oversell-safe CAS as checkout; when the units are gone the call
+   * reports OUT_OF_STOCK instead of letting the customer pay for stock
+   * that was sold to someone else.
+   *
+   * Each lapsed line is claimed with ONE conditional INSERT (a new live
+   * ledger row only `WHERE NOT EXISTS` a live one for that line), so two
+   * concurrent /pay calls cannot both re-reserve the same line.
+   *
+   * Orders from before 0035 (no linked holds) are left alone.
+   */
+  async reacquireOrderHolds(
+    orderId: string,
+    now: Date = new Date(),
+  ): Promise<
+    | { ok: true; reacquired: number }
+    | { ok: false; reason: "OUT_OF_STOCK"; variantId: string }
+  > {
+    const holds = await this.db
+      .select()
+      .from(shopInventoryReservations)
+      .where(eq(shopInventoryReservations.orderId, orderId))
+      .all();
+    if (holds.length === 0) return { ok: true, reacquired: 0 };
+
+    const byLine = new Map<string, typeof holds>();
+    for (const h of holds) {
+      byLine.set(h.cartItemId, [...(byLine.get(h.cartItemId) ?? []), h]);
+    }
+    const nowIso = now.toISOString();
+    const expiresAt = new Date(
+      now.getTime() + RESERVATION_TTL_MS,
+    ).toISOString();
+    let reacquired = 0;
+    for (const [cartItemId, rows] of byLine) {
+      if (rows.some((r) => r.releasedAt === null)) continue;
+      if (rows.some((r) => r.releaseReason === "committed")) continue;
+      const lapsed = rows[rows.length - 1];
+      const id = nanoid();
+      const claim = await this.d1
+        .prepare(
+          `INSERT INTO shop_inventory_reservations
+             (id, cart_item_id, variant_id, quantity, reserved_at, expires_at, order_id)
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+           WHERE NOT EXISTS (
+             SELECT 1 FROM shop_inventory_reservations
+             WHERE order_id = ?7 AND cart_item_id = ?2 AND released_at IS NULL
+           )`,
+        )
+        .bind(
+          id,
+          cartItemId,
+          lapsed.variantId,
+          lapsed.quantity,
+          nowIso,
+          expiresAt,
+          orderId,
+        )
+        .run();
+      if (((claim.meta as { changes?: number })?.changes ?? 0) === 0) continue;
+      const outcome = await reserveVariantWithComponents(
+        this.d1,
+        lapsed.variantId,
+        lapsed.quantity,
+      );
+      if (!outcome.ok && outcome.reason !== "NOT_TRACKED") {
+        await this.db
+          .update(shopInventoryReservations)
+          .set({ releasedAt: nowIso, releaseReason: "released" })
+          .where(eq(shopInventoryReservations.id, id));
+        return {
+          ok: false,
+          reason: "OUT_OF_STOCK",
+          variantId: lapsed.variantId,
+        };
+      }
+      reacquired++;
+    }
+    return { ok: true, reacquired };
   }
 
   /**
@@ -727,17 +1277,26 @@ export class CartService {
 
     let released = 0;
     for (const r of expired) {
+      // Mark the ledger row FIRST, conditionally: only the writer that
+      // flips released_at gives the units back, so a payment committing
+      // this hold (or a cancel releasing it) at the same moment can
+      // never double-move the stock.
+      const claim = await this.d1
+        .prepare(
+          `UPDATE shop_inventory_reservations
+           SET released_at = ?2, release_reason = 'expired'
+           WHERE id = ?1 AND released_at IS NULL`,
+        )
+        .bind(r.id, nowIso)
+        .run();
+      if (((claim.meta as { changes?: number })?.changes ?? 0) === 0) continue;
       try {
         await releaseVariantWithComponents(this.d1, r.variantId, r.quantity);
         released++;
       } catch {
-        // Reservation refers to a deleted variant — skip, mark ledger
-        // as released anyway so we don't retry forever.
+        // Reservation refers to a deleted variant — the ledger row is
+        // already marked, so we don't retry forever.
       }
-      await this.db
-        .update(shopInventoryReservations)
-        .set({ releasedAt: nowIso, releaseReason: "expired" })
-        .where(eq(shopInventoryReservations.id, r.id));
     }
 
     // Also flip carts whose checkout_started is older than the TTL to
@@ -806,68 +1365,142 @@ export class CartService {
   }
 
   /**
-   * v3.5: identify open carts eligible for a recovery email — 24h
-   * idle, has captured email, has items, hasn't been emailed yet.
-   * Returns the cart contexts so the caller (typically the cron
-   * endpoint) can fire the emails and update recoveryEmailSentAt.
+   * Carts eligible for a recovery email: a checkout the customer started
+   * (so an email was captured) that lapsed unpaid — status `expired`,
+   * meaning its stock holds are already released — idle for
+   * `idleWindowMs`, not older than `maxAgeMs`, never emailed, with items,
+   * and with no paid order for the same email since the checkout began
+   * (the customer may have bought in another cart).
    *
-   * Excludes carts already flipped to abandoned by
-   * sweepAbandonedCarts (those are past the recovery window — a
-   * 30-day-old cart is unlikely to convert on a nudge).
+   * Open carts never carry an email (it is captured at checkout start,
+   * which moves the cart out of `open`), so they are not candidates.
+   * Ceiling: 50 per sweep, so a cold start does not burst the mailer.
    */
   async listCartsForRecoveryEmail(
     now: Date = new Date(),
     idleWindowMs = 24 * 60 * 60 * 1000,
+    maxAgeMs = 7 * 24 * 60 * 60 * 1000,
   ): Promise<
     Array<{
       cartId: string;
-      sessionId: string;
       email: string;
       items: ShopCartItemWithContext[];
       subtotalSatang: number;
     }>
   > {
     const cutoff = new Date(now.getTime() - idleWindowMs).toISOString();
-    // Candidates: open carts, updated before cutoff, with an email set,
-    // never emailed. Ceiling: 50 per sweep — an operator with many
-    // stale carts avoids a single-tick Resend burst.
-    const rows = await this.db
-      .select()
-      .from(shopCarts)
-      .where(
-        and(
-          eq(shopCarts.status, "open"),
-          isNull(shopCarts.recoveryEmailSentAt),
-          lt(shopCarts.updatedAt, cutoff),
-        ),
+    const oldest = new Date(now.getTime() - maxAgeMs).toISOString();
+    const { results: rows } = await this.d1
+      .prepare(
+        `SELECT c.id AS id, c.email AS email
+         FROM shop_carts c
+         WHERE c.status = 'expired'
+           AND c.email IS NOT NULL
+           AND c.recovery_email_sent_at IS NULL
+           AND c.updated_at < ?1
+           AND c.updated_at >= ?2
+           AND NOT EXISTS (
+             SELECT 1 FROM shop_orders o
+             WHERE lower(o.email) = lower(c.email)
+               AND o.financial_status IN ('paid', 'partially_refunded', 'refunded')
+               AND o.created_at >= coalesce(c.checkout_started_at, c.created_at)
+           )
+         ORDER BY c.updated_at
+         LIMIT 50`,
       )
-      .limit(50)
-      .all();
+      .bind(cutoff, oldest)
+      .all<{ id: string; email: string }>();
 
     const eligible: Array<{
       cartId: string;
-      sessionId: string;
       email: string;
       items: ShopCartItemWithContext[];
       subtotalSatang: number;
     }> = [];
-    for (const cart of rows) {
-      if (!cart.email) continue;
+    for (const cart of rows ?? []) {
       const items = await this.listCartItems(cart.id);
       if (items.length === 0) continue;
       const subtotal = items.reduce(
-        (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
+        (sum, i) => sum + i.currentPriceSatang * i.quantity,
         0,
       );
       eligible.push({
         cartId: cart.id,
-        sessionId: cart.sessionId,
         email: cart.email,
         items,
         subtotalSatang: subtotal,
       });
     }
     return eligible;
+  }
+
+  /**
+   * Whether `sourceCartId` can still be restored, WITHOUT claiming it.
+   * The cart page's GET uses this to offer the restore; only the POST
+   * that follows (a click) calls {@link restoreRecoveredCart}, which
+   * re-checks atomically. Same conditions as that claim.
+   */
+  async isRecoveredCartRestorable(sourceCartId: string): Promise<boolean> {
+    const row = await this.d1
+      .prepare(
+        `SELECT 1 AS ok FROM shop_carts
+         WHERE id = ?1 AND status = 'expired'
+           AND recovery_email_sent_at IS NOT NULL`,
+      )
+      .bind(sourceCartId)
+      .first<{ ok: number }>();
+    return !!row;
+  }
+
+  /**
+   * Restore a recovered cart's items into `targetCartId` (the visitor's
+   * own current cart). Single-use: the source cart is retired with a
+   * conditional UPDATE first, so a second click — or a forwarded link —
+   * restores nothing. The visitor never takes over the old cart or its
+   * session; items are re-added at today's price, and lines that are no
+   * longer purchasable are skipped. Returns the number of lines restored,
+   * or null when the link was already used / the cart is not restorable.
+   */
+  async restoreRecoveredCart(
+    sourceCartId: string,
+    targetCartId: string,
+    now: Date = new Date(),
+  ): Promise<number | null> {
+    if (sourceCartId === targetCartId) return null;
+    const claim = await this.d1
+      .prepare(
+        `UPDATE shop_carts SET status = 'abandoned', updated_at = ?1
+         WHERE id = ?2 AND status = 'expired'
+           AND recovery_email_sent_at IS NOT NULL`,
+      )
+      .bind(now.toISOString(), sourceCartId)
+      .run();
+    if (((claim.meta as { changes?: number })?.changes ?? 0) === 0) {
+      return null;
+    }
+    const items = await this.db
+      .select({
+        variantId: shopCartItems.variantId,
+        quantity: shopCartItems.quantity,
+      })
+      .from(shopCartItems)
+      .where(eq(shopCartItems.cartId, sourceCartId))
+      .all();
+    let restored = 0;
+    for (const item of items) {
+      try {
+        await this.addItem({
+          cartId: targetCartId,
+          variantId: item.variantId,
+          quantity: item.quantity,
+        });
+        restored++;
+      } catch {
+        // Discontinued, sold out or over the per-line cap — skip the
+        // line rather than fail the whole restore.
+      }
+    }
+    return restored;
   }
 
   /** Mark a cart's recovery email as sent so the sweep skips it next tick. */

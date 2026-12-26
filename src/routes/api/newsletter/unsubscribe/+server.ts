@@ -2,6 +2,7 @@ import { error, redirect } from "@sveltejs/kit";
 import { logAudit } from "$lib/server/audit";
 import { localePath, DEFAULT_LOCALE } from "$lib/i18n";
 import type { Locale } from "$lib/server/content/types";
+import { consentSettings, setMarketingConsent } from "$lib/server/consent";
 import type { RequestHandler } from "./$types";
 
 /**
@@ -32,6 +33,24 @@ export const GET: RequestHandler = async ({ url, locals, platform }) => {
       subscriber.id,
       { email: subscriber.email },
     );
+    // PDPA consent v2: an unsubscribe link withdraws email marketing
+    // consent for this address too, and the withdrawal is logged.
+    try {
+      const { policyVersion } = consentSettings(
+        await locals.content.getSettings().catch(() => null),
+      );
+      await setMarketingConsent(platform.env.DB, {
+        email: subscriber.email,
+        channels: { email: false },
+        policyVersion,
+        source: "unsubscribe",
+      });
+    } catch (err) {
+      console.warn(
+        "[consent] unsubscribe withdrawal not recorded:",
+        err instanceof Error ? err.message : err,
+      );
+    }
   }
 
   const locale = (subscriber.locale as Locale) ?? DEFAULT_LOCALE;

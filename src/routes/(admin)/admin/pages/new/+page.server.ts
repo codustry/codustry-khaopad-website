@@ -1,8 +1,19 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { error, fail, isRedirect, redirect } from "@sveltejs/kit";
 import { canManageTaxonomy } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
 import { generateSlugFromTitle, slugify } from "$lib/utils";
 import type { Actions, PageServerLoad } from "./$types";
+import {
+  INVALID_PUBLISHED_AT_ERROR,
+  INVALID_STATUS_ERROR,
+  isPartialLocalization,
+  PAGE_STATUSES,
+  PAGE_TEMPLATES,
+  PARTIAL_TH_ERROR,
+  pickEnum,
+  readPublishedAt,
+} from "$lib/server/admin/editor-form";
 
 export const load: PageServerLoad = async ({ locals }) => {
   if (!locals.user) throw redirect(302, "/admin/login");
@@ -32,13 +43,10 @@ export const actions: Actions = {
       form.get("seo_description_th") ?? "",
     ).trim();
     const slugInput = String(form.get("slug") ?? "").trim();
-    const template = String(form.get("template") ?? "default") as
-      | "default"
-      | "landing"
-      | "legal";
-    const status = String(form.get("status") ?? "draft") as
-      | "draft"
-      | "published";
+    const template =
+      pickEnum(form.get("template"), PAGE_TEMPLATES, "default") ?? "default";
+    const statusParsed = pickEnum(form.get("status"), PAGE_STATUSES, "draft");
+    const status = statusParsed ?? "draft";
     const publishedAtLocal = String(
       form.get("published_at_local") ?? "",
     ).trim();
@@ -87,11 +95,40 @@ export const actions: Actions = {
       });
     }
 
-    const publishedAt = publishedAtLocal
-      ? new Date(publishedAtLocal).toISOString()
-      : status === "published"
-        ? new Date().toISOString()
-        : null;
+    const values = {
+      titleEn,
+      bodyEn,
+      seoTitleEn,
+      seoDescriptionEn,
+      titleTh,
+      bodyTh,
+      seoTitleTh,
+      seoDescriptionTh,
+      slugInput,
+      template,
+      status,
+      publishedAtLocal,
+    };
+    if (!statusParsed) {
+      return fail(400, { error: INVALID_STATUS_ERROR, values });
+    }
+    if (
+      isPartialLocalization({
+        title: titleTh,
+        body: bodyTh,
+        others: [seoTitleTh, seoDescriptionTh],
+      })
+    ) {
+      return fail(400, { error: PARTIAL_TH_ERROR, values });
+    }
+    const publishedAtParsed = readPublishedAt(form);
+    if (!publishedAtParsed.ok) {
+      return fail(400, { error: INVALID_PUBLISHED_AT_ERROR, values });
+    }
+
+    const publishedAt =
+      publishedAtParsed.iso ??
+      (status === "published" ? new Date().toISOString() : null);
 
     try {
       const page = await locals.content.createPage({
@@ -137,7 +174,7 @@ export const actions: Actions = {
       return fail(400, {
         error:
           err instanceof Error &&
-          /UNIQUE constraint failed: pages\.slug/.test(err.message)
+          /UNIQUE constraint failed: pages\.slug/.test(dbErrorMessage(err))
             ? `A page with this slug already exists. Change the title or set a different slug.`
             : err instanceof Error
               ? err.message

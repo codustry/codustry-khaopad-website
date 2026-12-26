@@ -3,23 +3,33 @@
  *
  * Body: { name: CanonicalEventName, properties: Record<string, unknown> }
  *
- * Validates the event name against the canonical catalog (rejects
- * unknown names with 400), builds server-side context from the
- * request, and inserts into `events`.
+ * Public and anonymous, so every write is bounded:
+ *   - same-origin only (403), via the shared requireSameOrigin guard;
+ *   - body capped at 4 KB (413);
+ *   - the event must be one a browser sends; server-only events
+ *     (purchase, refund, subscribe, form_submit, comment_submit) and
+ *     unknown names are refused (400);
+ *   - properties are cut to that event's catalog keys, values truncated
+ *     (see $lib/server/analytics/beacon.ts);
+ *   - a per-IP limit through the optional ANALYTICS_RATE_LIMITER
+ *     binding (429), keyed on the keyed IP hash.
  *
- * Cookie session id is used as the visitor identity — same cookie
- * as the shop cart (khaopad_shop_cart) so shop funnel events tie
- * to browsing events for the same visitor. If the cookie is absent,
- * one is minted here.
+ * Visitor identity: the shop cart cookie when the visitor already has
+ * one, else "anonymous". This endpoint never sets a cookie (it used to
+ * mint a 30-day identifier for every visitor, without consent).
  */
 import { json } from "@sveltejs/kit";
-import { EVENT_METADATA } from "$lib/analytics/events";
-import { buildEventContext, trackDynamic } from "$lib/server/analytics/track";
-import { ensureCartSession } from "$plugins/shop/cart-cookie";
+import {
+  ANONYMOUS_SESSION_ID,
+  buildEventContext,
+  trackDynamic,
+} from "$lib/server/analytics/track";
+import { parseBeacon } from "$lib/server/analytics/beacon";
+import { requestIpHash } from "$lib/server/forms";
+import { requireSameOrigin } from "$lib/server/http/same-origin";
+import { readCartSession } from "$plugins/shop/cart-cookie";
 import { toLocale } from "$lib/i18n";
 import type { RequestHandler } from "./$types";
-
-const KNOWN_EVENTS = new Set(Object.keys(EVENT_METADATA));
 
 export const POST: RequestHandler = async ({
   request,
@@ -27,35 +37,38 @@ export const POST: RequestHandler = async ({
   cookies,
   locals,
   platform,
+  getClientAddress,
 }) => {
   const env = platform?.env;
   if (!env)
     return json({ ok: false, code: "PLATFORM_NOT_READY" }, { status: 503 });
 
-  let body: { name?: unknown; properties?: unknown } | null;
-  try {
-    body = (await request.json()) as { name?: unknown; properties?: unknown };
-  } catch {
-    return json({ ok: false, code: "INVALID_JSON" }, { status: 400 });
-  }
-  const name = typeof body?.name === "string" ? body.name : "";
-  const properties =
-    body?.properties && typeof body.properties === "object"
-      ? (body.properties as Record<string, unknown>)
-      : {};
+  const crossOrigin = requireSameOrigin(request, url);
+  if (crossOrigin) return crossOrigin;
 
-  if (!name) {
-    return json({ ok: false, code: "MISSING_NAME" }, { status: 400 });
-  }
-  if (!KNOWN_EVENTS.has(name)) {
-    return json({ ok: false, code: "UNKNOWN_EVENT" }, { status: 400 });
+  const limiter = env.ANALYTICS_RATE_LIMITER;
+  if (limiter) {
+    const ipHash = await requestIpHash(
+      getClientAddress,
+      env.BETTER_AUTH_SECRET,
+    );
+    if (ipHash) {
+      // Fails open on a binding hiccup: analytics is never worth an error.
+      const { success } = await limiter
+        .limit({ key: `analytics|${ipHash}` })
+        .catch(() => ({ success: true }));
+      if (!success) {
+        return json({ ok: false, code: "RATE_LIMITED" }, { status: 429 });
+      }
+    }
   }
 
-  // Reuse the shop cart cookie for session identity — one visitor,
-  // one id across shop funnel + article reads. Ensures beacons from
-  // visitors who never touched the shop still track.
-  const sessionId = ensureCartSession(cookies);
+  const beacon = await parseBeacon(request);
+  if (!beacon.ok) {
+    return json({ ok: false, code: beacon.code }, { status: beacon.status });
+  }
 
+  const sessionId = readCartSession(cookies) ?? ANONYMOUS_SESSION_ID;
   const locale = /^\/([a-z]{2})\//.exec(url.pathname)?.[1] ?? "en";
   const context = buildEventContext({
     url,
@@ -65,6 +78,6 @@ export const POST: RequestHandler = async ({
     locale: toLocale(locale),
   });
 
-  await trackDynamic(env.DB, name, properties, context);
+  await trackDynamic(env.DB, beacon.name, beacon.properties, context);
   return json({ ok: true });
 };

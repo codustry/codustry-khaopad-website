@@ -1,5 +1,5 @@
 import { json } from "@sveltejs/kit";
-import { authenticate, hasScope } from "$lib/server/api-auth";
+import { apiCacheHeaders, authenticate, hasScope } from "$lib/server/api-auth";
 import type { RequestHandler } from "./$types";
 
 export const GET: RequestHandler = async ({ request, locals }) => {
@@ -14,8 +14,5 @@ export const GET: RequestHandler = async ({ request, locals }) => {
     );
   }
   const tags = await locals.content.listTags();
-  return json(
-    { data: tags },
-    { headers: { "cache-control": "public, max-age=300" } },
-  );
+  return json({ data: tags }, { headers: apiCacheHeaders(300) });
 };

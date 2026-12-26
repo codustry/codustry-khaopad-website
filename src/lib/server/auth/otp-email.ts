@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Sign-in OTP email (v3.17 D1) — customer passwordless login.
  *
@@ -89,7 +90,7 @@ export async function sendSignInOtpEmail(
     // eslint-disable-next-line no-console
     console.warn(
       "[auth.otp] OTP email failed:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return false;
   }

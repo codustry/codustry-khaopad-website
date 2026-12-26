@@ -70,6 +70,27 @@ export type RelationDef =
     }
   | {
       /**
+       * The REVERSE of an `entryRelation` declared by another collection
+       * (its field's `config.inverseOf`). The collection carrying this
+       * relation is the edge's TARGET; `target` here names the OWNER —
+       * the collection being populated — so `target` keeps meaning "the
+       * collection this relation loads", like every other kind (the
+       * cache's touched-collection resolver relies on that).
+       *
+       * Resolved by reverse lookup on `entry_relations`
+       * (`target_entry_id IN parents`, `field_api_id = fieldApiId`).
+       * Always a list. Never expanded by `populate=*`: it is opt-in by
+       * name, so adding an `inverseOf` cannot change existing queries.
+       */
+      kind: "inverseEntryRelation";
+      /** The owning field's apiId (discriminates its edges). */
+      fieldApiId: string;
+      /** Collection apiId that owns the field — the rows this loads. */
+      target: string;
+      cardinality: "many";
+    }
+  | {
+      /**
        * Phase 2: per-locale documents in the shared
        * `entry_localizations` table. Same public shape as
        * `localizations` (`{en: {...}, th: {...}}`) so consumers see one

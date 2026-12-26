@@ -14,8 +14,7 @@
 import type { OrderAddress } from "$plugins/shop/order-service";
 
 export type AddressValidationResult =
-  | { ok: true; address: OrderAddress }
-  | { ok: false; message: string };
+  { ok: true; address: OrderAddress } | { ok: false; message: string };
 
 /**
  * The seam for market-specific validation. Same signature as the

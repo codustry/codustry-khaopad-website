@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Plugin loader — runs once per Worker cold start.
  *
@@ -51,7 +52,7 @@ export async function initPlugins(ctx: PluginInitContext): Promise<void> {
           // eslint-disable-next-line no-console
           console.error(
             `[plugins] ${plugin.slug} onInit failed:`,
-            err instanceof Error ? err.message : err,
+            err instanceof Error ? dbErrorMessage(err) : err,
           );
         }
       }

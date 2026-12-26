@@ -1,9 +1,20 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { canManageTaxonomy } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
 import { slugify } from "$lib/utils";
 import type { PageUpdateInput } from "$lib/server/content/types";
 import type { Actions, PageServerLoad } from "./$types";
+import {
+  INVALID_PUBLISHED_AT_ERROR,
+  INVALID_STATUS_ERROR,
+  isPartialLocalization,
+  PAGE_STATUSES,
+  PAGE_TEMPLATES,
+  PARTIAL_TH_ERROR,
+  pickEnum,
+  readPublishedAt,
+} from "$lib/server/admin/editor-form";
 
 export const load: PageServerLoad = async ({ locals, params }) => {
   if (!locals.user) throw redirect(302, "/admin/login");
@@ -38,13 +49,10 @@ export const actions: Actions = {
       form.get("seo_description_th") ?? "",
     ).trim();
     const slugInput = String(form.get("slug") ?? "").trim();
-    const template = String(form.get("template") ?? "default") as
-      | "default"
-      | "landing"
-      | "legal";
-    const status = String(form.get("status") ?? "draft") as
-      | "draft"
-      | "published";
+    const template =
+      pickEnum(form.get("template"), PAGE_TEMPLATES, "default") ?? "default";
+    const statusParsed = pickEnum(form.get("status"), PAGE_STATUSES, "draft");
+    const status = statusParsed ?? "draft";
     const publishedAtLocal = String(
       form.get("published_at_local") ?? "",
     ).trim();
@@ -69,9 +77,38 @@ export const actions: Actions = {
       });
     }
 
-    const explicitPublishedAt = publishedAtLocal
-      ? new Date(publishedAtLocal).toISOString()
-      : null;
+    const values = {
+      titleEn,
+      bodyEn,
+      seoTitleEn,
+      seoDescriptionEn,
+      titleTh,
+      bodyTh,
+      seoTitleTh,
+      seoDescriptionTh,
+      slugInput,
+      template,
+      status,
+      publishedAtLocal,
+    };
+    if (!statusParsed) {
+      return fail(400, { error: INVALID_STATUS_ERROR, values });
+    }
+    if (
+      isPartialLocalization({
+        title: titleTh,
+        body: bodyTh,
+        others: [seoTitleTh, seoDescriptionTh],
+      })
+    ) {
+      return fail(400, { error: PARTIAL_TH_ERROR, values });
+    }
+    const publishedAtParsed = readPublishedAt(form);
+    if (!publishedAtParsed.ok) {
+      return fail(400, { error: INVALID_PUBLISHED_AT_ERROR, values });
+    }
+
+    const explicitPublishedAt = publishedAtParsed.iso;
     const resolvedPublishedAt =
       status === "draft"
         ? null
@@ -110,7 +147,8 @@ export const actions: Actions = {
       await locals.content.updatePage(params.id, update);
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to save page",
+        error:
+          err instanceof Error ? dbErrorMessage(err) : "Failed to save page",
         values: {
           titleEn,
           bodyEn,

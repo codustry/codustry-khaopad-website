@@ -96,7 +96,9 @@ describe("profile page — password change", () => {
   it("validates the avatar URL server-side", () => {
     // Rendered in <img src> on /admin/users for every admin: an
     // unvalidated https URL is a tracking pixel that leaks admin IPs.
-    expect(server).toMatch(/startsWith\("https:\/\/"\)/);
+    // The rule itself lives in auth/guards.ts (shared with Better Auth's
+    // own user writes) and is unit-tested there.
+    expect(server).toMatch(/if \(!isValidAvatarUrl\(image\)\)/);
   });
 
   it("passes revokeOtherSessions: true", () => {

@@ -118,8 +118,10 @@ describe("the dashboard Shop panel follows the same flag", () => {
 describe("the enabled set reaches the client consistently", () => {
   it("is resolved once in the admin layout load", () => {
     const layout = read("./+layout.server.ts");
-    expect(layout).toContain("getEnabledPlugins");
-    expect(layout).toMatch(/enabledPlugins:/);
+    // getShellSettings() = getEnabledPlugins' rules plus the site name,
+    // from the same single settings read.
+    expect(layout).toContain("getShellSettings");
+    expect(layout).toMatch(/enabledPlugins[,:]/);
   });
 
   it("is handed to BOTH nav consumers so they cannot disagree", () => {

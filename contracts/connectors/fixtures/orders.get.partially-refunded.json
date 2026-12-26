@@ -1,0 +1,193 @@
+{
+  "id": "ord_Rf8m2LkA0",
+  "order_number": "KHP-2026-00043",
+  "channel": "online_store",
+  "origin_connector": null,
+  "external_source": null,
+  "external_id": null,
+  "currency": "THB",
+  "email": "buyer@example.com",
+  "customer": {
+    "name": "สมชาย ใจดี",
+    "phone": "+66812345678",
+    "user_id": "usr_19dk"
+  },
+  "financial_status": "partially_refunded",
+  "fulfillment_status": "fulfilled",
+  "return_status": null,
+  "tax_mode": "inclusive",
+  "amounts": {
+    "subtotal_satang": 219000,
+    "discount_satang": 21900,
+    "shipping_satang": 5000,
+    "shipping_discount_satang": 0,
+    "tax_satang": 0,
+    "tax_included_satang": 13221,
+    "total_satang": 202100,
+    "refunded_satang": 45000,
+    "net_paid_satang": 157100,
+    "paid_satang": 202100,
+    "unapplied_satang": 0,
+    "cod_fee_satang": 0
+  },
+  "discount": {
+    "code": "XMAS10",
+    "kind": "percentage",
+    "value": 10
+  },
+  "discounts": [
+    {
+      "id": "odl_ord_Rf8m2LkA0",
+      "discount_id": "dsc_xmas10",
+      "external_id": null,
+      "code": "XMAS10",
+      "code_external_ref": null,
+      "title": "10% off for Christmas",
+      "type": "amount_off_order",
+      "class": "order",
+      "value": {
+        "kind": "percent",
+        "percent": 10
+      },
+      "amount_satang": 21900,
+      "campaign_id": null
+    }
+  ],
+  "attribution": null,
+  "lines": [
+    {
+      "id": "oli_1",
+      "sku": "BT-TEE-M-BLK",
+      "variant_id": "var_a1",
+      "title": "Bactrack tee — M / Black",
+      "quantity": 2,
+      "unit_price_satang": 45000,
+      "line_subtotal_satang": 90000,
+      "discount_allocated_satang": 9000,
+      "discount_allocations": [
+        {
+          "order_discount_id": "odl_ord_Rf8m2LkA0",
+          "amount_satang": 9000
+        }
+      ],
+      "is_gift": false,
+      "line_tax_satang": 5299,
+      "taxable": true,
+      "requires_shipping": true
+    },
+    {
+      "id": "oli_2",
+      "sku": "BT-JKT-L",
+      "variant_id": "var_b7",
+      "title": "Trail jacket — L",
+      "quantity": 1,
+      "unit_price_satang": 129000,
+      "line_subtotal_satang": 129000,
+      "discount_allocated_satang": 12900,
+      "discount_allocations": [
+        {
+          "order_discount_id": "odl_ord_Rf8m2LkA0",
+          "amount_satang": 12900
+        }
+      ],
+      "is_gift": false,
+      "line_tax_satang": 7595,
+      "taxable": true,
+      "requires_shipping": true
+    }
+  ],
+  "tax_lines": [
+    {
+      "name": "VAT",
+      "rate_bps": 700,
+      "amount_satang": 13221,
+      "inclusive": true
+    }
+  ],
+  "shipping": {
+    "method": "Kerry Express",
+    "amount_satang": 5000,
+    "address": {
+      "name": "สมชาย ใจดี",
+      "line1": "99/1 ถ.สุขุมวิท",
+      "line2": null,
+      "district": "คลองเตย",
+      "province": "กรุงเทพมหานคร",
+      "postal_code": "10110",
+      "country": "TH",
+      "phone": "+66812345678"
+    },
+    "tax_satang": 327,
+    "discount_satang": 0
+  },
+  "billing_address": null,
+  "tax_invoice_request": {
+    "requested_at": "2026-12-25T04:15:00Z",
+    "buyer_name": "บริษัท ตัวอย่าง จำกัด",
+    "tax_id": "0105555555555",
+    "branch": "00000",
+    "address": "1 ถ.พระราม 4 แขวงสีลม เขตบางรัก กรุงเทพฯ 10500",
+    "email": "ap@example.co.th",
+    "issued_number": null,
+    "issued_at": null
+  },
+  "payment": {
+    "provider": "beam",
+    "charge_id": "chg_test_77f1",
+    "method": "promptpay",
+    "paid_at": "2026-12-25T04:12:09Z"
+  },
+  "payments": [
+    {
+      "id": "ptx_Zp2w6K",
+      "kind": "charge",
+      "provider": "beam",
+      "method": "promptpay",
+      "status": "succeeded",
+      "amount_satang": 202100,
+      "currency": "THB",
+      "fee_satang": null,
+      "provider_charge_id": "chg_test_77f1",
+      "reference": "KHP-2026-00043",
+      "settlement_ref": null,
+      "captured_at": "2026-12-25T04:12:09Z",
+      "created_at": "2026-12-25T04:10:00Z",
+      "resolved_at": null
+    }
+  ],
+  "fulfillments": [
+    {
+      "id": "ful_1",
+      "carrier": "kerry",
+      "tracking_number": "KEX1234567890",
+      "fulfilled_at": "2026-12-25T10:00:00Z",
+      "line_ids": null
+    }
+  ],
+  "refunds": [
+    {
+      "id": "adj_r1",
+      "seq": 1,
+      "kind": "refund_partial",
+      "amount_satang": 45000,
+      "reason": "size exchange — one tee returned",
+      "provider_refund_id": "rf_test_01",
+      "created_at": "2026-12-27T09:30:00Z",
+      "lines": [
+        {
+          "line_id": "oli_1",
+          "sku": "BT-TEE-M-BLK",
+          "quantity": 1
+        }
+      ],
+      "restock": true
+    }
+  ],
+  "created_at": "2026-12-25T04:10:00Z",
+  "updated_at": "2026-12-27T09:30:00Z",
+  "paid_at": "2026-12-25T04:12:09Z",
+  "fulfilled_at": "2026-12-25T10:00:00Z",
+  "delivered_at": null,
+  "cancelled_at": null,
+  "refunded_at": null
+}

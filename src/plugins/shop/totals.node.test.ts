@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   allocateDiscount,
   computeTotals,
@@ -216,13 +216,15 @@ describe("allocateDiscount — largest-remainder allocation (#108)", () => {
       fc.property(
         linesArb,
         discountArb,
-        fc.infiniteStream(fc.nat()),
+        // fast-check 5 removed infiniteStream; a fixed-size array of
+        // seeds (cycled) drives the same deterministic shuffle.
+        fc.array(fc.nat(), { minLength: 32, maxLength: 32 }),
         (lines, discount, seeds) => {
           const shuffled = [...lines];
-          // Fisher–Yates with the fc-provided stream (deterministic per run).
-          const it = seeds[Symbol.iterator]();
+          // Fisher–Yates with the fc-provided seeds (deterministic per run).
+          let k = 0;
           for (let i = shuffled.length - 1; i > 0; i--) {
-            const j = (it.next().value as number) % (i + 1);
+            const j = seeds[k++ % seeds.length] % (i + 1);
             [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
           }
           const base = new Map(

@@ -29,6 +29,7 @@
  * a route-level guard would silently miss it — the exact H1 mistake again).
  */
 import type { createAuth } from "$lib/server/auth";
+import { isPublicSignUpPath, signUpClosedResponse } from "./guards";
 
 /**
  * Paths that take a credential guess. Everything else (session reads, OTP
@@ -38,7 +39,6 @@ import type { createAuth } from "$lib/server/auth";
 const GUARDED_PATHS = [
   "/sign-in/email",
   "/change-password",
-  "/sign-up/email",
   "/email-otp/send-verification-otp",
   // The real reset endpoint in Better Auth 1.6.5. The list previously
   // carried "/forget-password", which is not a registered route in this
@@ -52,13 +52,42 @@ export type RateLimitBinding = {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 };
 
-/** Client IP for keying — same header precedence Better Auth uses. */
+/**
+ * Client IP for keying. `cf-connecting-ip` only — the same header Better
+ * Auth is configured to trust. There is deliberately no `x-forwarded-for`
+ * fallback: on Cloudflare its first entry is whatever the client sent,
+ * so keying on it let a rotating fake value dodge the limit.
+ */
 function clientIp(request: Request): string {
-  return (
-    request.headers.get("cf-connecting-ip") ??
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "unknown"
+  return request.headers.get("cf-connecting-ip") ?? "unknown";
+}
+
+/** Once-per-isolate latch for the missing-binding warning. */
+let missingLimiterWarned = false;
+
+/**
+ * Log (once per isolate) when a production Worker runs without the
+ * AUTH_RATE_LIMITER binding. Wrangler does not inherit `unsafe` bindings
+ * into named environments, so a deploy with `--env` that forgot to repeat
+ * the binding silently ran unthrottled.
+ */
+export function warnIfLimiterMissing(
+  limiter: RateLimitBinding | undefined,
+  workersEnv: string | undefined,
+): boolean {
+  if (limiter || workersEnv !== "production" || missingLimiterWarned) {
+    return false;
+  }
+  missingLimiterWarned = true;
+  console.error(
+    "[auth] AUTH_RATE_LIMITER binding is missing in production: credential endpoints are only throttled by Better Auth's own limiter. Add the ratelimit binding to this environment in wrangler.toml.",
   );
+  return true;
+}
+
+/** Test hook: reset the once-only latch between cases. */
+export function resetMissingLimiterWarning(): void {
+  missingLimiterWarned = false;
 }
 
 function guardedPath(pathname: string): string | null {
@@ -69,7 +98,7 @@ function guardedPath(pathname: string): string | null {
 }
 
 /**
- * Run auth.handler behind the rate-limit binding.
+ * Run auth.handler behind the rate-limit binding (and the sign-up block).
  *
  * Degrades gracefully: no binding (local vite dev, tests, a fork that has
  * not added it) or a binding error means the request proceeds — Better
@@ -82,7 +111,13 @@ export async function guardedAuthHandler(
   request: Request,
   limiter: RateLimitBinding | undefined,
 ): Promise<Response> {
-  const path = guardedPath(new URL(request.url).pathname);
+  const pathname = new URL(request.url).pathname;
+  // Public self-registration is closed: accounts come from the bootstrap
+  // page, invitations (both in-process `auth.api.signUpEmail`) and the
+  // customer email-OTP sign-in. Without this, POST /api/auth/sign-up/email
+  // let anyone create an account.
+  if (isPublicSignUpPath(pathname)) return signUpClosedResponse();
+  const path = guardedPath(pathname);
   if (path && limiter) {
     try {
       const { success } = await limiter.limit({

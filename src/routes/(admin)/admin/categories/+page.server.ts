@@ -1,13 +1,25 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { canManageTaxonomy } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
 import { slugify } from "$lib/utils";
 import type { Actions, PageServerLoad } from "./$types";
 
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async ({ locals, url }) => {
   if (!locals.user) throw redirect(302, "/admin/login");
-  const items = await locals.content.listCategories();
-  return { items };
+  let items = await locals.content.listCategories();
+  // A taxonomy is a short list: search over the loaded rows.
+  const search = url.searchParams.get("q")?.trim().toLowerCase();
+  if (search) {
+    items = items.filter((item) =>
+      [
+        item.slug,
+        item.localizations.en?.name,
+        item.localizations.th?.name,
+      ].some((v) => v?.toLowerCase().includes(search)),
+    );
+  }
+  return { items, canManage: canManageTaxonomy(locals.user) };
 };
 
 function requireTaxonomyManager(locals: App.Locals) {
@@ -55,7 +67,10 @@ export const actions: Actions = {
       });
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to create category",
+        error:
+          err instanceof Error
+            ? dbErrorMessage(err)
+            : "Failed to create category",
         values: { nameEn, nameTh, descEn, descTh, slugInput },
       });
     }
@@ -93,7 +108,7 @@ export const actions: Actions = {
       });
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to update",
+        error: err instanceof Error ? dbErrorMessage(err) : "Failed to update",
       });
     }
     if (platform?.env?.DB && locals.user) {

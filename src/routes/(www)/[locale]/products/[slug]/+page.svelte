@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { track } from '$lib/analytics/track';
+	import { catalogItemId, satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import { localePath } from '$lib/i18n';
 	import * as m from '$lib/paraglide/messages';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import RecentlyViewed from '$lib/components/shop/RecentlyViewed.svelte';
+	import ShopImage from '$lib/components/shop/ShopImage.svelte';
 	import ReviewsSection from '$plugins/reviews/ReviewsSection.svelte';
 	import type { PageData } from './$types';
 
@@ -18,6 +20,13 @@
 	// Bindable variant selector — updates ?variant= without page reload
 	// via goto({ replaceState: true, noScroll: true }).
 	let selectedId = $state<string>(product.selectedVariantId);
+
+	// Gallery (0057): the server sends the ordered images, or the featured
+	// image alone. Index into it; reset if the list shrinks.
+	const gallery = $derived(product.images);
+	let activeImage = $state(0);
+	const activeImageIndex = $derived(activeImage < gallery.length ? activeImage : 0);
+	const heroImage = $derived(gallery[activeImageIndex] ?? null);
 	const selectedVariant = $derived(
 		product.variants.find((v) => v.id === selectedId) ?? product.variants[0],
 	);
@@ -52,6 +61,8 @@
 			variantId: selectedVariant.id,
 			priceSatang: selectedVariant.priceSatang,
 		});
+		// Consent-gated pixels (no-op without consent).
+		trackPixel('view_item', pixelPayload(selectedVariant));
 		try {
 			const referrer = document.referrer;
 			if (!referrer) return;
@@ -86,7 +97,28 @@
 	let bisEmail = $state('');
 	let bisBusy = $state(false);
 	let bisDone = $state(false);
+	let bisNeedsConfirm = $state(false);
 	let bisError = $state<string | null>(null);
+
+	// SvelteKit reuses this component when navigating from one product to
+	// another (e.g. "You may also like"), so per-product state must reset
+	// when the product changes, and selection must follow the new URL's
+	// ?variant (the server resolves it into selectedVariantId).
+	$effect(() => {
+		const next = product.selectedVariantId;
+		void product.id;
+		untrack(() => {
+			selectedId = next;
+			adding = false;
+			added = false;
+			addError = null;
+			bisEmail = '';
+			bisBusy = false;
+			bisDone = false;
+			bisNeedsConfirm = false;
+			bisError = null;
+		});
+	});
 
 	async function subscribeBackInStock(event: Event) {
 		event.preventDefault();
@@ -108,15 +140,26 @@
 				})
 			});
 			if (!res.ok) {
-				bisError = m.shop_bis_error();
+				bisError = res.status === 429 ? m.shop_err_rate_limited() : m.shop_bis_error();
 				return;
 			}
+			const out = (await res.json().catch(() => ({}))) as { confirmationRequired?: boolean };
+			bisNeedsConfirm = out.confirmationRequired === true;
 			bisDone = true;
 		} catch {
 			bisError = m.shop_bis_error();
 		} finally {
 			bisBusy = false;
 		}
+	}
+
+	function pixelPayload(v: { id: string; sku?: string | null; priceSatang: number }) {
+		const price = satangToMajor(v.priceSatang);
+		return {
+			currency: 'THB',
+			value: price,
+			items: [{ id: catalogItemId(v), name: localization.title, price, quantity: 1 }],
+		};
 	}
 
 	async function addToCart() {
@@ -154,6 +197,7 @@
 				return;
 			}
 			added = true;
+			trackPixel('add_to_cart', pixelPayload(selectedVariant));
 			// Refresh the layout's cart badge — the layout load `depends`
 			// on this key, so the header count updates without a reload.
 			await invalidate('/api/shop/cart');
@@ -191,14 +235,49 @@
 		{/if}
 	</header>
 
-	{#if product.featuredMediaId}
-		<img
-			src={`/api/media/${product.featuredMediaId}`}
-			alt={localization.title}
-			width="640"
-			height="640"
-			class="mb-8 aspect-square w-full max-w-md rounded-lg border border-border object-cover"
-		/>
+	{#if heroImage}
+		<div class="mb-8 max-w-md space-y-3">
+			<!-- The LCP element: loaded eagerly with high fetch priority.
+			     Keyed so switching images swaps the element, not just src. -->
+			{#key heroImage.mediaId}
+				<ShopImage
+					mediaId={heroImage.mediaId}
+					alt={heroImage.alt || localization.title}
+					sizes="(min-width: 480px) 448px, 100vw"
+					width={640}
+					height={640}
+					priority
+					class="aspect-square w-full rounded-lg border border-border object-cover"
+				/>
+			{/key}
+			{#if gallery.length > 1}
+				<ul class="flex flex-wrap gap-2" aria-label={m.shop_gallery_label()}>
+					{#each gallery as image, i (image.mediaId)}
+						<li>
+							<button
+								type="button"
+								onclick={() => (activeImage = i)}
+								aria-pressed={i === activeImageIndex}
+								aria-label={m.shop_gallery_show_image({ n: String(i + 1), total: String(gallery.length) })}
+								class="block h-16 w-16 overflow-hidden rounded-md border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring {i ===
+								activeImageIndex
+									? 'border-foreground'
+									: 'border-transparent hover:border-border'}"
+							>
+								<ShopImage
+									mediaId={image.mediaId}
+									alt=""
+									sizes="64px"
+									width={64}
+									height={64}
+									class="h-full w-full object-cover"
+								/>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
 	{/if}
 
 	<section class="mb-8 space-y-4">
@@ -214,7 +293,7 @@
 		</div>
 
 		{#if selectedVariant.available > 0}
-			<p class="text-sm text-green-700">
+			<p class="text-sm text-green-800 dark:text-green-400">
 				{selectedVariant.available > 10
 					? m.shop_in_stock()
 					: m.shop_only_n_left({ count: selectedVariant.available })}
@@ -227,7 +306,9 @@
 			{#key selectedVariant.id}
 				<div class="max-w-sm rounded-md border border-border p-3">
 					{#if bisDone}
-						<p class="text-sm text-green-700">{m.shop_bis_success()}</p>
+						<p class="text-sm text-green-800 dark:text-green-400">
+							{bisNeedsConfirm ? m.shop_bis_check_email() : m.shop_bis_success()}
+						</p>
 					{:else}
 						<p class="mb-2 text-sm font-medium">{m.shop_bis_title()}</p>
 						<form onsubmit={subscribeBackInStock} class="flex gap-2">
@@ -242,7 +323,7 @@
 							<button
 								type="submit"
 								disabled={bisBusy}
-								class="h-9 shrink-0 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-50"
+								class="h-9 shrink-0 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50"
 							>
 								{m.shop_bis_submit()}
 							</button>
@@ -312,7 +393,7 @@
 					<button
 						type="button"
 						onclick={() => onSelectVariant(variant.id)}
-						class="rounded-md border px-3 py-2 text-sm transition-colors {selectedId ===
+						class="min-h-11 rounded-md border px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:min-h-0 {selectedId ===
 						variant.id
 							? 'border-primary bg-primary text-primary-foreground'
 							: 'border-input hover:bg-muted'} {variant.available === 0
@@ -321,6 +402,9 @@
 						aria-pressed={selectedId === variant.id}
 					>
 						{variant.titleCached || 'Default'}
+						{#if variant.available === 0}
+							<span class="sr-only">{m.shop_variant_sold_out_sr()}</span>
+						{/if}
 					</button>
 				{/each}
 			</div>
@@ -329,7 +413,7 @@
 
 	{#if data.descriptionHtml}
 		<section class="prose prose-sm max-w-none dark:prose-invert">
-			<!-- eslint-disable-next-line svelte/no-at-html-tags -- admin-authored markdown rendered server-side by marked; same trust model as blog/pages bodies (authoring is role-gated). Not visitor input. -->
+			<!-- eslint-disable-next-line svelte/no-at-html-tags -- admin-authored markdown rendered server-side by renderMarkdown ($lib/markdown), which reduces raw HTML to an allowlist. -->
 			{@html data.descriptionHtml}
 		</section>
 	{/if}
@@ -350,9 +434,10 @@
 				</a>
 			{/if}
 		</div>
-		{#if addError}
-			<p class="mt-3 text-sm text-destructive">{addError}</p>
-		{/if}
+		<!-- Announced to screen readers: the add result has no other cue. -->
+		<p role="status" aria-live="polite" class="mt-3 text-sm {addError ? 'text-destructive' : 'sr-only'}">
+			{addError ?? (added ? m.shop_added_to_cart_sr() : '')}
+		</p>
 	</footer>
 
 	<!-- ─── You may also like (#160 A5) ─────────────────────────

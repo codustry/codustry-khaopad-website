@@ -5,11 +5,7 @@
  * `editor`) excludes customers without further changes.
  */
 export type UserRole =
-  | "super_admin"
-  | "admin"
-  | "editor"
-  | "author"
-  | "customer";
+  "super_admin" | "admin" | "editor" | "author" | "customer";
 
 export interface AuthUser {
   id: string;

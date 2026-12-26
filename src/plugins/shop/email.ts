@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Order receipt + shipped email — transactional order mail.
  *
@@ -215,7 +216,7 @@ export async function sendOrderReceipt(
     // eslint-disable-next-line no-console
     console.warn(
       `[shop.email] receipt for ${order.orderNumber} failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return false;
   }
@@ -263,7 +264,7 @@ export async function sendShippedEmail(
     // eslint-disable-next-line no-console
     console.warn(
       `[shop.email] shipped email for ${order.orderNumber} failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return false;
   }

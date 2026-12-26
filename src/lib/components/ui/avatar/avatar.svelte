@@ -21,7 +21,7 @@
 
 	const sizeClass = $derived(
 		size === 'sm'
-			? 'h-7 w-7 text-[10px]'
+			? 'h-7 w-7 text-xs'
 			: size === 'lg'
 				? 'h-10 w-10 text-sm'
 				: 'h-8 w-8 text-xs',

@@ -43,6 +43,11 @@ export interface MediaService {
   /** Move a media record to a different folder, or to the root (null). */
   move(id: string, folderId: string | null): Promise<MediaRecord>;
   getPublicUrl(r2Key: string): string;
+  /**
+   * Direct CDN URL for a STORED key (`MEDIA_PUBLIC_BASE_URL`), or null
+   * when no CDN base URL is configured.
+   */
+  getCdnUrl(r2Key: string): string | null;
   getFile(r2Key: string): Promise<ReadableStream | null>;
 
   // ─── Folders (v1.7) ────────────────────────────────────

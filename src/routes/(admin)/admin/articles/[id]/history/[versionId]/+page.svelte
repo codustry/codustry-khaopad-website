@@ -3,7 +3,7 @@
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
 	import { Button, Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui';
-	import { History } from 'lucide-svelte';
+	import { History } from '@lucide/svelte';
 	import { PageShell, PageHeader } from '$lib/components/admin';
 	import type { PageData } from './$types';
 
@@ -68,7 +68,7 @@
 	</PageHeader>
 
 	{#if form?.error}
-		<div
+		<div role="alert"
 			class="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
 		>
 			{form.error}

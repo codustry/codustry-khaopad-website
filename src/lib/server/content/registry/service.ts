@@ -337,6 +337,15 @@ export class RegistryService {
     // A relation/component field must point at collections that exist,
     // or populate would fail at read time on every entry.
     await this.assertTargetsExist(input.type, config);
+    if (input.type === "relation") {
+      await this.assertInverseNameFree(
+        collectionApiId,
+        input.apiId,
+        config as RelationFieldConfig,
+      );
+    }
+
+    await this.assertNotShadowingInverse(collectionApiId, input.apiId);
 
     const duplicate = await this.db
       .select({ id: collectionFields.id })
@@ -503,10 +512,11 @@ export class RegistryService {
     }
 
     // ── Validate the non-localized document
+    const clearedData = new Set<string>();
     const document = this.buildDocument(
       collection.fields.filter((f) => !f.localized),
       input.data ?? {},
-      { requireAll: !input.id },
+      { requireAll: !input.id, cleared: clearedData },
     );
 
     // ── Validate each locale's document
@@ -529,6 +539,7 @@ export class RegistryService {
     }
 
     const localizedDocs: Record<string, Record<string, unknown>> = {};
+    const clearedLocalized: Record<string, Set<string>> = {};
     for (const [locale, values] of Object.entries(suppliedLocalizations)) {
       if (!this.opts.supportedLocales.includes(locale)) {
         throw new RegistryError(
@@ -543,14 +554,26 @@ export class RegistryService {
         // locale: demanding every translation up front would make a
         // partially-translated site impossible, which is the normal
         // editorial state.
-        { requireAll: !input.id && locale === this.opts.defaultLocale },
+        {
+          requireAll: !input.id && locale === this.opts.defaultLocale,
+          cleared: (clearedLocalized[locale] = new Set<string>()),
+        },
       );
     }
 
     // ── Slug
-    let slug = input.slug;
+    // An explicit slug that normalises to "" (e.g. Thai-only) is rejected:
+    // storing "" collided on the (collection, slug) UNIQUE index with a
+    // raw SQLite error the second time. A blank slug means "not supplied".
+    let slug = input.slug?.trim() ? input.slug : undefined;
     if (slug !== undefined) {
       slug = slugify(slug);
+      if (!slug) {
+        throw new RegistryError(
+          "Slug must contain ASCII letters or digits",
+          "INVALID_VALUE",
+        );
+      }
     } else if (!input.id && collection.kind !== "component") {
       slug = this.deriveSlug(collection, localizedDocs, document);
     }
@@ -581,7 +604,11 @@ export class RegistryService {
 
       // Merge rather than replace: a caller sending only `{title}` must
       // not blank every other field.
-      const merged = { ...safeParseObject(existing.dataJson), ...document };
+      const merged: Record<string, unknown> = {
+        ...safeParseObject(existing.dataJson),
+        ...document,
+      };
+      for (const key of clearedData) delete merged[key];
       await this.db
         .update(entries)
         .set({
@@ -624,7 +651,11 @@ export class RegistryService {
         .limit(1)
         .get();
       if (existing) {
-        const merged = { ...safeParseObject(existing.dataJson), ...doc };
+        const merged: Record<string, unknown> = {
+          ...safeParseObject(existing.dataJson),
+          ...doc,
+        };
+        for (const key of clearedLocalized[locale] ?? []) delete merged[key];
         await this.db
           .update(entryLocalizations)
           .set({ dataJson: JSON.stringify(merged), updatedAt: now })
@@ -661,16 +692,66 @@ export class RegistryService {
     }
 
     // ── Inverted index for filterable non-promoted fields
-    await this.reindexEntry(entryId, collection, document, localizedDocs);
+    //
+    // Rebuilt from what is now STORED (merged base document + every
+    // locale), not from this call's input: reindexEntry replaces all of
+    // the entry's rows, so indexing only the submitted fields dropped the
+    // rows — and with them `unique` enforcement and filters — for every
+    // field and locale a partial update didn't resend.
+    const stored = await this.loadStoredDocuments(entryId);
+    await this.reindexEntry(
+      entryId,
+      collection,
+      stored.document,
+      stored.localizedDocs,
+    );
 
     await this.invalidate([collectionApiId]);
     return (await this.getEntry(entryId))!;
   }
 
   async deleteEntry(id: string): Promise<void> {
+    // Resolve the collection first so its cached payloads (and those of
+    // collections that populate it) can be invalidated — otherwise a
+    // deleted entry kept being served, including as a populated
+    // relation, until the cache TTL expired.
+    const owner = await this.db
+      .select({ apiId: collections.apiId })
+      .from(entries)
+      .innerJoin(collections, eq(collections.id, entries.collectionId))
+      .where(eq(entries.id, id))
+      .limit(1)
+      .get();
     // entry_localizations / entry_relations / entry_field_index /
     // entry_versions all cascade on the FK.
     await this.db.delete(entries).where(eq(entries.id, id));
+    if (owner) await this.invalidate([owner.apiId]);
+  }
+
+  /** The entry's stored base document and every stored localization. */
+  private async loadStoredDocuments(entryId: string): Promise<{
+    document: Record<string, unknown>;
+    localizedDocs: Record<string, Record<string, unknown>>;
+  }> {
+    const [base, locs] = await Promise.all([
+      this.db
+        .select({ dataJson: entries.dataJson })
+        .from(entries)
+        .where(eq(entries.id, entryId))
+        .limit(1)
+        .get(),
+      this.db
+        .select({
+          locale: entryLocalizations.locale,
+          dataJson: entryLocalizations.dataJson,
+        })
+        .from(entryLocalizations)
+        .where(eq(entryLocalizations.entryId, entryId))
+        .all(),
+    ]);
+    const localizedDocs: Record<string, Record<string, unknown>> = {};
+    for (const l of locs) localizedDocs[l.locale] = safeParseObject(l.dataJson);
+    return { document: safeParseObject(base?.dataJson ?? "{}"), localizedDocs };
   }
 
   // ─── Relations ────────────────────────────────────────────
@@ -879,6 +960,73 @@ export class RegistryService {
 
   // ─── Internals ────────────────────────────────────────────
 
+  /** The mirror check: a new field must not take an existing inverse name. */
+  private async assertNotShadowingInverse(
+    collectionApiId: string,
+    fieldApiId: string,
+  ): Promise<void> {
+    for (const c of await this.listCollectionsWithFields()) {
+      for (const f of c.fields) {
+        if (f.type !== "relation") continue;
+        const cfg = this.parseConfig(f) as RelationFieldConfig;
+        if (cfg.target === collectionApiId && cfg.inverseOf === fieldApiId) {
+          throw new RegistryError(
+            `Field "${fieldApiId}" collides with the inverse name declared by ${c.apiId}.${f.apiId}`,
+            "DUPLICATE_API_ID",
+          );
+        }
+      }
+    }
+  }
+
+  /**
+   * An `inverseOf` name becomes a populate name on the TARGET
+   * collection, so it must be a legal apiId and must not collide with
+   * anything already addressable there: one of the target's own fields,
+   * the synthesized `localizations`/`*`, or another field's inverse
+   * (two inverses of one name would be ambiguous).
+   *
+   * The read side tolerates violations (own field wins, first inverse
+   * wins) so a bad stored row can't break queries — this is what stops
+   * new ones being written.
+   */
+  private async assertInverseNameFree(
+    ownerApiId: string,
+    fieldApiId: string,
+    config: RelationFieldConfig,
+  ): Promise<void> {
+    const name = config.inverseOf;
+    if (name === undefined) return;
+    assertValidApiId(name, "inverseOf name");
+    if (name === "localizations") {
+      throw new RegistryError(
+        `inverseOf "${name}" is reserved for the target's localizations`,
+        "INVALID_CONFIG",
+      );
+    }
+    const target = await this.getCollection(config.target);
+    if (!target) return; // assertTargetsExist already rejected this
+    if (target.fields.some((f) => f.apiId === name)) {
+      throw new RegistryError(
+        `inverseOf "${name}" collides with a field on "${config.target}"`,
+        "DUPLICATE_API_ID",
+      );
+    }
+    for (const c of await this.listCollectionsWithFields()) {
+      for (const f of c.fields) {
+        if (f.type !== "relation") continue;
+        if (c.apiId === ownerApiId && f.apiId === fieldApiId) continue;
+        const other = this.parseConfig(f) as RelationFieldConfig;
+        if (other.target === config.target && other.inverseOf === name) {
+          throw new RegistryError(
+            `inverseOf "${name}" on "${config.target}" is already declared by ${c.apiId}.${f.apiId}`,
+            "DUPLICATE_API_ID",
+          );
+        }
+      }
+    }
+  }
+
   private async requireCollection(
     apiId: string,
   ): Promise<CollectionWithFields> {
@@ -906,7 +1054,7 @@ export class RegistryService {
   private buildDocument(
     fields: CollectionField[],
     values: Record<string, unknown>,
-    opts: { requireAll: boolean },
+    opts: { requireAll: boolean; cleared?: Set<string> },
   ): Record<string, unknown> {
     const byApiId = new Map(fields.map((f) => [f.apiId, f]));
     for (const key of Object.keys(values)) {
@@ -928,6 +1076,10 @@ export class RegistryService {
       if (!provided && !opts.requireAll) continue;
       const value = validateFieldValue(field, values[field.apiId]);
       if (value !== undefined) out[field.apiId] = value;
+      // Provided but empty ("" from an emptied input, or null): an
+      // explicit clear. Without recording it the update merge kept the
+      // old value, so an optional field could never be emptied.
+      else if (provided) opts.cleared?.add(field.apiId);
     }
     return out;
   }

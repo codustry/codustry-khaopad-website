@@ -18,9 +18,10 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Button } from '$lib/components/ui';
-	import { Search, X } from 'lucide-svelte';
+	import { Search, X } from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
 	import type { Snippet } from 'svelte';
+	import FilterChips from './FilterChips.svelte';
 
 	export type FilterOption = { value: string; label: string };
 	export type Filter = {
@@ -28,6 +29,13 @@
 		param: string;
 		label: string;
 		options: FilterOption[];
+		/**
+		 * Chips mode only: `false` hides the chip behind "Add filter" until
+		 * the filter is used. Default true.
+		 */
+		pinned?: boolean;
+		/** `date` adds a custom From / To range (`YYYY-MM-DD..YYYY-MM-DD`). */
+		type?: 'select' | 'date';
 	};
 
 	let {
@@ -37,7 +45,11 @@
 		selectedCount = 0,
 		bulkActions,
 		onClearSelection,
-		extra
+		extra,
+		showSearch = true,
+		inset = false,
+		chips = false,
+		end
 	}: {
 		searchParam?: string;
 		searchPlaceholder?: string;
@@ -47,7 +59,42 @@
 		bulkActions?: Snippet;
 		onClearSelection?: () => void;
 		extra?: Snippet;
+		/** Hide the search box (filters only). */
+		showSearch?: boolean;
+		/** Inside an IndexTable card: no outer margin. */
+		inset?: boolean;
+		/** Filters as chips with popovers (IndexTable v2) instead of selects. */
+		chips?: boolean;
+		/** Right-aligned controls on the search row (sort, select mode). */
+		end?: Snippet;
 	} = $props();
+
+	let searchInput = $state<HTMLInputElement | null>(null);
+
+	/**
+	 * `/` focuses the list search (Shopify / GitHub convention), unless
+	 * the user is already typing somewhere.
+	 */
+	function onWindowKeydown(event: KeyboardEvent) {
+		if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+		const target = event.target as HTMLElement | null;
+		if (
+			target &&
+			(target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+		) {
+			return;
+		}
+		if (!searchInput) return;
+		event.preventDefault();
+		searchInput.focus();
+	}
+
+	function clearAllFilters() {
+		const url = new URL(page.url);
+		for (const f of filters) url.searchParams.delete(f.param);
+		url.searchParams.delete('page');
+		goto(url, { keepFocus: true, noScroll: true });
+	}
 
 	let searchValue = $state(page.url.searchParams.get(searchParam) ?? '');
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -82,6 +129,8 @@
 	}
 </script>
 
+<svelte:window onkeydown={showSearch ? onWindowKeydown : undefined} />
+
 {#if selectedCount > 0}
 	<!--
 		Replaces the toolbar rather than stacking below it: two competing
@@ -92,7 +141,9 @@
 	<div
 		role="status"
 		aria-live="polite"
-		class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted px-4 py-3"
+		class="{inset
+			? 'mb-3'
+			: 'mb-4'} flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted px-4 py-3"
 	>
 		<p class="text-sm font-medium">
 			{m.admin_n_selected({ count: selectedCount })}
@@ -107,13 +158,15 @@
 		</div>
 	</div>
 {:else}
-	<div class="mb-4 flex flex-wrap items-center gap-3">
-		<div class="relative min-w-48 flex-1">
+	<div class="{inset ? 'mb-3' : 'mb-4'} flex flex-wrap items-center gap-3">
+		{#if showSearch}
+		<div class="relative min-w-48 flex-1 basis-full sm:basis-auto">
 			<Search
 				class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
 				aria-hidden="true"
 			/>
 			<input
+				bind:this={searchInput}
 				type="search"
 				value={searchValue}
 				oninput={onSearchInput}
@@ -132,8 +185,13 @@
 				</button>
 			{/if}
 		</div>
+		{/if}
 
-		{#each filters as filter (filter.param)}
+		{#if chips && filters.length > 0}
+			<FilterChips {filters} onChange={navigateWith} onClearAll={clearAllFilters} />
+		{/if}
+
+		{#each chips ? [] : filters as filter (filter.param)}
 			<label class="flex items-center gap-2 text-sm">
 				<span class="text-muted-foreground">{filter.label}:</span>
 				<select
@@ -150,6 +208,7 @@
 		{/each}
 
 		{#if extra}{@render extra()}{/if}
+		{#if end}<div class="ml-auto flex items-center gap-2">{@render end()}</div>{/if}
 	</div>
 {/if}
 

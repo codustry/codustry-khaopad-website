@@ -1,16 +1,17 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Operator notifications (C4) — "a paid order just landed".
  *
  * The single highest-anxiety-reducing feature for a 1–5 person shop:
  * a merchant who misses a paid order for six hours loses the customer.
- * Two channels, both best-effort:
+ * Channel: email via the existing Resend path, to the operator address
+ * configured in site settings (`shopNotifyEmail` on /admin/settings).
+ * Unset = channel off. Best-effort.
  *
- *   1. Email via the existing Resend path, to the operator address
- *      configured in site settings (`shopNotifyEmail` on
- *      /admin/settings). Unset = channel off.
- *   2. LINE Notify (POST https://notify-api.line.me/api/notify) with
- *      the token from the managed-secrets portal (`LINE_NOTIFY_TOKEN`,
- *      env-first like every other managed secret). Unset = channel off.
+ * (A LINE Notify channel existed until LINE shut that service down on
+ * 31 March 2025; it was removed. A stored LINE_NOTIFY_TOKEN row in
+ * managed_secrets is simply ignored — the secrets portal lists only
+ * registry keys.)
  *
  * Contract: NEVER throws, never fails the payment webhook. Called
  * winner-only from the Beam webhook (gated on markPaid's `justPaid`),
@@ -21,23 +22,8 @@ import type { ResendEnv } from "./email";
 import { formatSatang, type Satang } from "./money";
 
 export type NotifyEnv = ResendEnv & {
-  LINE_NOTIFY_TOKEN?: string;
   DB?: D1Database;
 };
-
-/** env-first, then the encrypted managed_secrets table (same pattern
- *  as resolveResendKey in email.ts). */
-async function resolveLineToken(env: NotifyEnv): Promise<string | undefined> {
-  if (env.LINE_NOTIFY_TOKEN) return env.LINE_NOTIFY_TOKEN;
-  if (!env.DB) return undefined;
-  const { getSecret } = await import("$lib/server/secrets/service");
-  return (
-    (await getSecret(
-      env as NotifyEnv & { DB: D1Database },
-      "LINE_NOTIFY_TOKEN",
-    )) ?? undefined
-  );
-}
 
 async function resolveResendKeyForNotify(
   env: NotifyEnv,
@@ -113,39 +99,9 @@ async function notifyByEmail(
   return true;
 }
 
-async function notifyByLine(
-  env: NotifyEnv,
-  order: OrderWithItems,
-): Promise<boolean> {
-  const token = await resolveLineToken(env);
-  if (!token) return false;
-  const message = [
-    `New order ${order.orderNumber}`,
-    formatSatang(order.totalSatang as Satang),
-    ...summaryLines(order),
-  ].join("\n");
-  const res = await fetch("https://notify-api.line.me/api/notify", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({ message }).toString(),
-  });
-  if (!res.ok) {
-    // eslint-disable-next-line no-console
-    console.warn(
-      `[shop.notify] LINE Notify rejected for ${order.orderNumber}: ${res.status} ${await res.text()}`,
-    );
-    return false;
-  }
-  return true;
-}
-
 /**
- * Fire both operator channels for a freshly paid order. Each channel
- * is independently best-effort; the function itself NEVER throws.
- * Returns per-channel outcomes for tests/logging.
+ * Notify the operator of a freshly paid order. Best-effort; the
+ * function itself NEVER throws. Returns the outcome for tests/logging.
  */
 export async function notifyNewOrder(
   env: NotifyEnv,
@@ -154,9 +110,8 @@ export async function notifyNewOrder(
     /** Operator address from site settings (`shopNotifyEmail`). */
     notifyEmail?: string | null;
   } = {},
-): Promise<{ email: boolean; line: boolean }> {
+): Promise<{ email: boolean }> {
   let email = false;
-  let line = false;
   const notifyEmail = opts.notifyEmail?.trim();
   if (notifyEmail) {
     try {
@@ -165,18 +120,9 @@ export async function notifyNewOrder(
       // eslint-disable-next-line no-console
       console.warn(
         `[shop.notify] operator email for ${order.orderNumber} failed:`,
-        err instanceof Error ? err.message : err,
+        err instanceof Error ? dbErrorMessage(err) : err,
       );
     }
   }
-  try {
-    line = await notifyByLine(env, order);
-  } catch (err) {
-    // eslint-disable-next-line no-console
-    console.warn(
-      `[shop.notify] LINE Notify for ${order.orderNumber} failed:`,
-      err instanceof Error ? err.message : err,
-    );
-  }
-  return { email, line };
+  return { email };
 }

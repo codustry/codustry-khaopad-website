@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * GET /api/public/specs/facet/[attributeKey] — faceted filter / sort.
  *
@@ -14,7 +15,7 @@
  * express a range in whatever unit they think in.
  */
 import { json } from "@sveltejs/kit";
-import { authenticate, hasScope } from "$lib/server/api-auth";
+import { apiCacheHeaders, authenticate, hasScope } from "$lib/server/api-auth";
 import { createAttributeService } from "$lib/server/content/attributes";
 import type { RequestHandler } from "./$types";
 
@@ -126,17 +127,19 @@ export const GET: RequestHandler = async ({
       entityType,
       sort: sortRaw === "desc" ? "desc" : "asc",
       limit: Number.isFinite(limitRaw) ? limitRaw : 100,
+      // Published entries and active products / variants only.
+      publicOnly: true,
     });
     return json(
       {
         data: results,
         meta: { attributeKey: params.attributeKey, count: results.length },
       },
-      { headers: { "cache-control": "public, max-age=60" } },
+      { headers: apiCacheHeaders(60) },
     );
   } catch (err) {
     return json(
-      { error: err instanceof Error ? err.message : "Facet failed" },
+      { error: err instanceof Error ? dbErrorMessage(err) : "Facet failed" },
       { status: 400 },
     );
   }

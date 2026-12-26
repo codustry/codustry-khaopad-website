@@ -89,10 +89,10 @@
 				{@const selected = isSelected(dim, value)}
 				<a
 					href={toggleHref(dim, value)}
-					class="flex items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted {selected
+					class="flex min-h-9 items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted {selected
 						? 'font-medium'
 						: ''}"
-					aria-pressed={selected}
+					aria-current={selected ? 'true' : undefined}
 				>
 					<span class="flex items-center gap-2">
 						<span
@@ -181,10 +181,10 @@
 			</legend>
 			<a
 				href={toggleHref('stock', '')}
-				class="flex items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted {filters.inStockOnly
+				class="flex min-h-9 items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted {filters.inStockOnly
 					? 'font-medium'
 					: ''}"
-				aria-pressed={filters.inStockOnly}
+				aria-current={filters.inStockOnly ? 'true' : undefined}
 			>
 				<span class="flex items-center gap-2">
 					<span

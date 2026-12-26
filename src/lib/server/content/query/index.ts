@@ -59,6 +59,7 @@ function resolveRelationTarget(
     case "manyToOne":
     case "manyToMany":
     case "entryRelation":
+    case "inverseEntryRelation":
       return rel.target;
   }
 }

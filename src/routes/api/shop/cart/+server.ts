@@ -10,11 +10,13 @@
  * Signed-in users share the same endpoints; the cart-service upgrades
  * the cart to the user id automatically.
  */
+import { background } from "$lib/server/background";
 import { error, json } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import { CartService, CartError } from "$plugins/shop/cart-service";
-import { ensureCartSession } from "$plugins/shop/cart-cookie";
+import { ensureCartSession, readCartSession } from "$plugins/shop/cart-cookie";
+import { syncCartAttribution } from "$lib/server/shop/cart-attribution";
 import { ShopValidationError } from "$plugins/shop/service";
 import { shopProductVariants } from "$plugins/shop/schema";
 import { track, buildEventContext } from "$lib/server/analytics/track";
@@ -47,24 +49,27 @@ function cartErrorResponse(err: CartError) {
 export const GET: RequestHandler = async ({ platform, cookies, locals }) => {
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
-  const sessionId = ensureCartSession(cookies);
+  // Read-only: a GET (a crawler, a cookieless visitor, the badge) must
+  // never insert a cart row. No cart → an empty cart response.
+  const sessionId = readCartSession(cookies);
   const svc = new CartService(env.DB);
-  const cart = await svc.ensureCart({
-    sessionId,
-    userId: locals.user?.id,
-  });
-  const items = await svc.listCartItems(cart.id);
+  const cart = sessionId
+    ? await svc.findCart({ sessionId, userId: locals.user?.id ?? null })
+    : null;
+  const items = cart ? await svc.listCartItems(cart.id) : [];
   const subtotal = items.reduce(
     (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
     0,
   );
   return json({
-    cart: {
-      id: cart.id,
-      status: cart.status,
-      email: cart.email,
-      updatedAt: cart.updatedAt,
-    },
+    cart: cart
+      ? {
+          id: cart.id,
+          status: cart.status,
+          email: cart.email,
+          updatedAt: cart.updatedAt,
+        }
+      : null,
     items,
     subtotalSatang: subtotal,
     itemCount: items.reduce((sum, i) => sum + i.quantity, 0),
@@ -95,7 +100,7 @@ export const POST: RequestHandler = async ({
   const svc = new CartService(env.DB);
   const cart = await svc.ensureCart({
     sessionId,
-    userId: locals.user?.id,
+    userId: locals.user?.id ?? null,
   });
 
   try {
@@ -104,39 +109,44 @@ export const POST: RequestHandler = async ({
       variantId: body.variantId,
       quantity,
     });
+    // 0053: the cart carries the visitor's consent-gated attribution.
+    background(platform, syncCartAttribution(env.DB, cart, cookies));
     // Fire add_to_cart tagged with the canonical productId (not the
     // variantId — that broke the per-product dashboard's join).
     // Resolve productId via a single-row select — cheap; fire-and-forget.
-    void (async () => {
-      try {
-        const dbLite = drizzle(env.DB);
-        const variantRow = await dbLite
-          .select({ productId: shopProductVariants.productId })
-          .from(shopProductVariants)
-          .where(eq(shopProductVariants.id, item.variantId))
-          .limit(1)
-          .get();
-        if (!variantRow) return;
-        await track(
-          env.DB,
-          "add_to_cart",
-          {
-            productId: variantRow.productId,
-            variantId: item.variantId,
-            quantity: item.quantity,
-            priceSatang: item.priceSatangAtAdd,
-          },
-          buildEventContext({
-            url,
-            request,
-            sessionId,
-            userId: locals.user?.id ?? null,
-          }),
-        );
-      } catch {
-        /* analytics failure never blocks — swallow */
-      }
-    })();
+    background(
+      platform,
+      (async () => {
+        try {
+          const dbLite = drizzle(env.DB);
+          const variantRow = await dbLite
+            .select({ productId: shopProductVariants.productId })
+            .from(shopProductVariants)
+            .where(eq(shopProductVariants.id, item.variantId))
+            .limit(1)
+            .get();
+          if (!variantRow) return;
+          await track(
+            env.DB,
+            "add_to_cart",
+            {
+              productId: variantRow.productId,
+              variantId: item.variantId,
+              quantity: item.quantity,
+              priceSatang: item.priceSatangAtAdd,
+            },
+            buildEventContext({
+              url,
+              request,
+              sessionId,
+              userId: locals.user?.id ?? null,
+            }),
+          );
+        } catch {
+          /* analytics failure never blocks — swallow */
+        }
+      })(),
+    );
     return json({ ok: true, item });
   } catch (err) {
     if (err instanceof CartError) {
@@ -174,7 +184,7 @@ export const PATCH: RequestHandler = async ({
   const svc = new CartService(env.DB);
   const cart = await svc.ensureCart({
     sessionId,
-    userId: locals.user?.id,
+    userId: locals.user?.id ?? null,
   });
   try {
     const item = await svc.setQuantity({
@@ -214,7 +224,7 @@ export const DELETE: RequestHandler = async ({
   const svc = new CartService(env.DB);
   const cart = await svc.ensureCart({
     sessionId,
-    userId: locals.user?.id,
+    userId: locals.user?.id ?? null,
   });
   await svc.removeItem({
     cartId: cart.id,

@@ -1,256 +1,393 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { enhance } from '$app/forms';
-	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Package, Plus, Archive, Trash2 } from 'lucide-svelte';
+	import { Package, Plus, FolderPlus, Archive, Trash2, Pencil, ExternalLink, RotateCcw, Download } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
 	import {
-		PageShell,
-		PageHeader,
-		DataTable,
-		TableToolbar,
+		Page,
+		IndexTable,
 		StatusBadge,
+		EmptyState,
+		ActionMenu,
+		ResourcePicker,
+		Thumbnail,
+		toast,
+		submitAction,
+		confirmAction,
 		type Column,
-		type SortDirection
+		type Filter,
+		type IndexView,
+		type MenuAction
 	} from '$lib/components/admin';
+	import { statusLabel } from '$lib/components/admin/status-map';
 	import * as m from '$lib/paraglide/messages';
-	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatMoney, formatNumber } from '$lib/i18n/format';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
 	type Product = PageData['products'][number];
 
-	let selected = $state<string[]>([]);
+	const locale = getLocale();
 
-	// Archive/delete are admin-only server-side; hide the buttons from
-	// editors so the bulk bar never offers an action that 403s.
+	// Archive/delete are admin-only server-side; editors never see an
+	// action that would 403.
 	const isAdmin = $derived(
 		page.data.user?.role === 'admin' || page.data.user?.role === 'super_admin'
 	);
 
-	// Row set changes (filter, search, sort, mutation) invalidate the
-	// selection — a hidden selected row would silently receive bulk ops.
-	$effect(() => {
-		const visible = new Set(data.products.map((p) => p.id));
-		if (selected.some((id) => !visible.has(id))) {
-			selected = selected.filter((id) => visible.has(id));
-		}
-	});
+	const views = $derived<IndexView[]>([
+		{ label: m.cms_filter_all(), value: '', count: data.counts.all },
+		{ label: m.shop_admin_status_active(), value: 'active', count: data.counts.active },
+		{ label: m.status_draft(), value: 'draft', count: data.counts.draft },
+		{ label: m.status_archived(), value: 'archived', count: data.counts.archived }
+	]);
 
-	function onSort(key: string, dir: SortDirection) {
-		const url = new URL(page.url);
-		url.searchParams.set('sort', key);
-		url.searchParams.set('dir', dir);
-		// Current route + new query params — no route ID exists to
-		// resolve() (same case as TableToolbar's navigateWith).
-		// eslint-disable-next-line svelte/no-navigation-without-resolve
-		goto(url, { noScroll: true });
-	}
+	const manualCollections = $derived(data.collections.filter((c) => c.kind === 'manual'));
+	const collectionTitle = $derived(new Map(data.collections.map((c) => [c.id, c.title])));
 
-	const filters = [
+	const filters = $derived<Filter[]>([
 		{
+			// Same parameter as the tabs, so the chip and the tab agree.
 			param: 'status',
 			label: m.cms_filter_status(),
+			options: ['active', 'draft', 'archived'].map((v) => ({
+				value: v,
+				label: statusLabel('product', v)
+			}))
+		},
+		{
+			param: 'collection',
+			label: m.shop_admin_collections(),
+			options: data.collections.map((c) => ({ value: c.id, label: c.title }))
+		},
+		{
+			param: 'stock',
+			label: m.shop_prod_filter_stock(),
 			options: [
-				{ value: 'draft', label: m.status_draft() },
-				{ value: 'active', label: m.shop_admin_status_active() },
-				{ value: 'archived', label: m.status_archived() }
+				{ value: 'in', label: m.shop_admin_in_stock() },
+				{ value: 'low', label: m.shop_prod_stock_low_filter() },
+				{ value: 'out', label: m.shop_prod_stock_out() }
 			]
+		},
+		{
+			param: 'lang',
+			label: m.shop_prod_filter_language(),
+			options: [{ value: 'missing_th', label: m.shop_prod_missing_thai() }]
+		},
+		{
+			param: 'vendor',
+			label: m.shop_admin_vendor(),
+			pinned: false,
+			options: data.vendors.map((v) => ({ value: v, label: v }))
+		},
+		{
+			param: 'type',
+			label: m.shop_admin_product_type(),
+			pinned: false,
+			options: data.productTypes.map((v) => ({ value: v, label: v }))
 		}
-	];
+	]);
+
+	let selected = $state<string[]>([]);
+	// A row hidden by a filter change must not stay selected: it would
+	// silently receive the bulk action.
+	$effect(() => {
+		const visible = new Set(data.products.map((p) => p.id));
+		const kept = selected.filter((id) => visible.has(id));
+		if (kept.length !== selected.length) selected = kept;
+	});
+
+	const editHref = (p: Product) => resolve('/(admin)/admin/shop/products/[id]', { id: p.id });
+	const storefrontHref = (p: Product) => `/${locale}/products/${p.slug}`;
+	const imageSrc = (p: Product) => (p.imageMediaId ? `/api/media/${p.imageMediaId}` : null);
+
+	function inventoryText(p: Product): string {
+		if (!p.tracked) return m.shop_prod_inventory_untracked();
+		const qty = formatNumber(p.available, locale);
+		return p.variantCount > 1
+			? m.shop_prod_inventory_for_variants({ count: qty, variants: String(p.variantCount) })
+			: m.shop_prod_inventory_in_stock({ count: qty });
+	}
+	function inventoryTone(p: Product): string {
+		if (!p.tracked) return 'text-muted-foreground';
+		if (!p.inStock) return 'text-[color:var(--admin-critical-text)]';
+		if (p.lowVariants > 0) return 'text-[color:var(--admin-attention-text)]';
+		return '';
+	}
+
+	// ── Actions ─────────────────────────────────────────────────────
+	/**
+	 * Archive is reversible, so it acts at once and offers Undo in the
+	 * toast (restores each product's previous status through ?/bulk)
+	 * instead of asking first.
+	 */
+	async function archive(products: Product[]) {
+		const live = products.filter((p) => p.status !== 'archived');
+		if (live.length === 0) return;
+		try {
+			await submitAction('?/bulk', { ids: live.map((p) => p.id), op: 'archive' });
+		} catch {
+			toast.error(m.admin_toast_error());
+			return;
+		}
+		selected = [];
+		const message =
+			live.length === 1
+				? m.shop_admin_archived_toast({ title: live[0].title })
+				: m.shop_prod_archived_many({ count: String(live.length) });
+		toast.undoable(message, async () => {
+			const active = live.filter((p) => p.status === 'active').map((p) => p.id);
+			const draft = live.filter((p) => p.status === 'draft').map((p) => p.id);
+			if (active.length) await submitAction('?/bulk', { ids: active, op: 'activate' });
+			if (draft.length) await submitAction('?/bulk', { ids: draft, op: 'draft' });
+		});
+	}
+
+	async function unarchive(p: Product) {
+		try {
+			await submitAction('?/bulk', { ids: [p.id], op: 'draft' });
+			toast.success(m.shop_prod_unarchived({ title: p.title }));
+		} catch {
+			toast.error(m.admin_toast_error());
+		}
+	}
+
+	async function setStatus(op: 'activate' | 'draft') {
+		const ids = [...selected];
+		try {
+			await submitAction('?/bulk', { ids, op });
+			selected = [];
+			toast.success(m.shop_prod_status_updated({ count: String(ids.length) }));
+		} catch {
+			toast.error(m.admin_toast_error());
+		}
+	}
+
+	async function remove(products: Product[]) {
+		const count = products.length;
+		const ok = await confirmAction({
+			title:
+				count === 1
+					? m.shop_admin_delete_confirm({ title: products[0].title })
+					: m.shop_prod_delete_many_title({ count: String(count) }),
+			body: m.shop_admin_delete_product_help(),
+			confirmLabel: m.shop_admin_delete(),
+			tone: 'critical'
+		});
+		if (!ok) return;
+		try {
+			// The server re-checks confirmCount against the id list.
+			await submitAction('?/bulk', {
+				ids: products.map((p) => p.id),
+				op: 'delete',
+				confirmCount: String(count)
+			});
+			selected = [];
+			toast.success(m.shop_prod_deleted({ count: String(count) }));
+		} catch {
+			toast.error(m.admin_toast_error());
+		}
+	}
+
+	let collectionPickerOpen = $state(false);
+	async function addToCollection(ids: string[]) {
+		const collectionId = ids[0];
+		if (!collectionId) return;
+		const productIds = [...selected];
+		try {
+			await submitAction('?/bulk', { ids: productIds, op: 'add_to_collection', collectionId });
+			selected = [];
+			toast.success(
+				m.shop_prod_added_to_collection({
+					count: String(productIds.length),
+					collection: collectionTitle.get(collectionId) ?? ''
+				})
+			);
+		} catch {
+			toast.error(m.admin_toast_error());
+		}
+	}
+
+	const selectedRows = $derived(data.products.filter((p) => selected.includes(p.id)));
+
+	const bulkMore = $derived<MenuAction[]>(
+		isAdmin
+			? [
+					{ label: m.admin_bulk_archive(), icon: Archive, onSelect: () => archive(selectedRows) },
+					{ label: m.admin_bulk_delete(), icon: Trash2, tone: 'critical', onSelect: () => remove(selectedRows) }
+				]
+			: []
+	);
+
+	/** One menu per row replaces the archive and red trash icons. */
+	function rowActions(p: Product): MenuAction[] {
+		const items: MenuAction[] = [{ label: m.shop_prod_edit(), icon: Pencil, href: editHref(p) }];
+		if (p.status === 'active') {
+			items.push({ label: m.shop_prod_view_storefront(), icon: ExternalLink, href: storefrontHref(p), external: true });
+		}
+		if (isAdmin) {
+			items.push(
+				p.status === 'archived'
+					? { label: m.shop_prod_unarchive(), icon: RotateCcw, onSelect: () => unarchive(p) }
+					: { label: m.shop_admin_archive(), icon: Archive, onSelect: () => archive([p]) },
+				{ label: m.shop_admin_delete(), icon: Trash2, tone: 'critical', onSelect: () => remove([p]) }
+			);
+		}
+		return items;
+	}
 
 	const columns: Column<Product>[] = [
 		{ key: 'title', header: m.shop_admin_col_title(), sortable: true, cell: titleCell },
-		{ key: 'slug', header: m.shop_admin_col_slug(), cell: slugCell },
 		{ key: 'status', header: m.cms_filter_status(), sortable: true, cell: statusCell },
-		{
-			key: 'price',
-			header: m.shop_admin_price_from(),
-			align: 'right',
-			numeric: true,
-			sortable: true,
-			cell: priceCell
-		},
-		{ key: 'stock', header: m.shop_admin_col_stock(), cell: stockCell },
-		{ key: 'actions', header: '', align: 'right', class: 'w-32', cell: actionsCell }
+		{ key: 'inventory', header: m.shop_prod_col_inventory(), sortable: true, cell: inventoryCell },
+		{ key: 'price', header: m.shop_admin_price_from(), align: 'right', numeric: true, sortable: true, cell: priceCell },
+		{ key: 'type', header: m.shop_admin_product_type(), cell: typeCell, class: 'hidden xl:table-cell' },
+		{ key: 'languages', header: m.shop_prod_col_languages(), cell: languagesCell, class: 'hidden lg:table-cell' },
+		{ key: 'actions', header: m.shop_prod_col_actions(), align: 'right', cell: actionsCell, mobile: 'hidden' }
 	];
 </script>
 
-{#snippet titleCell(product: Product)}
-	<a
-		href={resolve('/(admin)/admin/shop/products/[id]', { id: product.id })}
-		class="rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-	>
-		{product.title}
-	</a>
+{#snippet thumb(p: Product)}
+	<Thumbnail src={imageSrc(p)} />
 {/snippet}
 
-{#snippet slugCell(product: Product)}
-	<code class="text-xs text-muted-foreground">{product.slug}</code>
-{/snippet}
-
-{#snippet statusCell(product: Product)}
-	<StatusBadge status={product.status} />
-{/snippet}
-
-{#snippet priceCell(product: Product)}
-	{product.priceFromSatang != null ? formatSatang(product.priceFromSatang as Satang) : '—'}
-{/snippet}
-
-{#snippet stockCell(product: Product)}
-	{#if product.inStock}
-		<StatusBadge status="active" tone="success" label={m.shop_admin_in_stock()} />
-	{:else}
-		<StatusBadge status="out" tone="danger" label={m.shop_admin_out_of_stock()} />
+{#snippet titleCell(p: Product)}
+	<span class="block max-w-[22rem] truncate">{p.title}</span>
+	{#if p.vendor || p.variantCount > 1}
+		<span class="block max-w-[22rem] truncate text-xs font-normal text-muted-foreground">
+			{[p.vendor, p.variantCount > 1 ? m.shop_prod_variant_count({ count: String(p.variantCount) }) : null]
+				.filter(Boolean)
+				.join(' · ')}
+		</span>
 	{/if}
 {/snippet}
 
-{#snippet actionsCell(product: Product)}
-	<div class="flex justify-end gap-1">
-		{#if product.status !== 'archived'}
-			<form method="POST" action="?/archive" use:enhance class="inline">
-				<input type="hidden" name="id" value={product.id} />
-				<Button type="submit" variant="ghost" size="sm" title={m.shop_admin_archive()}>
-					<Archive class="h-4 w-4" />
-				</Button>
-			</form>
-		{/if}
-		<form
-			method="POST"
-			action="?/delete"
-			use:enhance={() => async ({ update }) => {
-				if (!confirm(m.shop_admin_delete_confirm_permanent({ title: product.title }))) return;
-				await update();
-			}}
-			class="inline"
-		>
-			<input type="hidden" name="id" value={product.id} />
-			<Button type="submit" variant="ghost" size="sm" title={m.shop_admin_delete()} class="text-destructive">
-				<Trash2 class="h-4 w-4" />
-			</Button>
-		</form>
-	</div>
+{#snippet statusCell(p: Product)}
+	<StatusBadge domain="product" status={p.status} />
 {/snippet}
 
-<PageShell width="wide">
-	<PageHeader title={m.shop_admin_products()} icon={Package}>
-		{#snippet actions()}
-			<Button href={resolve('/(admin)/admin/shop/products/new')}>
-				<Plus class="h-4 w-4" />
-				{m.shop_admin_new_product()}
-			</Button>
-		{/snippet}
-	</PageHeader>
+{#snippet inventoryCell(p: Product)}
+	<span class="whitespace-nowrap {inventoryTone(p)}">{inventoryText(p)}</span>
+{/snippet}
 
-	<TableToolbar
-		searchPlaceholder={m.shop_search_products()}
-		{filters}
-		selectedCount={selected.length}
-		onClearSelection={() => (selected = [])}
-	>
-		{#snippet bulkActions()}
-			<!-- Status flips: editor+. One form per op, ids as repeated fields. -->
-			<form
-				method="POST"
-				action="?/bulk"
-				use:enhance={() => async ({ update }) => {
-					selected = [];
-					await update();
-				}}
-				class="inline"
-			>
-				{#each selected as id (id)}<input type="hidden" name="ids" value={id} />{/each}
-				<input type="hidden" name="op" value="activate" />
-				<Button type="submit" variant="outline" size="sm">{m.admin_bulk_set_active()}</Button>
-			</form>
-			<form
-				method="POST"
-				action="?/bulk"
-				use:enhance={() => async ({ update }) => {
-					selected = [];
-					await update();
-				}}
-				class="inline"
-			>
-				{#each selected as id (id)}<input type="hidden" name="ids" value={id} />{/each}
-				<input type="hidden" name="op" value="draft" />
-				<Button type="submit" variant="outline" size="sm">{m.admin_bulk_set_draft()}</Button>
-			</form>
-			{#if isAdmin}
-				<form
-					method="POST"
-					action="?/bulk"
-					use:enhance={() => async ({ update }) => {
-						selected = [];
-						await update();
-					}}
-					class="inline"
-				>
-					{#each selected as id (id)}<input type="hidden" name="ids" value={id} />{/each}
-					<input type="hidden" name="op" value="archive" />
-					<Button type="submit" variant="outline" size="sm">
-						<Archive class="h-4 w-4" />
-						{m.admin_bulk_archive()}
-					</Button>
-				</form>
-				<!--
-					Typed-confirm: deleting N products is unrecoverable, so the
-					admin must type the selection count. The server re-checks
-					`confirmCount` against the id list.
-				-->
-				<form
-					method="POST"
-					action="?/bulk"
-					use:enhance={({ cancel, formData }) => {
-						const count = selected.length;
-						const typed = prompt(m.admin_bulk_delete_prompt({ count }));
-						if (typed?.trim() !== String(count)) {
-							cancel();
-							return;
-						}
-						formData.set('confirmCount', String(count));
-						return async ({ update }) => {
-							selected = [];
-							await update();
-						};
-					}}
-					class="inline"
-				>
-					{#each selected as id (id)}<input type="hidden" name="ids" value={id} />{/each}
-					<input type="hidden" name="op" value="delete" />
-					<Button type="submit" variant="outline" size="sm" class="text-destructive">
-						<Trash2 class="h-4 w-4" />
-						{m.admin_bulk_delete()}
-					</Button>
-				</form>
-			{/if}
-		{/snippet}
-	</TableToolbar>
+{#snippet priceCell(p: Product)}
+	<span class="whitespace-nowrap">{p.priceFromSatang === null ? '—' : formatMoney(p.priceFromSatang, locale)}</span>
+{/snippet}
 
-	<DataTable
+{#snippet typeCell(p: Product)}
+	<span class="whitespace-nowrap text-muted-foreground">{p.productType ?? '—'}</span>
+{/snippet}
+
+{#snippet languagesCell(p: Product)}
+	<span class="inline-flex items-center gap-1.5 text-xs">
+		<span class="rounded border border-border px-1.5 py-0.5">EN</span>
+		{#if p.hasThai}
+			<span class="rounded border border-border px-1.5 py-0.5">TH</span>
+		{:else}
+			<span
+				class="rounded border border-dashed border-[color:var(--admin-attention-text)] px-1.5 py-0.5 text-[color:var(--admin-attention-text)]"
+				title={m.shop_prod_missing_thai()}
+			>
+				TH<span class="sr-only"> ({m.shop_prod_missing_thai()})</span>
+			</span>
+		{/if}
+	</span>
+{/snippet}
+
+{#snippet actionsCell(p: Product)}
+	<ActionMenu
+		items={rowActions(p)}
+		label={m.admin_row_actions({ name: p.title })}
+		iconOnly
+		variant="ghost"
+		size="sm"
+	/>
+{/snippet}
+
+{#snippet mobileCard(p: Product)}
+	<!-- Phone card (benchmark §4.4): title, then stock · price, then the badge. -->
+	<span class="block truncate text-sm font-semibold">{p.title}</span>
+	<span class="mt-0.5 block truncate text-[13px] text-muted-foreground">
+		<span class={inventoryTone(p)}>{inventoryText(p)}</span>
+		{#if p.priceFromSatang !== null}· {formatMoney(p.priceFromSatang, locale)}{/if}
+	</span>
+	<span class="mt-1.5 flex flex-wrap items-center gap-1.5">
+		<StatusBadge domain="product" status={p.status} />
+		{#if !p.hasThai}
+			<span class="text-xs text-[color:var(--admin-attention-text)]">{m.shop_prod_missing_thai()}</span>
+		{/if}
+	</span>
+{/snippet}
+
+{#snippet emptyAction()}
+	<Button href={resolve('/(admin)/admin/shop/products/new')}>
+		<Plus aria-hidden="true" />
+		{m.shop_admin_create_first_product()}
+	</Button>
+{/snippet}
+
+<svelte:head>
+	<title>{m.shop_admin_products()} — {m.cms_app_name()}</title>
+</svelte:head>
+
+<Page
+	title={m.shop_admin_products()}
+	width="wide"
+	primaryAction={{ label: m.shop_admin_new_product(), icon: Plus, href: resolve('/(admin)/admin/shop/products/new') }}
+	secondaryActions={data.tonbabImport
+		? [{ label: m.psync_import_button(), icon: Download, href: resolve('/(admin)/admin/shop/products/import') }]
+		: []}
+>
+	<IndexTable
+		caption={m.shop_admin_products()}
 		{columns}
 		rows={data.products}
 		getKey={(p) => p.id}
+		rowHref={editHref}
+		rowLabel={(p) => p.title}
+		thumbnail={thumb}
+		mobileRow={mobileCard}
+		{views}
+		viewParam="status"
+		savedViews={data.savedViews}
+		savedViewResource="products"
+		searchPlaceholder={m.shop_prod_search()}
+		{filters}
+		sortKey={data.sort ?? undefined}
+		sortDir={data.dir}
 		selectable
 		{selected}
 		onSelectionChange={(keys) => (selected = keys)}
-		sortKey={data.sort ?? undefined}
-		sortDir={data.dir}
-		{onSort}
+		page={data.page}
+		pageSize={data.pageSize}
+		total={data.total}
 	>
-		{#snippet empty()}
-			{#if data.search || data.statusFilter}
-				<!-- A search matching nothing must not read as "you have no products". -->
-				<p class="text-sm text-muted-foreground">{m.admin_no_results()}</p>
-			{:else}
-				<p class="mb-4 text-sm text-muted-foreground">{m.shop_admin_no_products()}</p>
-				<Button href={resolve('/(admin)/admin/shop/products/new')}>
-					<Plus class="h-4 w-4" />
-					{m.shop_admin_create_first_product()}
+		{#snippet bulkActions()}
+			<Button variant="outline" size="sm" onclick={() => setStatus('activate')}>{m.admin_bulk_set_active()}</Button>
+			<Button variant="outline" size="sm" onclick={() => setStatus('draft')}>{m.admin_bulk_set_draft()}</Button>
+			{#if manualCollections.length > 0}
+				<Button variant="outline" size="sm" onclick={() => (collectionPickerOpen = true)}>
+					<FolderPlus aria-hidden="true" />
+					{m.shop_prod_add_to_collection()}
 				</Button>
 			{/if}
+			{#if bulkMore.length > 0}
+				<ActionMenu items={bulkMore} label={m.admin_more_actions()} iconOnly size="sm" />
+			{/if}
 		{/snippet}
-	</DataTable>
-</PageShell>
+		{#snippet empty()}
+			<EmptyState icon={Package} title={m.shop_admin_no_products()} action={emptyAction} />
+		{/snippet}
+	</IndexTable>
+</Page>
+
+<ResourcePicker
+	bind:open={collectionPickerOpen}
+	title={m.shop_prod_add_to_collection()}
+	items={manualCollections.map((c) => ({ id: c.id, title: c.title }))}
+	multiple={false}
+	confirmLabel={m.shop_prod_add()}
+	onConfirm={(ids) => addToCollection(ids)}
+/>

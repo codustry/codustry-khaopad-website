@@ -1,5 +1,5 @@
 import { error, json } from "@sveltejs/kit";
-import { authenticate, hasScope } from "$lib/server/api-auth";
+import { apiCacheHeaders, authenticate, hasScope } from "$lib/server/api-auth";
 import type { RequestHandler } from "./$types";
 
 /**
@@ -39,6 +39,6 @@ export const GET: RequestHandler = async ({ request, params, locals }) => {
       commentsMode: article.commentsMode,
       localizations: article.localizations,
     },
-    { headers: { "cache-control": "public, max-age=120" } },
+    { headers: apiCacheHeaders(120) },
   );
 };

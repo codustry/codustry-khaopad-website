@@ -1,10 +1,16 @@
 import { HAS_CODE_PRIVACY_PAGE } from "$lib/marketing/legal";
-import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
 import { loadNavigation, navItemHref } from "$lib/server/content/navigation";
 import type { Locale } from "$lib/server/content/types";
 import { CartService } from "$plugins/shop/cart-service";
 import { readCartSession } from "$plugins/shop/cart-cookie";
 import { resolveFeedUrl } from "$plugins/careers/service";
+import { publicSiteSettings } from "$lib/server/public-settings";
+import {
+  CLOUDFLARE_WEB_ANALYTICS_CSP,
+  mergeCspAdditions,
+  pixelCsp,
+} from "$lib/server/http/csp";
+import { pixelConfigFromSettings } from "$lib/marketing/pixels";
 import type { LayoutServerLoad } from "./$types";
 
 export const load: LayoutServerLoad = async ({
@@ -13,8 +19,34 @@ export const load: LayoutServerLoad = async ({
   platform,
   depends,
 }) => {
-  const siteSettings = await locals.content.getSettings().catch(() => null);
-  const consent = parseConsent(cookies.get(CONSENT_COOKIE));
+  depends("/api/shop/cart");
+  // The independent reads run together: on an uncached render they were
+  // three-plus sequential D1 round trips before the page could start.
+  const [siteSettings, privacyPage, nav, cartItemCount] = await Promise.all([
+    locals.content.getSettings().catch(() => null),
+    locals.content.getPageBySlug("privacy-policy").catch(() => null),
+    loadNavigation(locals.content, ["primary", "footer"]),
+    loadCartItemCount(),
+  ]);
+  // Never read the consent cookie (or any other per-visitor value that
+  // ends up in the page) here for rendering. Cookieless responses are
+  // edge-cached by URL and served to everyone, so the SSR output must
+  // be the same for every visitor. The browser reads its own consent
+  // cookie after hydration (see +layout.svelte, readConsentCookie).
+  // Requests that DO carry a consent/cart/session cookie are sent
+  // `private, no-store` by the cache policy, so the cart badge below
+  // never reaches a shared cache. See $lib/server/http/cache-policy.ts.
+
+  // The Web Analytics beacon needs its two origins in the CSP; add them
+  // only when a token is configured.
+  // Marketing pixels: their origins are allowed only for destinations
+  // with an id set; the browser loader still waits for the visitor's
+  // own opt-in before loading any of them.
+  const csp = mergeCspAdditions(
+    siteSettings?.cfaToken ? CLOUDFLARE_WEB_ANALYTICS_CSP : null,
+    pixelCsp(pixelConfigFromSettings(siteSettings)),
+  );
+  if (csp) locals.cspAdditions = csp;
 
   // Only offer the cookie banner's "learn more" link when a privacy page
   // actually exists. The href used to be hardcoded, so every install
@@ -22,9 +54,6 @@ export const load: LayoutServerLoad = async ({
   // banner — the one link on that banner that legally ought to work.
   // Looked up rather than configured so it self-corrects when an operator
   // publishes (or unpublishes) the page.
-  const privacyPage = await locals.content
-    .getPageBySlug("privacy-policy")
-    .catch(() => null);
   // Codustry: the privacy policy is a code route
   // (src/routes/(www)/[locale]/privacy-policy), so it always exists.
   const hasPrivacyPage =
@@ -36,7 +65,6 @@ export const load: LayoutServerLoad = async ({
   // arrays so the layout's header/footer can iterate without doing
   // any database work itself.
   const locale = (locals.locale ?? "en") as Locale;
-  const nav = await loadNavigation(locals.content, ["primary", "footer"]);
   const renderMenu = (key: string) => {
     const menu = nav.menus[key];
     if (!menu) return [];
@@ -56,8 +84,7 @@ export const load: LayoutServerLoad = async ({
   // minted on every page of the site. `depends` lets the cart page's
   // existing `invalidate('/api/shop/cart')` refresh the badge without a
   // full reload, so the count stays live after add/remove/qty changes.
-  depends("/api/shop/cart");
-  const cartItemCount = await (async () => {
+  async function loadCartItemCount(): Promise<number> {
     const env = platform?.env;
     if (!env) return 0;
     // No cart cookie means no cart yet — skip the query entirely rather
@@ -67,7 +94,11 @@ export const load: LayoutServerLoad = async ({
     if (!sessionId) return 0;
     try {
       const svc = new CartService(env.DB);
-      const cart = await svc.ensureCart({ sessionId, userId: locals.user?.id });
+      const cart = await svc.findCart({
+        sessionId,
+        userId: locals.user?.id ?? null,
+      });
+      if (!cart) return 0;
       const items = await svc.listCartItems(cart.id);
       return items.reduce((sum, i) => sum + i.quantity, 0);
     } catch {
@@ -75,7 +106,7 @@ export const load: LayoutServerLoad = async ({
       // degrade to a badge-less cart icon.
       return 0;
     }
-  })();
+  }
 
   // Careers nav entry — shown only when a feed URL is configured. The
   // route itself 404s when unset, so rendering the link unconditionally
@@ -84,10 +115,14 @@ export const load: LayoutServerLoad = async ({
 
   return {
     locale: locals.locale,
-    siteSettings,
-    consent,
+    // Only the keys public components read; never secrets such as
+    // newsletter.resendKey or operator contact details.
+    siteSettings: publicSiteSettings(siteSettings),
     hasPrivacyPage,
     hasCareers,
+    // Resized shop images need Cloudflare Image Transformations on the
+    // zone; opt-in per deployment (see $lib/shop/image).
+    imageTransforms: platform?.env?.IMAGE_TRANSFORMS === "true",
     cartItemCount,
     nav: {
       primary: renderMenu("primary"),

@@ -1,12 +1,14 @@
 <script lang="ts">
-	import { BarChart3, Download } from 'lucide-svelte';
+	import { BarChart3, Download } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader, DataTable, type Column } from '$lib/components/admin';
-	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatMoney } from '$lib/i18n/format';
 	import * as m from '$lib/paraglide/messages';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
+	const money = (satang: number) => formatMoney(satang, getLocale());
 
 	type DayRow = PageData['report']['days'][number];
 
@@ -29,21 +31,25 @@
 	<span class="font-mono text-xs">{r.date}</span>
 {/snippet}
 {#snippet ordersCell(r: DayRow)}{r.orders}{/snippet}
-{#snippet grossCell(r: DayRow)}{formatSatang(r.grossSatang as Satang)}{/snippet}
-{#snippet discountsCell(r: DayRow)}{formatSatang(r.discountSatang as Satang)}{/snippet}
-{#snippet netCell(r: DayRow)}{formatSatang(r.netSatang as Satang)}{/snippet}
+{#snippet grossCell(r: DayRow)}{money(r.grossSatang)}{/snippet}
+{#snippet discountsCell(r: DayRow)}{money(r.discountSatang)}{/snippet}
+{#snippet netCell(r: DayRow)}{money(r.netSatang)}{/snippet}
 {#snippet vatCell(r: DayRow)}
 	{#if r.vatExclusiveSatang > 0}
-		<div>{formatSatang(r.vatExclusiveSatang as Satang)} <span class="text-xs text-muted-foreground">({m.shop_report_vat_exclusive_short()})</span></div>
+		<div>{money(r.vatExclusiveSatang)} <span class="text-xs text-muted-foreground">({m.shop_report_vat_exclusive_short()})</span></div>
 	{/if}
 	{#if r.vatIncludedSatang > 0}
-		<div>{formatSatang(r.vatIncludedSatang as Satang)} <span class="text-xs text-muted-foreground">({m.shop_report_vat_included_short()})</span></div>
+		<div>{money(r.vatIncludedSatang)} <span class="text-xs text-muted-foreground">({m.shop_report_vat_included_short()})</span></div>
 	{/if}
 	{#if r.vatExclusiveSatang === 0 && r.vatIncludedSatang === 0}—{/if}
 {/snippet}
 {#snippet refundsCell(r: DayRow)}
-	{r.refundSatang > 0 ? formatSatang(r.refundSatang as Satang) : '—'}
+	{r.refundSatang > 0 ? money(r.refundSatang) : '—'}
 {/snippet}
+
+<svelte:head>
+	<title>{m.shop_report_title()} — {m.cms_app_name()}</title>
+</svelte:head>
 
 <PageShell width="wide">
 	<PageHeader title={m.shop_report_title()} icon={BarChart3} />
@@ -88,19 +94,16 @@
 				</div>
 			{/snippet}
 			{@render stat(m.shop_report_col_orders(), String(data.report.totals.orders))}
-			{@render stat(m.shop_report_gross(), formatSatang(data.report.totals.grossSatang as Satang))}
-			{@render stat(m.shop_report_discounts(), formatSatang(data.report.totals.discountSatang as Satang))}
-			{@render stat(m.shop_report_net(), formatSatang(data.report.totals.netSatang as Satang))}
+			{@render stat(m.shop_report_gross(), money(data.report.totals.grossSatang))}
+			{@render stat(m.shop_report_discounts(), money(data.report.totals.discountSatang))}
+			{@render stat(m.shop_report_net(), money(data.report.totals.netSatang))}
 			{@render stat(
 				data.report.totals.vatIncludedSatang > 0 && data.report.totals.vatExclusiveSatang === 0
 					? m.shop_report_vat_included()
 					: m.shop_report_vat_collected(),
-				formatSatang(
-					(data.report.totals.vatExclusiveSatang +
-						data.report.totals.vatIncludedSatang) as Satang
-				)
+				money(data.report.totals.vatExclusiveSatang + data.report.totals.vatIncludedSatang)
 			)}
-			{@render stat(m.shop_report_refunds(), formatSatang(data.report.totals.refundSatang as Satang))}
+			{@render stat(m.shop_report_refunds(), money(data.report.totals.refundSatang))}
 		</div>
 
 		<p class="text-xs text-muted-foreground">{m.shop_report_vat_note()}</p>
@@ -109,7 +112,7 @@
 			<h2 class="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
 				{m.shop_report_by_day()}
 			</h2>
-			<DataTable {columns} rows={data.report.days} getKey={(r) => r.date}>
+			<DataTable {columns} rows={data.report.days} getKey={(r) => r.date} scrollLabel={m.shop_report_by_day()}>
 				{#snippet empty()}
 					<p class="text-sm text-muted-foreground">{m.shop_report_empty()}</p>
 				{/snippet}

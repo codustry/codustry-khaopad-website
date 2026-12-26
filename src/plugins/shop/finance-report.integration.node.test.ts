@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   buildFinanceReport,
+  collectedOrderTotals,
   financeReportToCsv,
   resolveReportRange,
 } from "./finance-report";
@@ -329,5 +330,54 @@ describe("D5 — range resolution", () => {
     expect(
       resolveReportRange("2026-03-01", "2026-02-01", new Date("2026-08-12")),
     ).toEqual({ from: "2026-02-01", to: "2026-03-01" });
+  });
+});
+
+describe("dashboard revenue tiles (collectedOrderTotals)", () => {
+  it("counts only orders that collected money, net of their refunds", async () => {
+    const fresh = new Database(":memory:");
+    applyMigrations(fresh);
+    const db = d1Shim(fresh);
+    const day = "2026-09-01T10:00:00.000Z";
+    seedOrder(fresh, "paid", {
+      createdAt: day,
+      financialStatus: "paid",
+      subtotal: 10_000,
+      total: 10_000,
+    });
+    seedOrder(fresh, "part", {
+      createdAt: day,
+      financialStatus: "partially_refunded",
+      subtotal: 20_000,
+      total: 20_000,
+    });
+    seedAdjustment(fresh, "r1", {
+      orderId: "part",
+      kind: "refund_partial",
+      amount: -5_000,
+      createdAt: day,
+    });
+    // An unpaid order anyone can create from the storefront, and a
+    // cancelled one: neither is revenue.
+    seedOrder(fresh, "pend", {
+      createdAt: day,
+      financialStatus: "pending",
+      subtotal: 999_999,
+      total: 999_999,
+    });
+    seedOrder(fresh, "canc", {
+      createdAt: day,
+      financialStatus: "cancelled",
+      subtotal: 50_000,
+      total: 50_000,
+    });
+    expect(await collectedOrderTotals(db, "2026-09-01")).toEqual({
+      orders: 2,
+      revenueSatang: 25_000,
+    });
+    expect(await collectedOrderTotals(db, "2026-09-02")).toEqual({
+      orders: 0,
+      revenueSatang: 0,
+    });
   });
 });

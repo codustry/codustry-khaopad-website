@@ -1,0 +1,32 @@
+{
+  "ok": true,
+  "api_version": "2026-12-25",
+  "results": [
+    {
+      "tonbab_product_id": "8b1d2c3e-0000-4000-8000-000000000001",
+      "revision": 7,
+      "result": "updated",
+      "product_id": "prd_oud_rose",
+      "ignored_fields": [],
+      "warnings": []
+    },
+    {
+      "tonbab_product_id": "grp-body-mist",
+      "revision": 3,
+      "result": "queued",
+      "product_id": null,
+      "ignored_fields": []
+    },
+    {
+      "tonbab_product_id": "8b1d2c3e-0000-4000-8000-000000000099",
+      "revision": 12,
+      "result": "updated",
+      "product_id": "prd_candle",
+      "reason": "hidden_on_web",
+      "ignored_fields": [],
+      "warnings": [
+        "hidden_on_web"
+      ]
+    }
+  ]
+}

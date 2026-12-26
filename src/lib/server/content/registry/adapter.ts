@@ -134,6 +134,51 @@ export function toCollectionDef(
 }
 
 /**
+ * Add inverse relations (`config.inverseOf`) to the defs they populate.
+ *
+ * A relation field `product_line.brand → brand (inverseOf:
+ * "product_lines")` makes `brand` populatable by `product_lines`: a
+ * list of the product lines pointing at it. This needs every collection
+ * at once, so it runs after `toCollectionDef` has built them all.
+ *
+ * Name clashes resolve deterministically, never by throwing at read
+ * time (a stored definition must not take the query layer down):
+ *
+ *  - a relation the target declares itself (including the synthesized
+ *    `localizations`) always wins over an inverse of the same name;
+ *  - between two owners claiming the same inverse name on one target,
+ *    the first by owner apiId then field apiId wins.
+ *
+ * `RegistryService.addField` rejects both at write time, so this only
+ * matters for rows that predate that check.
+ */
+export function attachInverseRelations(
+  defs: Map<string, CollectionDef>,
+  collections: CollectionWithFields[],
+): void {
+  const owners = [...collections].sort((a, b) =>
+    a.apiId < b.apiId ? -1 : a.apiId > b.apiId ? 1 : 0,
+  );
+  for (const owner of owners) {
+    const fields = owner.fields
+      .filter((f) => f.type === "relation")
+      .sort((a, b) => (a.apiId < b.apiId ? -1 : a.apiId > b.apiId ? 1 : 0));
+    for (const field of fields) {
+      const cfg = parseConfig(field.configJson) as Partial<RelationFieldConfig>;
+      if (!cfg.inverseOf || !cfg.target) continue;
+      const targetDef = defs.get(cfg.target);
+      if (!targetDef || cfg.inverseOf in targetDef.relations) continue;
+      targetDef.relations[cfg.inverseOf] = {
+        kind: "inverseEntryRelation",
+        fieldApiId: field.apiId,
+        target: owner.apiId,
+        cardinality: "many",
+      };
+    }
+  }
+}
+
+/**
  * Lift `data_json` keys onto the row.
  *
  * Base columns win on collision: a field named `status` cannot shadow
