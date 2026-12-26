@@ -13,7 +13,7 @@ main = ".svelte-kit/cloudflare/_worker.js"
 assets = { directory = ".svelte-kit/cloudflare", binding = "ASSETS" }
 
 # Workers Logs (upstream v5.0, #291): keeps console output and request logs
-# searchable in the dashboard (Workers → Logs). Inherited by [env.test].
+# searchable in the dashboard (Workers → Logs). Inherited by [env.staging].
 [observability]
 enabled = true
 head_sampling_rate = 1
@@ -80,44 +80,48 @@ BETTER_AUTH_URL = "https://www.codustry.com"
 CAREERS_FEED_URL = "https://api.tonbab.com/v1/public/careers/codustry/jobs"
 
 # ─── test.codustry.com — staging for design / content changes ─────────
-# Deploy: `pnpm build && wrangler deploy --env test` (never touches prod).
+# Deploy: `pnpm build && wrangler deploy --env staging` (never touches prod).
 # Own D1 (a copy of prod: `wrangler d1 export … --remote` → import) and
 # own KV so cache keys can't collide with prod. R2 is SHARED with prod so
 # media resolves — don't delete media from the test admin.
 # WORKERS_ENV ≠ "production" → every page is noindexed (fail-closed).
 # No RESEND_API_KEY secret here: contact-form tests are stored, not emailed.
-[env.test]
+# The env key is "staging" (Khao Pad convention: deploy.yml and the one-click
+# updater call `--env staging`). The Worker name and hostname keep their
+# original "test" names so the live Worker, its secrets and its custom domain
+# are unchanged.
+[env.staging]
 name = "codustry-website-test"
 routes = [{ pattern = "test.codustry.com", custom_domain = true }]
 
-[[env.test.d1_databases]]
+[[env.staging.d1_databases]]
 binding = "DB"
 database_name = "codustry-website-test-db"
 database_id = "8de42d69-976b-4dcc-b997-2c423d855267"
 migrations_dir = "drizzle"
 
-[[env.test.r2_buckets]]
+[[env.staging.r2_buckets]]
 binding = "MEDIA_BUCKET"
 bucket_name = "codustry-website-media"
 
-[[env.test.unsafe.bindings]]
+[[env.staging.unsafe.bindings]]
 name = "AUTH_RATE_LIMITER"
 type = "ratelimit"
 namespace_id = "1821"
 simple = { limit = 5, period = 10 }
 
 # `unsafe` is not inherited by named environments — repeat it here.
-[[env.test.unsafe.bindings]]
+[[env.staging.unsafe.bindings]]
 name = "ANALYTICS_RATE_LIMITER"
 type = "ratelimit"
 namespace_id = "1824"
 simple = { limit = 60, period = 60 }
 
-[[env.test.kv_namespaces]]
+[[env.staging.kv_namespaces]]
 binding = "CONTENT_CACHE"
 id = "8553ce1bda1f44b39e54d902d8db06ca"
 
-[env.test.vars]
+[env.staging.vars]
 WORKERS_ENV = "staging"
 SUPPORTED_LOCALES = "en,th"
 DEFAULT_LOCALE = "en"

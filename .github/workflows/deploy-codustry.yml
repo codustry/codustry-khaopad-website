@@ -4,8 +4,8 @@ name: Deploy codustry.com
 # engine's reference template (dispatch-only, never wired to our bindings) and
 # is overwritten on every engine merge, so our pipeline lives in its own file.
 #
-#   push to feat/**  → test       (codustry-website-test → https://test.codustry.com)
-#   manual dispatch  → test | production (codustry-website → https://www.codustry.com)
+#   push to feat/**  → staging    (codustry-website-test → https://test.codustry.com)
+#   manual dispatch  → staging | production (codustry-website → https://www.codustry.com)
 #
 # Production is never deployed by a push. Credentials are the org-level
 # CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID secrets shared with this repo.
@@ -19,11 +19,11 @@ on:
         description: "Target environment"
         required: true
         type: choice
-        default: test
-        options: [test, production]
+        default: staging
+        options: [staging, production]
 
 concurrency:
-  group: deploy-codustry-${{ github.event.inputs.environment || 'test' }}
+  group: deploy-codustry-${{ github.event.inputs.environment || 'staging' }}
   cancel-in-progress: false
 
 jobs:
@@ -64,8 +64,8 @@ jobs:
       environment: ${{ steps.pick.outputs.environment }}
       url: ${{ steps.pick.outputs.url }}
     environment:
-      name: ${{ github.event.inputs.environment || 'test' }}
-      url: ${{ (github.event.inputs.environment || 'test') == 'production' && 'https://www.codustry.com' || 'https://test.codustry.com' }}
+      name: ${{ github.event.inputs.environment || 'staging' }}
+      url: ${{ (github.event.inputs.environment || 'staging') == 'production' && 'https://www.codustry.com' || 'https://test.codustry.com' }}
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -83,7 +83,7 @@ jobs:
       - id: pick
         run: |
           set -euo pipefail
-          ENV="${{ github.event.inputs.environment || 'test' }}"
+          ENV="${{ github.event.inputs.environment || 'staging' }}"
           if [[ "$ENV" == "production" ]]; then
             echo "environment=production" >> "$GITHUB_OUTPUT"
             echo "url=https://www.codustry.com" >> "$GITHUB_OUTPUT"
@@ -91,9 +91,9 @@ jobs:
             echo "envflag=" >> "$GITHUB_OUTPUT"
             echo "d1=codustry-website-db" >> "$GITHUB_OUTPUT"
           else
-            echo "environment=test" >> "$GITHUB_OUTPUT"
+            echo "environment=staging" >> "$GITHUB_OUTPUT"
             echo "url=https://test.codustry.com" >> "$GITHUB_OUTPUT"
-            echo "envflag=--env test" >> "$GITHUB_OUTPUT"
+            echo "envflag=--env staging" >> "$GITHUB_OUTPUT"
             echo "d1=codustry-website-test-db" >> "$GITHUB_OUTPUT"
           fi
 
@@ -105,7 +105,7 @@ jobs:
       # Needs `D1 — Edit` on the token. The org token may only carry the
       # "Edit Cloudflare Workers" template, so a failure here is reported but
       # does not block the deploy; apply out of band if it warns:
-      #   pnpm exec wrangler d1 migrations apply <db> --remote [--env test]
+      #   pnpm exec wrangler d1 migrations apply <db> --remote [--env staging]
       - name: Apply D1 migrations
         id: migrate
         continue-on-error: true
@@ -117,17 +117,17 @@ jobs:
       - name: Deploy Worker
         run: pnpm exec wrangler deploy ${{ steps.pick.outputs.envflag }}
 
-      # The test worker has its own secret store. Generate BETTER_AUTH_SECRET
+      # The staging (test.codustry.com) worker has its own secret store. Generate BETTER_AUTH_SECRET
       # once if it is missing; never overwrite an existing value, and never
       # touch production secrets from CI.
-      - name: Ensure test worker secrets
-        if: steps.pick.outputs.environment == 'test'
+      - name: Ensure staging worker secrets
+        if: steps.pick.outputs.environment == 'staging'
         run: |
           set -euo pipefail
-          if pnpm exec wrangler secret list --env test 2>/dev/null | grep -q '"BETTER_AUTH_SECRET"'; then
-            echo "BETTER_AUTH_SECRET already set on the test worker."
+          if pnpm exec wrangler secret list --env staging 2>/dev/null | grep -q '"BETTER_AUTH_SECRET"'; then
+            echo "BETTER_AUTH_SECRET already set on the staging worker."
           else
-            openssl rand -base64 48 | tr -d '\n' | pnpm exec wrangler secret put BETTER_AUTH_SECRET --env test
+            openssl rand -base64 48 | tr -d '\n' | pnpm exec wrangler secret put BETTER_AUTH_SECRET --env staging
             echo "BETTER_AUTH_SECRET generated for the test worker."
           fi
 
