@@ -95,7 +95,7 @@
 	{@const current = valueOf(f)}
 	<fieldset class="space-y-1">
 		<legend class="type-help type-medium mb-1 text-muted-foreground">{f.label}</legend>
-		<label class="flex min-h-10 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted sm:min-h-8">
+		<label class="flex min-h-11 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted md:min-h-8">
 			<input
 				type="radio"
 				name="{idPrefix}-{f.param}"
@@ -108,7 +108,7 @@
 		</label>
 		{#each f.options as opt (opt.value)}
 			<label
-				class="flex min-h-10 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted sm:min-h-8"
+				class="flex min-h-11 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted md:min-h-8"
 			>
 				<input
 					type="radio"
@@ -253,7 +253,7 @@
 							<button
 								type="button"
 								onclick={() => addFilter(f)}
-								class="type-body flex min-h-9 w-full items-center rounded px-3 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+								class="type-body flex min-h-11 w-full items-center rounded px-3 md:min-h-9 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							>
 								{f.label}
 							</button>
@@ -268,7 +268,7 @@
 		<button
 			type="button"
 			onclick={onClearAll}
-			class="type-body type-medium h-8 rounded px-2 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			class="type-body type-medium h-11 rounded px-2 underline-offset-4 md:h-8 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 		>
 			{m.admin_filter_clear_all()}
 		</button>

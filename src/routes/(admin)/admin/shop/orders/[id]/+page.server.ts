@@ -176,6 +176,18 @@ export const load: PageServerLoad = async ({
       : null,
     // Refunds of offline payments send no money (see promptpay-direct).
     offlineRefund: isOfflineProvider(order.providerName),
+    // Whether a refund can go through at all: an online provider whose
+    // keys are not set up here would only fail after the dialog.
+    refundProviderReady:
+      order.paidAt !== null && refundableSatang > 0
+        ? isOfflineProvider(order.providerName) ||
+          Boolean(
+            await resolveProviderForRequest(
+              env,
+              order.providerName ?? "beam",
+            ).catch(() => null),
+          )
+        : false,
     payments: payments.map((p) => ({
       id: p.id,
       kind: p.kind,
@@ -653,7 +665,7 @@ export const actions: Actions = {
     const svc = orderServiceWithEvents(env.DB, locals.content, platform);
     await svc.markDelivered(params.id, { actorEmail: locals.user.email });
     await logAudit(env.DB, locals.user.id, "order.delivered", params.id, {});
-    return { success: true, message: "Marked delivered" };
+    return { success: true, message: m.shop_order_delivered_toast() };
   },
 
   /**

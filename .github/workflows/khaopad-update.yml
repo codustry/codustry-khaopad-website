@@ -4,7 +4,8 @@ name: Khao Pad update
 # /admin/settings/updates through the updater GitHub App, or by hand from
 # the Actions tab. See docs/UPDATING.md.
 #
-#   validate     check that the tag is a published release.
+#   validate     check that the tag is a published release, and whether
+#                the updater push App is configured.
 #   verify       merge the release tag into khaopad-update/<tag>, then
 #                install, compile messages, svelte-check, vitest, build,
 #                and upload the build. Read-only token, no secrets:
@@ -21,6 +22,22 @@ name: Khao Pad update
 #
 # Any conflict or failed check stops the run before anything is pushed;
 # the admin page reads the conflicted files back from the job log.
+#
+# Workflow files. GITHUB_TOKEN can never push changes to
+# .github/workflows. When the repo or org has the updater push App
+# (variable KHAOPAD_UPDATER_PUSH_APP_ID, secret KHAOPAD_UPDATER_PUSH_APP_PRIVATE_KEY),
+# the push job mints a short-lived token for this repo only, with
+# contents, pull-requests and workflows write, and releases that change
+# workflow files are applied and listed for review. Without the App they
+# stop with "Needs a developer", as before. A workflow file changed by
+# both the site and the release always stops as a conflict.
+#
+# Triggers. A GITHUB_TOKEN push starts no workflows. An App-token push
+# does, like a person's: the update branch is not `main`, so ci.yml's
+# push trigger does not match, and its pull_request trigger runs CI once
+# per Prepare (`opened` for a new PR, `synchronize` for a new push; the
+# body edit is `edited`, which ci.yml ignores). This workflow and
+# deploy.yml are dispatch-only, so nothing loops back into them.
 #
 # Inputs reach shell steps through `env:` only, never as `${{ }}` inside
 # a script, so a crafted input cannot become shell code.
@@ -55,6 +72,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       tag: ${{ steps.validate.outputs.tag }}
+      push_app: ${{ steps.push-app.outputs.configured }}
     steps:
       - name: Validate tag
         id: validate
@@ -77,6 +95,23 @@ jobs:
             exit 1
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      # Only a yes/no leaves this step: the key itself is read in the push
+      # job alone. (A step `if:` cannot test a secret, hence the output.)
+      - name: Check for the updater push App
+        id: push-app
+        env:
+          APP_ID: ${{ vars.KHAOPAD_UPDATER_PUSH_APP_ID }}
+          HAS_KEY: ${{ secrets.KHAOPAD_UPDATER_PUSH_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$APP_ID" && "$HAS_KEY" == "true" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Updater push App configured: workflow file changes can be applied."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "No updater push App: a release that changes workflow files needs a developer."
+          fi
 
   pick-runner:
     if: github.repository != 'codustry/khaopad'
@@ -111,6 +146,7 @@ jobs:
         env:
           TAG: ${{ needs.validate.outputs.tag }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ALLOW_WORKFLOW_CHANGES: ${{ needs.validate.outputs.push_app }}
         run: |
           set -euo pipefail
           cp scripts/khaopad-update-merge.sh "$RUNNER_TEMP/merge.sh"
@@ -164,9 +200,12 @@ jobs:
         if: ${{ always() && runner.environment == 'self-hosted' }}
         run: git clean -ffdxq
 
+  # The only job that writes, and the only one that may read the push
+  # App's key. Always GitHub-hosted (a fresh VM), never CI_RUNS_ON.
   push:
-    needs: verify
+    needs: [validate, verify]
     runs-on: ubuntu-latest
+    # GITHUB_TOKEN's scopes, used when the push App is not configured.
     permissions:
       contents: write
       pull-requests: write
@@ -174,9 +213,29 @@ jobs:
       head_sha: ${{ steps.push.outputs.head_sha }}
       pr_url: ${{ steps.pr.outputs.pr_url }}
     steps:
+      # Installation token for THIS repository only, with exactly the
+      # three permissions below. It expires within the hour and the
+      # action revokes it when the job ends.
+      - name: Mint updater push App token
+        id: app-token
+        if: needs.validate.outputs.push_app == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.KHAOPAD_UPDATER_PUSH_APP_ID }}
+          private-key: ${{ secrets.KHAOPAD_UPDATER_PUSH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      # The checkout keeps this token in .git/config for the push below.
+      # Nothing else runs in this job: no install, no repository code
+      # beyond the merge script copied from the default branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token || github.token }}
 
       # Same script, same inputs, and the remote branch pinned to what the
       # verify job saw: if anything moved, this fails instead of pushing
@@ -189,6 +248,7 @@ jobs:
           BRANCH_SHA: ${{ needs.verify.outputs.branch_sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           EXPECTED_TREE: ${{ needs.verify.outputs.tree }}
+          ALLOW_WORKFLOW_CHANGES: ${{ needs.validate.outputs.push_app }}
         run: |
           set -euo pipefail
           cp scripts/khaopad-update-merge.sh "$RUNNER_TEMP/merge.sh"
@@ -206,16 +266,19 @@ jobs:
         run: |
           set -euo pipefail
           # Fast-forward only: never overwrite a developer's push.
+          # With the push App's token this push may change workflow files,
+          # and it starts ci.yml on the pull request (see the top).
           git push origin "HEAD:refs/heads/${BRANCH}"
           echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Open or update pull request
         id: pr
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           TAG: ${{ needs.verify.outputs.tag }}
           BRANCH: ${{ needs.verify.outputs.branch }}
           BASE: ${{ github.event.repository.default_branch }}
+          BASE_SHA: ${{ needs.verify.outputs.base_sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -226,6 +289,13 @@ jobs:
             echo "Prepared by the one-click updater: merge, svelte-check, tests and build passed in [this run](${RUN_URL}), and the branch is deployed to staging."
             echo
             echo "Publish from **Admin → Settings → Updates** once staging looks right. Publishing deploys this branch to production and then merges this pull request."
+            wf="$(git diff --name-only "$BASE_SHA" HEAD -- .github/workflows)"
+            if [[ -n "$wf" ]]; then
+              echo
+              echo "**Review before publishing:** this update changes these workflow files."
+              echo
+              printf '%s\n' "$wf" | sed 's/.*/- `&`/'
+            fi
           } > "$body_file"
           pr=$(gh pr list --head "$BRANCH" --state open --json url --jq '.[0].url // ""')
           if [[ -n "$pr" ]]; then

@@ -13,6 +13,7 @@ import { logAudit } from "$lib/server/audit";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { ReviewService } from "$plugins/reviews/service";
 import { ShopService } from "$plugins/shop/service";
+import { localizedTitle } from "$lib/i18n/localized-title";
 import type { ReviewStatus } from "$plugins/reviews/schema";
 import type { Actions, PageServerLoad } from "./$types";
 
@@ -54,7 +55,7 @@ export const load: PageServerLoad = async ({ locals, url, platform }) => {
     if (!p) continue;
     productById[p.id] = {
       slug: p.slug,
-      title: p.localizations.en?.title ?? p.localizations.th?.title ?? p.slug,
+      title: localizedTitle(p.localizations, locals.locale ?? "en") ?? p.slug,
     };
   }
 

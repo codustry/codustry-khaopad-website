@@ -162,6 +162,14 @@ describe("loadProductIndex", () => {
     });
   });
 
+  it("titles rows in the admin's locale, falling back to English", async () => {
+    const rows = await loadProductIndex(drizzle(d1), "th");
+    expect(rows.find((r) => r.id === teeId)?.title).toBe("เสื้อยืด");
+    // No Thai title: the English one, never blank.
+    expect(rows.find((r) => r.id === honeyId)?.title).toBeTruthy();
+    expect(rows.find((r) => r.id === honeyId)?.title).not.toBe("");
+  });
+
   it("filters by status, stock, language, vendor and SKU search; counts tabs", async () => {
     const rows = await loadProductIndex(drizzle(d1));
     const q = (s: string) =>

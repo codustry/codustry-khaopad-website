@@ -8,6 +8,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { PageShell } from '$lib/components/admin';
 	import { Button } from '$lib/components/ui';
@@ -35,9 +36,18 @@
 	// translated title and would show English in a Thai admin, so they
 	// are dropped.
 	const GENERIC = new Set(['not found', 'forbidden', 'unauthorized', 'internal error']);
+	//
+	// A 404 never shows it: "Order not found" under "ไม่พบหน้านี้" repeats
+	// the title in English. Other 4xx messages are server text, mostly
+	// English, so outside the English admin they show only when they are
+	// not plain ASCII (already translated).
 	const message = $derived.by(() => {
+		if (status === 404) return undefined;
 		const text = status < 500 ? page.error?.message : undefined;
-		return text && !GENERIC.has(text.trim().toLowerCase()) ? text : undefined;
+		if (!text || GENERIC.has(text.trim().toLowerCase())) return undefined;
+		// eslint-disable-next-line no-control-regex -- ASCII range check
+		if (getLocale() !== 'en' && /^[\x00-\x7F]*$/.test(text)) return undefined;
+		return text;
 	});
 
 	function goBack() {

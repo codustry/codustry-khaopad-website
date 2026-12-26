@@ -16,6 +16,7 @@
 		href,
 		leading,
 		trailing,
+		subline,
 		titleClass = '',
 		wrapMeta = false,
 		class: className = ''
@@ -25,6 +26,12 @@
 		href?: string;
 		leading?: Snippet;
 		trailing?: Snippet;
+		/**
+		 * A line under the meta for a badge or two. Use it instead of
+		 * `trailing` when the end of the row would squeeze the title (an
+		 * order number must never be cut off).
+		 */
+		subline?: Snippet;
 		/** E.g. `font-mono` for an order number. */
 		titleClass?: string;
 		/** Let the meta line wrap (descriptions) instead of truncating (emails, paths). */
@@ -41,6 +48,7 @@
 	<div class="min-w-0 flex-1">
 		<div class={cn('type-label truncate text-foreground', titleClass)}>{title}</div>
 		{#if meta}<div class={cn('type-help ink-subdued', !wrapMeta && 'truncate')}>{meta}</div>{/if}
+		{#if subline}<div class="mt-1 flex flex-wrap items-center gap-2">{@render subline()}</div>{/if}
 	</div>
 	{#if trailing}
 		<div class="type-body flex shrink-0 items-center gap-2 tabular-nums">{@render trailing()}</div>

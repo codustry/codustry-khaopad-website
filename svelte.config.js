@@ -48,7 +48,16 @@ const config = {
       mode: "auto",
       directives: {
         "default-src": ["self"],
-        "script-src": ["self"],
+        // Svelte 5 SSR writes `onerror="this.__e=event"` on <img> tags
+        // that have an error handler (Thumbnail, MediaField, avatar), so
+        // a failed image still reaches its handler after hydration. That
+        // one exact attribute is allowed by hash; no other inline handler
+        // is, and `unsafe-hashes` applies to listed hashes only.
+        "script-src": [
+          "self",
+          "unsafe-hashes",
+          "sha256-7dQwUgLau1NFCCGjfn9FsYptB6ZtWxJin6VohGIu20I=",
+        ],
         // bits-ui / svelte-sonner emit inline style attributes.
         // fonts.googleapis.com: the admin layout links the IBM Plex
         // stylesheet (Thai + mono). Without it here the CSP blocks the

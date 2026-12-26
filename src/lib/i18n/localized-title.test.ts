@@ -16,3 +16,26 @@ describe("localizedTitle", () => {
     expect(localizedTitle({ th: { title: " " } }, "en", "s")).toBe("s");
   });
 });
+
+describe("localizedTitle without a fallback (shop records)", () => {
+  it("returns undefined when no locale has a title", () => {
+    expect(localizedTitle(null, "th")).toBeUndefined();
+    expect(localizedTitle({}, "th")).toBeUndefined();
+    expect(
+      localizedTitle({ th: { title: " " }, en: null }, "th"),
+    ).toBeUndefined();
+  });
+
+  it("goes locale, then English, then Thai, then any other", () => {
+    expect(
+      localizedTitle({ en: { title: "EN" }, th: { title: "TH" } }, "th"),
+    ).toBe("TH");
+    expect(
+      localizedTitle({ th: { title: "" }, en: { title: "EN" } }, "th"),
+    ).toBe("EN");
+    expect(
+      localizedTitle({ th: { title: "TH" }, ja: { title: "JA" } }, "en"),
+    ).toBe("TH");
+    expect(localizedTitle({ ja: { title: " JA " } }, "en")).toBe("JA");
+  });
+});

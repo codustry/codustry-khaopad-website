@@ -117,6 +117,27 @@ What changes on a self-hosted runner, and how the workflows handle it:
 
 The runner needs Node 22 and pnpm (the workflows install both with `actions/setup-node` and `pnpm/action-setup`), git, and bash. The scripts the picked jobs run are portable to macOS (`/bin/bash` 3.2, BSD tools). The build step sets `NODE_OPTIONS=--max-old-space-size=6144`, so give the runner at least 16 GB of RAM. If a picked runner goes offline after Pick runner chose it, that run waits in the queue: cancel it and use **Re-run all jobs** so Pick runner checks again.
 
+### Updater push App (optional)
+
+One-click update ([UPDATING.md](UPDATING.md)) pushes the update branch and merges its pull request with the workflow's `GITHUB_TOKEN`, which GitHub never allows to change `.github/workflows/`. So by default a release that changes a workflow file stops with "Needs a developer". An organisation can create one GitHub App that lets those releases through; full steps and the trigger table are in [UPDATING.md, step 6](UPDATING.md#6-optional-the-push-app-for-releases-that-change-workflow-files).
+
+1. Organisation → Settings → Developer settings → GitHub Apps → **New GitHub App**. Webhook: untick **Active**. Installable: **Only on this account**.
+2. Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**, **Workflows: Read and write**, **Metadata: Read-only**. Nothing else; no organisation or account permissions; no events.
+3. Generate a private key. **Install App** on **Only select repositories**: the site repositories.
+4. Organisation → Settings → Secrets and variables → Actions:
+   - variable `KHAOPAD_UPDATER_PUSH_APP_ID` = the App ID (or Client ID);
+   - secret `KHAOPAD_UPDATER_PUSH_APP_PRIVATE_KEY` = the `.pem` content.
+
+   Limit both to the site repositories. A repository-level variable or secret of the same name overrides the organisation one.
+
+5. Delete the downloaded `.pem`.
+
+With both set, the `push` job of `khaopad-update.yml` and the `merge-update` job of `deploy.yml` mint an installation token with `actions/create-github-app-token`, scoped to the current repository and to contents, pull-requests and workflows write. With either missing, they use `GITHUB_TOKEN` as before.
+
+Security: the key is organisation-wide (it can mint tokens for every repository the App is installed on, and workflow files run with that repository's secrets), so keep the installation and the secret's repository access to the site repositories only. It is read only by those two jobs, which always run on fresh GitHub-hosted VMs, never on a self-hosted runner, and run no dependency code. Tokens expire within an hour and are revoked when the job ends.
+
+Triggers: unlike `GITHUB_TOKEN`, an App-token push starts workflows. The update branch push runs `ci.yml` once on the pull request; the merge into `main` carries `[skip ci]` so nothing redeploys the build that Publish just shipped. `khaopad-update.yml` and `deploy.yml` are dispatch-only, so nothing loops.
+
 ### Promotion flow
 
 ```

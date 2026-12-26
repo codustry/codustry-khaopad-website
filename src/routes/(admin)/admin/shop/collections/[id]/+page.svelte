@@ -9,19 +9,27 @@
 	 */
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
-	import { Boxes, Trash2 } from '@lucide/svelte';
-	import { Button, Input, Label } from '$lib/components/ui';
+	import { Trash2 } from '@lucide/svelte';
+	import { Button } from '$lib/components/ui';
+	import { DirtyState, guardUnsavedChanges } from '$lib/components/admin';
 	import {
-		PageShell,
-		PageHeader,
-		DataTable,
-		StatusBadge,
+		Badge,
+		Banner,
+		Card,
+		CheckboxRow,
+		FormField,
+		List,
+		Page,
 		SaveBar,
-		DirtyState,
-		guardUnsavedChanges,
-		type Column
-	} from '$lib/components/admin';
+		Section,
+		Select,
+		Stack,
+		Textarea,
+		TextInput
+	} from '$lib/components/admin/kit';
 	import SeoPanel from '$lib/components/admin/SeoPanel.svelte';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { localizedTitle } from '$lib/i18n/localized-title';
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import type { PageData, ActionData } from './$types';
@@ -103,74 +111,42 @@
 		dirty.reset(snapshot());
 	}
 
-	type Member = PageData['products'][number];
-
-	const memberColumns: Column<Member>[] = [
-		{ key: 'title', header: m.shop_admin_col_title(), cell: memberTitleCell },
-		{ key: 'remove', header: '', align: 'right', cell: removeCell }
-	];
+	// The header shows the title in the admin's language, like the
+	// collections list does; English is the fallback.
+	const headTitle = $derived(
+		localizedTitle({ en: { title: titleEn }, th: { title: titleTh } }, getLocale()) ||
+			collection.slug
+	);
 </script>
 
-{#snippet memberTitleCell(p: Member)}
-	<a
-		href={resolve('/(admin)/admin/shop/products/[id]', { id: p.id })}
-		class="rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-	>
-		{p.title}
-	</a>
-{/snippet}
-
-{#snippet removeCell(p: Member)}
-	<Button
-		type="button"
-		variant="outline"
-		size="sm"
-		disabled={!isMember(p.id)}
-		onclick={() => toggleMember(p.id, false)}
-	>
-		{m.admin_reg_remove()}
-	</Button>
-{/snippet}
-
 <svelte:head>
-	<title>{titleEn || collection.slug} — {adminBrand()}</title>
+	<title>{headTitle} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader
-		title={titleEn || collection.slug}
-		description="/collections/{collection.slug}"
-		icon={Boxes}
-		breadcrumbs={[
-			{ label: m.shop_admin_collections(), href: resolve('/(admin)/admin/shop/collections') },
-			{ label: titleEn || collection.slug }
-		]}
-	>
-		{#snippet actions()}
-			<StatusBadge domain="product" status={collection.status} />
-		{/snippet}
-	</PageHeader>
+<Page
+	title={headTitle}
+	description="/collections/{collection.slug}"
+	width="wide"
+	breadcrumbs={[
+		{ label: m.shop_admin_collections(), href: resolve('/(admin)/admin/shop/collections') },
+		{ label: headTitle }
+	]}
+>
+	{#snippet titleMeta()}
+		<Badge domain="product" status={collection.status} />
+	{/snippet}
 
-	<div class="space-y-6">
+	<Stack gap="section">
 		{#if form?.error}
-			<div role="alert"
-				class="rounded-md border border-red-300 bg-red-100 p-3 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-500/15 dark:text-red-300"
-			>
-				{form.error}
-			</div>
+			<Banner tone="critical">{form.error}</Banner>
 		{:else if form?.success}
-			<div
-				class="rounded-md border border-green-300 bg-green-100 p-3 text-sm text-green-800 dark:border-green-500/40 dark:bg-green-500/15 dark:text-green-300"
-			>
-				{form.message}
-			</div>
+			<Banner tone="success">{form.message}</Banner>
 		{/if}
 
 		<form
 			id="collection-save-form"
 			method="POST"
 			action="?/save"
-			class="space-y-6"
 			use:enhance={() => {
 				saving = true;
 				dirty.beginSave();
@@ -185,216 +161,220 @@
 				};
 			}}
 		>
-			<div class="grid gap-6 lg:grid-cols-2">
-				<section class="space-y-4 rounded-lg border border-border p-4">
-					<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-						{m.shop_admin_en_section()}
-					</h2>
-					<div class="space-y-2">
-						<Label for="title_en">{m.shop_admin_title()}</Label>
-						<Input
-							id="title_en"
-							name="title_en"
-							required
-							maxlength={200}
-							bind:value={titleEn}
-							disabled={saving}
-						/>
-						<p class="text-xs text-muted-foreground">{m.shop_admin_title_en_help()}</p>
-					</div>
-					<div class="space-y-2">
-						<Label for="description_en">{m.shop_admin_description()}</Label>
-						<textarea
-							id="description_en"
-							name="description_en"
-							rows="5"
-							bind:value={descEn}
-							class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs transition-colors focus:outline-none focus:ring-2 focus:ring-ring"
-							disabled={saving}
-						></textarea>
-					</div>
-				</section>
+			<Stack gap="section">
+				<div class="grid gap-[var(--admin-space-section)] lg:grid-cols-2">
+					<Card title={m.shop_admin_en_section()}>
+						<Stack>
+							<FormField
+								label={m.shop_admin_collection_title()}
+								help={m.shop_admin_title_en_help()}
+								id="title_en"
+								required
+							>
+								{#snippet control(a)}
+									<TextInput
+										id={a.id}
+										aria-describedby={a.describedBy}
+										name="title_en"
+										required
+										maxlength={200}
+										bind:value={titleEn}
+										disabled={saving}
+									/>
+								{/snippet}
+							</FormField>
+							<FormField label={m.shop_admin_description()} id="description_en">
+								{#snippet control(a)}
+									<Textarea
+										id={a.id}
+										name="description_en"
+										rows={5}
+										bind:value={descEn}
+										disabled={saving}
+									/>
+								{/snippet}
+							</FormField>
+						</Stack>
+					</Card>
 
-				<section class="space-y-4 rounded-lg border border-border p-4">
-					<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-						{m.shop_admin_th_section()}
-					</h2>
-					<div class="space-y-2">
-						<Label for="title_th">{m.shop_admin_title()}</Label>
-						<Input
-							id="title_th"
-							name="title_th"
-							maxlength={200}
-							bind:value={titleTh}
-							disabled={saving}
-						/>
-					</div>
-					<div class="space-y-2">
-						<Label for="description_th">{m.shop_admin_description()}</Label>
-						<textarea
-							id="description_th"
-							name="description_th"
-							rows="5"
-							bind:value={descTh}
-							class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs transition-colors focus:outline-none focus:ring-2 focus:ring-ring"
-							disabled={saving}
-						></textarea>
-					</div>
-				</section>
-			</div>
+					<Card title={m.shop_admin_th_section()}>
+						<Stack>
+							<FormField label={m.shop_admin_collection_title()} id="title_th">
+								{#snippet control(a)}
+									<TextInput
+										id={a.id}
+										name="title_th"
+										maxlength={200}
+										bind:value={titleTh}
+										disabled={saving}
+									/>
+								{/snippet}
+							</FormField>
+							<FormField label={m.shop_admin_description()} id="description_th">
+								{#snippet control(a)}
+									<Textarea
+										id={a.id}
+										name="description_th"
+										rows={5}
+										bind:value={descTh}
+										disabled={saving}
+									/>
+								{/snippet}
+							</FormField>
+						</Stack>
+					</Card>
+				</div>
 
-			<!-- Search engine listing (0051), per locale with a preview. -->
-			<section class="space-y-4 rounded-lg border border-border p-4" aria-labelledby="seo-heading">
-				<div>
-					<h2
-						id="seo-heading"
-						class="text-sm font-semibold uppercase tracking-wider text-muted-foreground"
-					>
-						{m.shop_seo_section()}
-					</h2>
-					<p class="mt-1 text-sm text-muted-foreground">{m.shop_seo_section_help()}</p>
-				</div>
-				<div class="grid gap-6 lg:grid-cols-2">
-					<div class="space-y-2">
-						<h3 class="text-sm font-medium">{m.shop_admin_en_section()}</h3>
-						<SeoPanel
-							locale="en"
-							bind:title={seoTitleEn}
-							bind:description={seoDescEn}
-							fallbackTitle={titleEn}
-							fallbackDescriptionMarkdown={descEn}
-							url={`${data.seoContext.origin}/en/collections/${slug || collection.slug}`}
-							siteName={data.seoContext.siteName}
-							titleTemplate={data.seoContext.titleTemplate}
-							disabled={saving}
-						/>
+				<!-- Search engine listing (0051), per locale with a preview. -->
+				<Card title={m.shop_seo_section()} description={m.shop_seo_section_help()} flush>
+					<div class="grid lg:grid-cols-2">
+						<Section title={m.shop_admin_en_section()}>
+							<SeoPanel
+								locale="en"
+								bind:title={seoTitleEn}
+								bind:description={seoDescEn}
+								fallbackTitle={titleEn}
+								fallbackDescriptionMarkdown={descEn}
+								url={`${data.seoContext.origin}/en/collections/${slug || collection.slug}`}
+								siteName={data.seoContext.siteName}
+								titleTemplate={data.seoContext.titleTemplate}
+								disabled={saving}
+							/>
+						</Section>
+						<Section title={m.shop_admin_th_section()} class="lg:border-l lg:border-t-0">
+							<SeoPanel
+								locale="th"
+								bind:title={seoTitleTh}
+								bind:description={seoDescTh}
+								fallbackTitle={titleTh || titleEn}
+								fallbackDescriptionMarkdown={titleTh ? descTh : descEn}
+								url={`${data.seoContext.origin}/th/collections/${slug || collection.slug}`}
+								siteName={data.seoContext.siteName}
+								titleTemplate={data.seoContext.titleTemplate}
+								disabled={saving || !titleTh}
+							/>
+							{#if !titleTh}
+								<p class="type-help ink-subdued">{m.shop_seo_th_needs_title()}</p>
+							{/if}
+						</Section>
 					</div>
-					<div class="space-y-2">
-						<h3 class="text-sm font-medium">{m.shop_admin_th_section()}</h3>
-						<SeoPanel
-							locale="th"
-							bind:title={seoTitleTh}
-							bind:description={seoDescTh}
-							fallbackTitle={titleTh || titleEn}
-							fallbackDescriptionMarkdown={titleTh ? descTh : descEn}
-							url={`${data.seoContext.origin}/th/collections/${slug || collection.slug}`}
-							siteName={data.seoContext.siteName}
-							titleTemplate={data.seoContext.titleTemplate}
-							disabled={saving || !titleTh}
-						/>
-						{#if !titleTh}
-							<p class="text-sm text-muted-foreground">{m.shop_seo_th_needs_title()}</p>
-						{/if}
+				</Card>
+
+				<Card>
+					<div class="grid gap-[var(--admin-space-stack)] sm:grid-cols-2">
+						<FormField label={m.shop_admin_slug()} help={m.admin_slug_shared_ascii()} id="slug">
+							{#snippet control(a)}
+								<TextInput
+									id={a.id}
+									aria-describedby={a.describedBy}
+									name="slug"
+									bind:value={slug}
+									class="font-mono"
+									disabled={saving}
+								/>
+							{/snippet}
+						</FormField>
+						<FormField label={m.cms_filter_status()} id="status">
+							{#snippet control(a)}
+								<Select id={a.id} name="status" bind:value={status} disabled={saving}>
+									<option value="draft">{m.status_draft()}</option>
+									<option value="active">{m.shop_admin_status_active()}</option>
+									<option value="archived">{m.status_archived()}</option>
+								</Select>
+							{/snippet}
+						</FormField>
 					</div>
-				</div>
-			</section>
+				</Card>
 
-			<section class="grid gap-4 rounded-lg border border-border p-4 sm:grid-cols-2">
-				<div class="space-y-2">
-					<Label for="slug">{m.shop_admin_slug()}</Label>
-					<Input
-						id="slug"
-						name="slug"
-						bind:value={slug}
-						class="font-mono"
-						disabled={saving}
-					/>
-					<p class="text-xs text-muted-foreground">
-						{m.admin_slug_shared_ascii()}
-					</p>
-				</div>
-				<div class="space-y-2">
-					<Label for="status">{m.cms_filter_status()}</Label>
-					<select
-						id="status"
-						name="status"
-						bind:value={status}
-						disabled={saving}
-						class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-					>
-						<option value="draft">{m.status_draft()}</option>
-						<option value="active">{m.shop_admin_status_active()}</option>
-						<option value="archived">{m.status_archived()}</option>
-					</select>
-				</div>
-			</section>
-
-			<!--
-				Membership. The checkboxes carry the form state; the hidden
-				inputs are what actually submits, so a product that is a member
-				but outside the loaded picker page is never silently dropped.
-			-->
-			<section class="space-y-3 rounded-lg border border-border p-4">
-				<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-					{m.shop_admin_col_products()} ({memberIds.length})
-				</h2>
-				{#each memberIds as id (id)}
-					<input type="hidden" name="productIds" value={id} />
-				{/each}
-				{#if data.allProducts.length > 0}
-					<div class="max-h-72 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-						{#each data.allProducts as p (p.id)}
-							<label class="flex items-center gap-2 rounded-sm px-1 py-0.5 text-sm hover:bg-muted">
-								<input
-									type="checkbox"
+				<!--
+					Membership. The checkboxes carry the form state; the hidden
+					inputs are what actually submits, so a product that is a member
+					but outside the loaded picker page is never silently dropped.
+				-->
+				<Card title="{m.shop_admin_col_products()} ({memberIds.length})">
+					{#each memberIds as id (id)}
+						<input type="hidden" name="productIds" value={id} />
+					{/each}
+					{#if data.allProducts.length > 0}
+						<div class="max-h-96 overflow-y-auto px-2">
+							{#each data.allProducts as p (p.id)}
+								<CheckboxRow
 									checked={isMember(p.id)}
 									disabled={saving}
 									onchange={(e) => toggleMember(p.id, e.currentTarget.checked)}
-								/>
-								<span>{p.title}</span>
-								{#if p.status !== 'active'}
-									<StatusBadge domain="product" status={p.status} class="ml-auto" />
-								{/if}
-							</label>
-						{/each}
-					</div>
-				{:else}
-					<p class="text-xs text-muted-foreground">
-						{m.shop_admin_no_products_for_collection()}
-					</p>
-				{/if}
-			</section>
+								>
+									{#snippet label()}
+										<span class="flex items-center gap-2">
+											<span class="min-w-0 flex-1">{p.title}</span>
+											{#if p.status !== 'active'}
+												<Badge domain="product" status={p.status} />
+											{/if}
+										</span>
+									{/snippet}
+								</CheckboxRow>
+							{/each}
+						</div>
+					{:else}
+						<p class="type-help ink-subdued">{m.shop_admin_no_products_for_collection()}</p>
+					{/if}
+				</Card>
+			</Stack>
 		</form>
 
 		<!-- Saved membership, as links out to each product editor. -->
-		<section class="space-y-3">
-			<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-				{m.admin_collection_members()}
-			</h2>
-			<DataTable columns={memberColumns} rows={data.products} getKey={(p) => p.id}>
-				{#snippet empty()}
-					<p class="text-sm text-muted-foreground">
-						{m.admin_collection_members_empty()}
-					</p>
-				{/snippet}
-			</DataTable>
-		</section>
+		<Card title={m.admin_collection_members()} flush>
+			{#if data.products.length === 0}
+				<p class="type-body ink-subdued px-[var(--admin-space-card)] pb-[var(--admin-space-card)]">
+					{m.admin_collection_members_empty()}
+				</p>
+			{:else}
+				<List label={m.admin_collection_members()}>
+					{#each data.products as p (p.id)}
+						<li
+							class="flex min-h-[var(--admin-row-h)] items-center gap-3 px-[var(--admin-space-card)] py-1"
+						>
+							<a
+								href={resolve('/(admin)/admin/shop/products/[id]', { id: p.id })}
+								class="type-label flex min-h-11 min-w-0 flex-1 items-center rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9"
+							>
+								<span class="truncate">{p.title}</span>
+							</a>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={!isMember(p.id)}
+								onclick={() => toggleMember(p.id, false)}
+							>
+								{m.admin_reg_remove()}
+							</Button>
+						</li>
+					{/each}
+				</List>
+			{/if}
+		</Card>
 
-		<section class="rounded-lg border border-destructive/40 p-4">
-			<div class="flex items-start justify-between gap-4">
-				<div>
-					<p class="text-sm font-medium">{m.admin_collection_delete()}</p>
-					<p class="text-xs text-muted-foreground">
-						{m.admin_collection_delete_help()}
-					</p>
-				</div>
-				<form
-					method="POST"
-					action="?/delete"
-					use:enhance={({ cancel }) => {
-						if (!confirm(`Delete “${titleEn || collection.slug}”?`)) cancel();
-					}}
-				>
-					<Button type="submit" variant="destructive" size="sm">
-						<Trash2 class="mr-2 h-4 w-4" />
-						{m.shop_admin_delete()}
-					</Button>
-				</form>
-			</div>
-		</section>
+		<Card
+			tone="critical"
+			title={m.admin_collection_delete()}
+			description={m.admin_collection_delete_help()}
+		>
+			<form
+				method="POST"
+				action="?/delete"
+				use:enhance={({ cancel }) => {
+					if (!confirm(m.admin_collection_delete_confirm({ title: headTitle }))) cancel();
+				}}
+			>
+				<Button type="submit" variant="outline" class="text-destructive">
+					<Trash2 aria-hidden="true" />
+					{m.shop_admin_delete()}
+				</Button>
+			</form>
+		</Card>
+	</Stack>
 
-		<!-- Sits outside the form, so the submit button targets it by id
-		     (the ⌘S hook lives on that button). -->
-		<SaveBar dirty={dirty.dirty} {saving} onDiscard={discard} formId="collection-save-form" />
-	</div>
-</PageShell>
+	<!-- Sits outside the form, so the submit button targets it by id
+	     (the ⌘S hook lives on that button). -->
+	<SaveBar dirty={dirty.dirty} {saving} onDiscard={discard} formId="collection-save-form" />
+</Page>

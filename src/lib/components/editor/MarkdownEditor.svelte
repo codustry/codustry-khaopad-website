@@ -352,7 +352,7 @@
 			<button
 				type="button"
 				onclick={() => (mode = 'split')}
-				class="min-h-11 px-2 py-1 md:min-h-9 border-x border-border {mode === 'split'
+				class="min-h-11 min-w-11 px-2 py-1 md:min-h-9 md:min-w-0 border-x border-border {mode === 'split'
 					? 'bg-primary text-primary-foreground'
 					: 'hover:bg-muted'}"
 			>

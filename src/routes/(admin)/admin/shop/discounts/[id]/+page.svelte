@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { Ticket, Download } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader, Card, StatusBadge } from '$lib/components/admin';
+	import { Banner } from '$lib/components/admin/kit';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { formatMoney } from '$lib/i18n/format';
 	import * as m from '$lib/paraglide/messages';
@@ -64,6 +66,9 @@
 	<div class="space-y-6">
 		{#if form?.error}
 			<div role="alert" class="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">{form.error}</div>
+		{/if}
+		{#if page.url.searchParams.get('created') === '1' && !form}
+			<Banner tone="success">{m.promo_created_banner()}</Banner>
 		{/if}
 		{#if form?.success && 'created' in form && form.created}
 			<div role="status" class="rounded-md border border-green-600/50 bg-green-100 p-3 text-sm text-green-800 dark:bg-green-500/15 dark:text-green-300">
@@ -180,7 +185,7 @@
 		{#if data.promotion.method === 'code'}
 			<Card title={m.promo_codes_title({ count: String(data.codeTotal) })}>
 				{#snippet action()}
-					<a class="inline-flex items-center gap-1 text-sm underline underline-offset-2" href={resolve('/(admin)/admin/shop/discounts/[id]/codes.csv', { id: data.promotion.id })} download>
+					<a class="inline-flex min-h-11 items-center gap-1 text-sm underline underline-offset-2 md:min-h-0" href={resolve('/(admin)/admin/shop/discounts/[id]/codes.csv', { id: data.promotion.id })} download>
 						<Download class="size-4" aria-hidden="true" />{m.promo_codes_export()}
 					</a>
 				{/snippet}

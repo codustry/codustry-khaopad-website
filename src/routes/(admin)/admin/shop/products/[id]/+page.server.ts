@@ -97,7 +97,7 @@ export const load: PageServerLoad = async ({
     // Connectors phase 1: while a connector owns stock (Tonbab paired),
     // counts for variants with a SKU are changed there, not here.
     stockOwner(env.DB),
-    listCollectionOptions(db),
+    listCollectionOptions(db, locals.locale ?? "en"),
     productCollectionIds(db, params.id),
     db
       .select({

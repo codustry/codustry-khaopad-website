@@ -4,17 +4,11 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { getLocale } from '$lib/paraglide/runtime';
-	import { Badge, Button } from '$lib/components/ui';
-	import {
-		PageShell,
-		PageHeader,
-		DataTable,
-		StatusBadge,
-		type StatusTone
-	} from '$lib/components/admin';
-	import type { Column } from '$lib/components/admin/DataTable.svelte';
-	import { Star } from '@lucide/svelte';
-	import type { ProductReview, ReviewStatus } from '$plugins/reviews/schema';
+	import { Button } from '$lib/components/ui';
+	import { type StatusTone } from '$lib/components/admin';
+	import { Badge, Card, EmptyState, List, Page, Stack, Banner } from '$lib/components/admin/kit';
+	import { formatDateTime } from '$lib/i18n/format';
+	import type { ReviewStatus } from '$plugins/reviews/schema';
 	import type { PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: { ok?: boolean; error?: string } | null } =
@@ -35,80 +29,119 @@
 		return 'warning';
 	}
 
-	function fmt(iso: string): string {
-		const d = new Date(iso);
-		return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(getLocale() === 'th' ? 'th-TH' : 'en-US');
-	}
-
-	// Snippets are hoisted component-wide, so referencing them here from
-	// the markup below works — same pattern as /admin/shop/orders.
-	const columns: Column<ProductReview>[] = [
-		{ key: 'rating', header: m.admin_reviews_col_rating(), cell: ratingCell },
-		{ key: 'review', header: m.admin_reviews_col_review(), cell: reviewCell },
-		{ key: 'product', header: m.admin_reviews_col_product(), class: 'hidden md:table-cell', cell: productCell },
-		{ key: 'createdAt', header: m.admin_reviews_col_submitted(), class: 'hidden sm:table-cell', cell: dateCell },
-		{ key: 'actions', header: m.col_actions(), align: 'right', cell: actionsCell }
-	];
+	const locale = getLocale();
 </script>
 
 <svelte:head>
 	<title>{m.admin_reviews_title()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell>
-	<PageHeader
-		title={m.admin_reviews_title()}
-		description={m.admin_reviews_help()}
-		icon={Star}
-	>
-		{#snippet actions()}
-			{#if data.pendingCount > 0}
-				<Badge variant="default">{m.admin_reviews_pending_count({ count: String(data.pendingCount) })}</Badge>
-			{/if}
-		{/snippet}
-	</PageHeader>
+<!--
+	One stacked row per review at every width: the review text needs the
+	room, and approve / reject sit under it where a thumb reaches them,
+	instead of past the edge of a sideways-scrolling table on a phone.
+-->
+<Page title={m.admin_reviews_title()} description={m.admin_reviews_help()}>
+	{#snippet titleMeta()}
+		{#if data.pendingCount > 0}
+			<Badge
+				status="pending"
+				tone="attention"
+				label={m.admin_reviews_pending_count({ count: String(data.pendingCount) })}
+			/>
+		{/if}
+	{/snippet}
 
-	<div class="space-y-6">
+	<Stack gap="section">
 		{#if form?.error}
-			<div role="alert" class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
-				{form.error}
-			</div>
+			<Banner tone="critical">{form.error}</Banner>
 		{/if}
 
-		<!-- Status tabs -->
-		<div class="flex gap-2 border-b border-border">
-			{#each tabs as t (t.key)}
-				<a
-					href={resolve(`/(admin)/admin/reviews?status=${t.key}`)}
-					class="-mb-px inline-flex min-h-11 items-center border-b-2 px-4 py-2 text-sm md:min-h-0 {data.status === t.key
-						? 'border-primary font-medium text-foreground'
-						: 'border-transparent text-muted-foreground hover:text-foreground'}"
-				>
-					{t.label()}
-				</a>
-			{/each}
-		</div>
+		<Card flush>
+			<nav class="flex gap-1 overflow-x-auto border-b border-border px-2" aria-label={m.admin_reviews_title()}>
+				{#each tabs as t (t.key)}
+					<a
+						href={resolve(`/(admin)/admin/reviews?status=${t.key}`)}
+						aria-current={data.status === t.key ? 'page' : undefined}
+						class="type-body -mb-px inline-flex min-h-11 shrink-0 items-center border-b-2 px-3 md:min-h-10 {data.status ===
+						t.key
+							? 'border-primary font-medium text-foreground'
+							: 'border-transparent text-muted-foreground hover:text-foreground'}"
+					>
+						{t.label()}
+					</a>
+				{/each}
+			</nav>
 
-		<DataTable
-			{columns}
-			rows={data.items}
-			getKey={(r) => r.id}
-			caption={m.admin_reviews_caption({ status: statusLabel(data.status) })}
-		>
-			{#snippet empty()}
-				<p class="text-sm text-muted-foreground">
-					{m.admin_reviews_empty({ status: statusLabel(data.status) })}
-				</p>
-			{/snippet}
-		</DataTable>
+			{#if data.items.length === 0}
+				<EmptyState size="sm" title={m.admin_reviews_empty({ status: statusLabel(data.status) })} />
+			{:else}
+				<List label={m.admin_reviews_caption({ status: statusLabel(data.status) })}>
+					{#each data.items as r (r.id)}
+						{@const product = data.productById[r.productId]}
+						<li class="space-y-2 px-[var(--admin-space-card)] py-3">
+							<div class="flex flex-wrap items-center gap-2">
+								<span
+									class="type-body text-amber-500"
+									aria-label={m.shop_reviews_stars_aria({ rating: String(r.rating) })}
+								>
+									{'★'.repeat(r.rating)}{'☆'.repeat(5 - r.rating)}
+								</span>
+								<Badge status={r.status} tone={toneFor(r.status)} label={statusLabel(r.status)} />
+								{#if r.verified === 1}
+									<Badge status="verified" tone="success" label={m.shop_reviews_verified()} />
+								{/if}
+							</div>
+							{#if r.title}
+								<p class="type-label break-words">{r.title}</p>
+							{/if}
+							<p class="type-body line-clamp-4 whitespace-pre-wrap break-words text-muted-foreground">
+								{r.body}
+							</p>
+							<p class="type-help ink-subdued flex flex-wrap gap-x-3 gap-y-1">
+								{#if product}
+									<a
+										href={resolve('/(admin)/admin/shop/products/[id]', { id: r.productId })}
+										class="-my-3 inline-flex min-h-11 items-center underline-offset-2 hover:text-foreground hover:underline md:my-0 md:min-h-0"
+									>
+										{product.title}
+									</a>
+								{:else}
+									<span>{r.productId}</span>
+								{/if}
+								<span class="break-all">{r.email}</span>
+								<span class="tabular-nums">{formatDateTime(r.createdAt, locale)}</span>
+							</p>
+							<div class="flex flex-wrap gap-2 pt-1">
+									{#if r.status !== 'approved'}
+										<form method="POST" action="?/setStatus" use:enhance>
+											<input type="hidden" name="id" value={r.id} />
+											<input type="hidden" name="status" value="approved" />
+											<Button type="submit" size="sm">{m.admin_reviews_approve()}</Button>
+										</form>
+									{/if}
+									{#if r.status !== 'rejected'}
+										<form method="POST" action="?/setStatus" use:enhance>
+											<input type="hidden" name="id" value={r.id} />
+											<input type="hidden" name="status" value="rejected" />
+											<Button type="submit" variant="outline" size="sm" class="text-destructive">
+												{m.admin_reviews_reject()}
+											</Button>
+										</form>
+									{/if}
+							</div>
+						</li>
+					{/each}
+				</List>
+			{/if}
+		</Card>
 
 		{#if data.hasPrev || data.hasNext}
-			<div class="flex items-center justify-between pt-2">
+			<div class="flex items-center justify-between">
 				{#if data.hasPrev}
 					<Button
 						href={resolve(`/(admin)/admin/reviews?status=${data.status}&page=${data.page - 1}`)}
 						variant="outline"
-						size="sm"
 					>
 						{m.cms_audit_prev()}
 					</Button>
@@ -119,71 +152,11 @@
 					<Button
 						href={resolve(`/(admin)/admin/reviews?status=${data.status}&page=${data.page + 1}`)}
 						variant="outline"
-						size="sm"
 					>
 						{m.cms_audit_next()}
 					</Button>
 				{/if}
 			</div>
 		{/if}
-	</div>
-</PageShell>
-
-{#snippet ratingCell(r: ProductReview)}
-	<div class="flex items-center gap-2">
-		<span class="text-amber-500" aria-label={m.shop_reviews_stars_aria({ rating: String(r.rating) })}>
-			{'★'.repeat(r.rating)}{'☆'.repeat(5 - r.rating)}
-		</span>
-		{#if r.verified === 1}
-			<StatusBadge status="verified" tone="success" label={m.shop_reviews_verified()} />
-		{/if}
-	</div>
-{/snippet}
-
-{#snippet reviewCell(r: ProductReview)}
-	<div class="max-w-md space-y-1">
-		<div class="flex items-center gap-2">
-			<StatusBadge status={r.status} tone={toneFor(r.status)} label={statusLabel(r.status)} />
-			<span class="truncate text-sm font-medium">{r.title}</span>
-		</div>
-		<p class="line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">{r.body}</p>
-		<p class="text-xs text-muted-foreground">{r.email}</p>
-	</div>
-{/snippet}
-
-{#snippet productCell(r: ProductReview)}
-	{@const product = data.productById[r.productId]}
-	{#if product}
-		<a
-			href={resolve('/(admin)/admin/shop/products/[id]', { id: r.productId })}
-			class="text-sm text-muted-foreground hover:text-foreground"
-		>
-			{product.title}
-		</a>
-	{:else}
-		<span class="text-xs text-muted-foreground">{r.productId}</span>
-	{/if}
-{/snippet}
-
-{#snippet dateCell(r: ProductReview)}
-	<span class="text-xs tabular-nums text-muted-foreground">{fmt(r.createdAt)}</span>
-{/snippet}
-
-{#snippet actionsCell(r: ProductReview)}
-	<div class="flex justify-end gap-2">
-		{#if r.status !== 'approved'}
-			<form method="POST" action="?/setStatus" use:enhance>
-				<input type="hidden" name="id" value={r.id} />
-				<input type="hidden" name="status" value="approved" />
-				<Button type="submit" variant="outline" size="sm">{m.admin_reviews_approve()}</Button>
-			</form>
-		{/if}
-		{#if r.status !== 'rejected'}
-			<form method="POST" action="?/setStatus" use:enhance>
-				<input type="hidden" name="id" value={r.id} />
-				<input type="hidden" name="status" value="rejected" />
-				<Button type="submit" variant="destructive" size="sm">{m.admin_reviews_reject()}</Button>
-			</form>
-		{/if}
-	</div>
-{/snippet}
+	</Stack>
+</Page>

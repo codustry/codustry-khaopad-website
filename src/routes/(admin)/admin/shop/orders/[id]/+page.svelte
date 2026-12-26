@@ -60,6 +60,8 @@
 	import RecordPaymentForm from './RecordPaymentForm.svelte';
 	import PayLinkForm from './PayLinkForm.svelte';
 	import { payLinkHelpKind, primaryActionKind } from './order-actions';
+	import { providerLabel } from '$lib/shop/provider-label';
+	import { orderEventText } from '$lib/shop/order-event-text';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const locale = getLocale();
@@ -118,7 +120,17 @@
 		order.status === 'fulfilled' || (!!data.cod?.unpaid && order.fulfillmentStatus === 'fulfilled')
 	);
 	const canRefund = $derived(
-		order.paidAt !== null && data.refundableSatang > 0 && Boolean(order.providerChargeId)
+		order.paidAt !== null &&
+			data.refundableSatang > 0 &&
+			Boolean(order.providerChargeId) &&
+			data.refundProviderReady
+	);
+	/** Paid and refundable, but the provider is not set up here. */
+	const refundBlocked = $derived(
+		order.paidAt !== null &&
+			data.refundableSatang > 0 &&
+			Boolean(order.providerChargeId) &&
+			!data.refundProviderReady
 	);
 	const itemCount = $derived(order.items.reduce((n, i) => n + i.quantity, 0));
 
@@ -129,7 +141,7 @@
 				? m.shop_admin_channel_pos()
 				: c;
 
-	const providerName = $derived(order.providerName ?? '—');
+	const providerName = $derived(providerLabel(order.providerName));
 
 	// ── Navigation ──────────────────────────────────────────────────
 	const listHref = $derived(
@@ -272,7 +284,9 @@
 
 	// ── Refund form ─────────────────────────────────────────────────
 	let refundAmount = $state('');
-	let refundKind = $state<'refund_partial' | 'refund_full'>('refund_partial');
+	// Full by default: the common case, and the submit button never
+	// opens on "Refund ฿0.00".
+	let refundKind = $state<'refund_partial' | 'refund_full'>('refund_full');
 	const refundSatang = $derived.by(() => {
 		if (refundKind === 'refund_full') return data.refundableSatang;
 		const n = Number(refundAmount);
@@ -447,16 +461,9 @@
 								<span class="text-muted-foreground">{m.shop_order_tracking()}</span>
 								{#if fulfillmentTrackingUrl}
 									<!-- External carrier tracking URL, not an app route. -->
-									<!-- eslint-disable svelte/no-navigation-without-resolve -->
-									<a
-										href={fulfillmentTrackingUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										class="inline-flex items-center gap-1 underline underline-offset-2 tabular-nums"
-									>
+									<LinkAction href={fulfillmentTrackingUrl} external class="gap-1 tabular-nums underline">
 										{fulfillment.trackingNumber}<ExternalLink class="h-3 w-3" aria-hidden="true" />
-									</a>
-									<!-- eslint-enable svelte/no-navigation-without-resolve -->
+									</LinkAction>
 								{:else}
 									<span class="tabular-nums">{fulfillment.trackingNumber}</span>
 								{/if}
@@ -469,7 +476,7 @@
 					{#if canFulfil || canDeliver}
 						<div class="hidden justify-end sm:flex">
 							{#if canFulfil}
-								<Button onclick={() => (fulfilOpen = true)}>
+								<Button variant="outline" onclick={() => (fulfilOpen = true)}>
 									<Truck aria-hidden="true" />{m.shop_order_fulfil_items()}
 								</Button>
 							{:else}
@@ -530,7 +537,7 @@
 					<div class={rowClass}>
 						<span class="text-muted-foreground">
 							{m.shop_order_paid_by_customer()}
-							{#if order.providerName && order.paidAt}<span class="type-caption">· {m.shop_order_via({ provider: order.providerName })}</span>{/if}
+							{#if order.providerName && order.paidAt}<span class="type-caption">· {m.shop_order_via({ provider: providerName })}</span>{/if}
 						</span>
 						<span class="tabular-nums">{money(order.paidAt ? order.totalSatang : 0)}</span>
 					</div>
@@ -582,6 +589,10 @@
 							<RefreshCw aria-hidden="true" />{m.shop_order_refund()}
 						</Button>
 					</div>
+				{:else if refundBlocked}
+					<p class="type-help border-t border-border pt-3 text-muted-foreground">
+						{m.shop_order_refund_unavailable({ provider: providerName })}
+					</p>
 				{/if}
 			</Card>
 
@@ -723,7 +734,7 @@
 									</span>
 								</div>
 								{#if event.message}
-									<p class="mt-0.5 whitespace-pre-line text-muted-foreground">{event.message}</p>
+									<p class="mt-0.5 whitespace-pre-line text-muted-foreground">{orderEventText(event.message, locale)}</p>
 								{/if}
 							</li>
 						{/each}
@@ -921,13 +932,13 @@
 				{/if}
 				<fieldset class="space-y-2">
 					<legend class="type-body type-medium mb-1">{m.shop_order_refund_kind()}</legend>
-					<label class="type-body flex min-h-10 items-center gap-2">
-						<input type="radio" name="kind" value="refund_partial" bind:group={refundKind} class="h-4 w-4 accent-primary" />
-						{m.shop_order_refund_partial()}
-					</label>
-					<label class="type-body flex min-h-10 items-center gap-2">
-						<input type="radio" name="kind" value="refund_full" bind:group={refundKind} class="h-4 w-4 accent-primary" />
+					<label class="type-body flex min-h-11 items-center gap-3 md:min-h-9">
+						<input type="radio" name="kind" value="refund_full" bind:group={refundKind} class="h-5 w-5 accent-primary md:h-4 md:w-4" />
 						{m.shop_order_refund_full()}
+					</label>
+					<label class="type-body flex min-h-11 items-center gap-3 md:min-h-9">
+						<input type="radio" name="kind" value="refund_partial" bind:group={refundKind} class="h-5 w-5 accent-primary md:h-4 md:w-4" />
+						{m.shop_order_refund_partial()}
 					</label>
 				</fieldset>
 				{#if refundKind === 'refund_partial'}
@@ -941,7 +952,6 @@
 							bind:value={refundAmount}
 							aria-describedby="amount-help"
 							aria-invalid={refundOverflow ? 'true' : undefined}
-							placeholder={(data.refundableSatang / 100).toFixed(2)}
 							class="tabular-nums"
 						/>
 						<p id="amount-help" class="type-help {refundOverflow ? 'text-destructive' : 'text-muted-foreground'}">
@@ -955,9 +965,13 @@
 					<Label for="reason">{m.shop_order_refund_reason()}</Label>
 					<Input id="reason" name="reason" maxlength={200} placeholder={m.shop_order_refund_reason_placeholder()} />
 				</div>
-				<p class="type-help rounded-md bg-muted px-3 py-2">
-					{m.shop_order_refund_confirm_body({ provider: providerName })}
-				</p>
+				<!-- An offline refund sends no money (note above); only an
+				     online provider refunds automatically. -->
+				{#if !data.offlineRefund}
+					<p class="type-help rounded-md bg-muted px-3 py-2">
+						{m.shop_order_refund_confirm_body({ provider: providerName })}
+					</p>
+				{/if}
 			</Dialog.Body>
 			<Dialog.Footer>
 				<Dialog.Close class="type-body type-medium inline-flex h-11 items-center justify-center rounded-md border border-input px-4 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9">
