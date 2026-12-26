@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseSimpleCodeEdit } from "./discount-edit";
+import {
+  parseSimpleCodeEdit,
+  simpleCodeChanged,
+  type SimpleCodeStored,
+} from "./discount-edit";
 import {
   isoToWallClock,
   promotionTitle,
@@ -110,5 +114,105 @@ describe("promotion helpers", () => {
     expect(promotionValue(null)).toBeNull();
     expect(promotionValue('{"tiers":[]}')).toBeNull();
     expect(promotionValue('{"kind":"percent","percent":0}')).toBeNull();
+  });
+});
+
+describe("parseSimpleCodeEdit: an untouched form keeps stored values", () => {
+  const stored: SimpleCodeStored = {
+    valuePercent: 12.5,
+    valueSatang: null,
+    startsAt: "2026-04-13T03:00:42.123Z",
+    endsAt: "2026-04-20T16:59:59.999Z",
+    maxRedemptions: 0,
+    maxPerCustomer: 0,
+    minOrderSatang: 0,
+    description: "  Songkran  ",
+  };
+  /** What the edit page prefills from `stored` (see +page.server.ts). */
+  const prefilled = (s: SimpleCodeStored): Record<string, string> => ({
+    value_percent: s.valuePercent != null ? String(s.valuePercent) : "",
+    value_baht: s.valueSatang != null ? (s.valueSatang / 100).toFixed(2) : "",
+    starts_at: isoToWallClock(s.startsAt),
+    ends_at: isoToWallClock(s.endsAt),
+    max_redemptions: s.maxRedemptions != null ? String(s.maxRedemptions) : "",
+    max_per_customer: s.maxPerCustomer != null ? String(s.maxPerCustomer) : "",
+    min_order_baht:
+      s.minOrderSatang != null ? (s.minOrderSatang / 100).toFixed(2) : "",
+    description: s.description ?? "",
+  });
+
+  it("round-trips every field exactly, so nothing is written", () => {
+    const r = parseSimpleCodeEdit(fd(prefilled(stored)), "percent", stored);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.patch).toEqual({
+      valuePercent: 12.5,
+      startsAt: "2026-04-13T03:00:42.123Z",
+      endsAt: "2026-04-20T16:59:59.999Z",
+      maxRedemptions: 0,
+      maxPerCustomer: 0,
+      minOrderSatang: 0,
+      description: "  Songkran  ",
+    });
+    expect(simpleCodeChanged({ ...stored, active: true }, r.patch, true)).toBe(
+      false,
+    );
+    expect(simpleCodeChanged({ ...stored, active: true }, r.patch, false)).toBe(
+      true,
+    );
+  });
+
+  it("keeps the seconds of an unchanged date, re-reads a changed one", () => {
+    const f = prefilled(stored);
+    f.ends_at = "2026-04-21T23:59";
+    const r = parseSimpleCodeEdit(fd(f), "percent", stored);
+    expect(r.ok && r.patch.startsAt).toBe("2026-04-13T03:00:42.123Z");
+    expect(r.ok && r.patch.endsAt).toBe("2026-04-21T16:59:00.000Z");
+  });
+
+  it("keeps a limit of 0 as 0 (no more uses), not null (no limit)", () => {
+    const r = parseSimpleCodeEdit(fd(prefilled(stored)), "percent", stored);
+    expect(r.ok && r.patch.maxRedemptions).toBe(0);
+    expect(r.ok && r.patch.maxPerCustomer).toBe(0);
+    // Cleared on purpose: no limit.
+    const f = prefilled(stored);
+    f.max_redemptions = "";
+    const cleared = parseSimpleCodeEdit(fd(f), "percent", stored);
+    expect(cleared.ok && cleared.patch.maxRedemptions).toBeNull();
+  });
+
+  it("keeps a minimum order of 0 as 0", () => {
+    const r = parseSimpleCodeEdit(fd(prefilled(stored)), "percent", stored);
+    expect(r.ok && r.patch.minOrderSatang).toBe(0);
+  });
+
+  it("round-trips a fixed code and a free-shipping code with nulls", () => {
+    const fixed: SimpleCodeStored = {
+      ...stored,
+      valuePercent: null,
+      valueSatang: 15050,
+      startsAt: null,
+      endsAt: null,
+      maxRedemptions: null,
+      maxPerCustomer: null,
+      minOrderSatang: null,
+      description: null,
+    };
+    const r = parseSimpleCodeEdit(fd(prefilled(fixed)), "fixed_satang", fixed);
+    expect(
+      r.ok && simpleCodeChanged({ ...fixed, active: false }, r.patch, false),
+    ).toBe(false);
+    const free = { ...fixed, valueSatang: null };
+    const r2 = parseSimpleCodeEdit(fd(prefilled(free)), "free_shipping", free);
+    expect(
+      r2.ok && simpleCodeChanged({ ...free, active: true }, r2.patch, true),
+    ).toBe(false);
+  });
+
+  it("still validates a changed value", () => {
+    const f = prefilled(stored);
+    f.value_percent = "0";
+    const r = parseSimpleCodeEdit(fd(f), "percent", stored);
+    expect(r.ok ? null : r.error).toBe("value_percent");
   });
 });

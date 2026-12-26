@@ -79,9 +79,9 @@
 									id={a.id}
 									name="value_percent"
 									type="number"
-									min="0.01"
+									min={c.valuePercent != null && c.valuePercent < 0.01 ? c.valuePercent : 0.01}
 									max="100"
-									step="0.01"
+									step="any"
 									required
 									width="short"
 									suffix="%"
@@ -132,7 +132,7 @@
 								id={a.id}
 								name="max_redemptions"
 								type="number"
-								min="1"
+								min={c.maxRedemptions === 0 ? 0 : 1}
 								width="short"
 								value={c.maxRedemptions ?? ''}
 							/>
@@ -144,7 +144,7 @@
 								id={a.id}
 								name="max_per_customer"
 								type="number"
-								min="1"
+								min={c.maxPerCustomer === 0 ? 0 : 1}
 								width="short"
 								value={c.maxPerCustomer ?? ''}
 							/>

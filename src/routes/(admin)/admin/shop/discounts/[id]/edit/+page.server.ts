@@ -15,6 +15,7 @@ import { logAudit } from "$lib/server/audit";
 import { shopDiscountCodes } from "$plugins/shop/schema-discount";
 import {
   parseSimpleCodeEdit,
+  simpleCodeChanged,
   type SimpleCodeKind,
 } from "$lib/server/shop/discount-edit";
 import { isoToWallClock } from "$lib/server/shop/promotion-form";
@@ -72,9 +73,11 @@ export const actions: Actions = {
     const row = await loadV1(d1, params.id);
     if (!row) return fail(404, { error: "not_found" as const });
     const fd = await request.formData();
-    const parsed = parseSimpleCodeEdit(fd, row.kind as SimpleCodeKind);
+    const parsed = parseSimpleCodeEdit(fd, row.kind as SimpleCodeKind, row);
     if (!parsed.ok) return fail(400, { error: parsed.error });
     const active = fd.get("active") === "on";
+    // Nothing changed: write nothing, so the row stays exactly as stored.
+    if (!simpleCodeChanged(row, parsed.patch, active)) return { success: true };
     await drizzle(d1)
       .update(shopDiscountCodes)
       .set({
