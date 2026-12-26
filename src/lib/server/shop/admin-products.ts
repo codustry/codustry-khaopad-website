@@ -379,6 +379,23 @@ export async function listCollectionOptions(
     .sort((a, b) => a.title.localeCompare(b.title));
 }
 
+/**
+ * A manual collection's member rows in their stored order (position,
+ * then product id). The collection editor posts its members back in
+ * the order it was given and the save numbers them from 0, so any other
+ * order reorders the collection on the storefront on every save, even
+ * one that changes nothing.
+ */
+export function membersInOrder<
+  T extends { productId: string; position: number },
+>(members: readonly T[]): T[] {
+  return [...members].sort(
+    (a, b) =>
+      a.position - b.position ||
+      (a.productId < b.productId ? -1 : a.productId > b.productId ? 1 : 0),
+  );
+}
+
 /** Manual collections a product belongs to. */
 export async function productCollectionIds(
   db: DrizzleD1Database,

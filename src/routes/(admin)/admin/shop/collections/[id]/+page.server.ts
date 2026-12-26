@@ -28,6 +28,7 @@ import {
   shopCollections,
   shopProductLocalizations,
 } from "$plugins/shop/schema";
+import { membersInOrder } from "$lib/server/shop/admin-products";
 import type { Actions, PageServerLoad } from "./$types";
 
 const STATUSES = ["draft", "active", "archived"] as const;
@@ -96,7 +97,10 @@ export const load: PageServerLoad = async ({
   // Members may include products outside the 200 the picker loaded, so
   // resolve their titles separately rather than silently dropping them
   // from the "products in this collection" list.
-  const memberIds = members.map((m) => m.productId);
+  // Stored order: the editor posts members back in this order, and the
+  // save numbers them from it (a plain query returns them by product id).
+  const ordered = membersInOrder(members);
+  const memberIds = ordered.map((m) => m.productId);
   const knownIds = new Set(allProducts.map((p) => p.id));
   const missingIds = memberIds.filter((id) => !knownIds.has(id));
   const extraTitles = missingIds.length
@@ -122,14 +126,11 @@ export const load: PageServerLoad = async ({
     }
   }
 
-  const products = members
-    .slice()
-    .sort((a, b) => a.position - b.position)
-    .map((m) => ({
-      id: m.productId,
-      title: titleById.get(m.productId) ?? m.productId,
-      position: m.position,
-    }));
+  const products = ordered.map((m) => ({
+    id: m.productId,
+    title: titleById.get(m.productId) ?? m.productId,
+    position: m.position,
+  }));
 
   // Search-listing preview context for SeoPanel.
   const settings = await locals.content.getSettings().catch(() => null);
