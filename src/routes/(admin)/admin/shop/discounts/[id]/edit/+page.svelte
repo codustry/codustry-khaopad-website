@@ -41,7 +41,7 @@
 <Page
 	title={heading}
 	description={m.shop_discount_edit_fixed()}
-	width="form"
+	width="narrow"
 	backHref={resolve('/(admin)/admin/shop/discounts')}
 	backLabel={m.shop_admin_discounts()}
 	primaryAction={{

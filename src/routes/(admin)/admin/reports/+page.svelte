@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { BarChart3, Download } from '@lucide/svelte';
+	import { Download } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { PageShell, PageHeader, DataTable, type Column } from '$lib/components/admin';
+	import { Page, DataTable, type Column } from '$lib/components/admin';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { formatMoney } from '$lib/i18n/format';
 	import * as m from '$lib/paraglide/messages';
@@ -52,10 +52,9 @@
 	<title>{m.shop_report_title()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader title={m.shop_report_title()} icon={BarChart3} />
+<Page width="wide" title={m.shop_report_title()}>
 
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		<!-- ใบกำกับภาษี groundwork: merchant identity from site settings.
 		     The full per-order tax-invoice document is deferred. -->
 		{#if data.merchant.legalName || data.merchant.taxId}
@@ -120,4 +119,4 @@
 			</DataTable>
 		</section>
 	</div>
-</PageShell>
+</Page>

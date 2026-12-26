@@ -72,6 +72,13 @@
 		['--admin-space-card', '16 · 20 md', m.admin_kit_use_card],
 		['--admin-space-section', '16 · 20 md', m.admin_kit_use_section]
 	] as const;
+	const PAGE_WIDTHS = [
+		['width="narrow"', '672', m.admin_kit_use_page_narrow],
+		['width="default"', '1000', m.admin_kit_use_page_default],
+		['width="wide"', '1400', m.admin_kit_use_page_wide],
+		['--admin-page-gutter', '16 · 24 md · 32 lg', m.admin_kit_use_page_gutter],
+		['--admin-space-header', '20 · 24 md', m.admin_kit_use_page_header]
+	] as const;
 	const SIZES = [
 		['--admin-control-h', '44 · 36 md', m.admin_kit_use_control],
 		['--admin-row-h', '44 · 36 md', m.admin_kit_use_row],
@@ -197,6 +204,17 @@
 							{/snippet}
 						</PageHeader>
 					</div>
+				</Card>
+				<Card title={m.admin_kit_page_widths()} description="--admin-page-*">
+					<Stack gap="tight">
+						{#each PAGE_WIDTHS as [token, px, use] (token)}
+							<Inline gap="loose" wrap={false}>
+								<code class="type-caption w-44 shrink-0 font-mono">{token}</code>
+								<span class="type-help w-16 shrink-0 tabular-nums">{px}</span>
+								<span class="type-help ink-subdued min-w-0">{use()}</span>
+							</Inline>
+						{/each}
+					</Stack>
 				</Card>
 
 				<!-- ── Cards ── -->

@@ -6,8 +6,7 @@
 	import { Plus, Star } from '@lucide/svelte';
 	import { Badge, Button, Input, Label } from '$lib/components/ui';
 	import {
-		PageShell,
-		PageHeader,
+		Page,
 		DataTable,
 		StatusBadge,
 	} from '$lib/components/admin';
@@ -146,20 +145,19 @@
 	<title>{c.apiId} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader
-		title={c.apiId}
-		breadcrumbs={[
-			{ label: m.admin_reg_content_types(), href: resolve('/(admin)/admin/content') },
-			{ label: c.apiId },
-		]}
-		class="[&_h1]:font-mono"
-	>
-		{#snippet actions()}
-			<Badge variant="outline">{collectionKindLabel(c.kind)}</Badge>
-			{#if c.localized}<Badge variant="outline">{m.admin_reg_flag_localized()}</Badge>{/if}
-		{/snippet}
-	</PageHeader>
+{#snippet kindMeta()}
+	<Badge variant="outline">{collectionKindLabel(c.kind)}</Badge>
+	{#if c.localized}<Badge variant="outline">{m.admin_reg_flag_localized()}</Badge>{/if}
+{/snippet}
+
+<Page
+	width="wide"
+	title={c.apiId}
+	backHref={resolve('/(admin)/admin/content')}
+	backLabel={m.admin_reg_content_types()}
+	titleMeta={kindMeta}
+	class="[&_h1]:font-mono"
+>
 
 	{#if form?.error}
 		<div role="alert"
@@ -177,7 +175,7 @@
 	{/if}
 
 	<!-- ── Fields ───────────────────────────────────────────── -->
-	<section class="mb-6 space-y-3">
+	<section class="mb-[var(--admin-space-section)] space-y-3">
 		<h2
 			class="text-sm font-semibold uppercase tracking-wider text-muted-foreground"
 		>
@@ -400,4 +398,4 @@
 			</p>
 		{/if}
 	</section>
-</PageShell>
+</Page>

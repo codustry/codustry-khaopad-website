@@ -30,8 +30,8 @@
 	<title>{m.admin_apps_title()} — {adminBrand()}</title>
 </svelte:head>
 
-<Page title={m.admin_apps_title()} description={m.admin_apps_help()}>
-	<div class="space-y-5">
+<Page width="narrow" title={m.admin_apps_title()} description={m.admin_apps_help()} backHref={resolve('/(admin)/admin/settings')} backLabel={m.cms_settings()}>
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if data.cards.length === 0}
 			<EmptyState icon={Plug} title={m.admin_apps_not_connected_help()} />
 		{:else}

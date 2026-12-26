@@ -3,8 +3,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Button } from '$lib/components/ui';
-	import { confirmSubmit, PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
-	import { KeyRound } from '@lucide/svelte';
+	import { confirmSubmit, Page, DataTable, StatusBadge, type Column } from '$lib/components/admin';
 	import type { ApiKeyRecord } from '$lib/server/content/types';
 	import { isAdminScope, isContentWriteScope, type ApiKeyScope } from '$lib/api-scopes';
 
@@ -141,16 +140,17 @@
 	<title>{m.cms_api_keys()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader title={m.cms_api_keys()} description={m.cms_api_keys_help()} icon={KeyRound}>
-		{#snippet actions()}
-			<Button type="button" onclick={() => (createOpen = !createOpen)}>
-				{createOpen ? m.cms_cancel() : m.cms_api_keys_new()}
-			</Button>
-		{/snippet}
-	</PageHeader>
+<Page
+	width="wide"
+	title={m.cms_api_keys()}
+	description={m.cms_api_keys_help()}
+	primaryAction={{
+		label: createOpen ? m.cms_cancel() : m.cms_api_keys_new(),
+		onSelect: () => (createOpen = !createOpen)
+	}}
+>
 
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if form?.error}
 			<div role="alert" class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
 				{form.error}
@@ -250,4 +250,4 @@
 			{/snippet}
 		</DataTable>
 	</div>
-</PageShell>
+</Page>

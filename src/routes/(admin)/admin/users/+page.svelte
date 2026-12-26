@@ -6,9 +6,8 @@
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { formatDate } from '$lib/i18n/format';
 	import { Avatar, Badge, Button, Card, Input, Label } from '$lib/components/ui';
-	import { confirmSubmit, PageShell, PageHeader } from '$lib/components/admin';
+	import { Page, confirmSubmit } from '$lib/components/admin';
 	import { Select, TextInput } from '$lib/components/admin/kit';
-	import { Users } from '@lucide/svelte';
 	import type { UserRole } from '$lib/server/auth/types';
 	import type { PageData } from './$types';
 
@@ -113,8 +112,7 @@
 	<title>{m.cms_users()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="default">
-	<PageHeader title={m.cms_users()} description={m.cms_users_help()} icon={Users} />
+<Page width="wide" title={m.cms_users()} description={m.cms_users_help()}>
 
 	{#if form?.error}
 		<div role="alert"
@@ -319,4 +317,4 @@
 			</ul>
 		</Card>
 	{/if}
-</PageShell>
+</Page>

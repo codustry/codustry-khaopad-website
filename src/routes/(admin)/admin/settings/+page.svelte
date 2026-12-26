@@ -6,17 +6,15 @@
 	import { applyTitleTemplate } from '$lib/seo/title-template';
 	import { Input, Label } from '$lib/components/ui';
 	import {
+		Page,
 		Banner,
 		Card,
-		PageShell,
-		PageHeader,
 		SaveBar,
 		SwitchRow,
 		Select,
 		DirtyState,
-		guardUnsavedChanges
+		guardUnsavedChanges,
 	} from '$lib/components/admin';
-	import { Settings } from '@lucide/svelte';
 	import SettingsHub from '$lib/components/admin/SettingsHub.svelte';
 	import type { PageData } from './$types';
 
@@ -171,12 +169,11 @@
 	<title>{m.cms_settings()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="form">
-	<PageHeader
-		title={m.cms_settings()}
-		description={m.cms_settings_help()}
-		icon={Settings}
-	/>
+<Page
+	width="narrow"
+	title={m.cms_settings()}
+	description={m.cms_settings_help()}
+>
 
 	<!-- Users, content model, integrations, audit: the old Administration group. -->
 	<SettingsHub role={data.user?.role ?? ''} enabledPlugins={data.enabledPlugins ?? []} />
@@ -581,4 +578,4 @@
 
 		<SaveBar dirty={dirty.dirty} {saving} saveLabel={m.cms_settings_save()} />
 	</form>
-</PageShell>
+</Page>

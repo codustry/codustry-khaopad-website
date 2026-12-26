@@ -4,8 +4,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Badge, Button } from '$lib/components/ui';
-	import { confirmSubmit, PageShell, PageHeader, StatusBadge, type StatusTone } from '$lib/components/admin';
-	import { MessageSquare } from '@lucide/svelte';
+	import { confirmSubmit, Page, StatusBadge, type StatusTone } from '$lib/components/admin';
 	import { maskEmail } from '$lib/comments/mask';
 	import type { CommentRecord, CommentStatus } from '$lib/server/content/types';
 
@@ -59,18 +58,22 @@
 	<title>{m.cms_comments()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell>
-	<PageHeader title={m.cms_comments()} description={m.cms_comments_help()} icon={MessageSquare}>
-		{#snippet actions()}
-			{#if data.pendingCount > 0}
-				<Badge variant="default">
-					{m.cms_comments_pending_count({ count: String(data.pendingCount) })}
-				</Badge>
-			{/if}
-		{/snippet}
-	</PageHeader>
+{#snippet pendingMeta()}
+	{#if data.pendingCount > 0}
+		<Badge variant="default">
+			{m.cms_comments_pending_count({ count: String(data.pendingCount) })}
+		</Badge>
+	{/if}
+{/snippet}
 
-	<div class="space-y-6">
+<Page
+	width="wide"
+	title={m.cms_comments()}
+	description={m.cms_comments_help()}
+	titleMeta={pendingMeta}
+>
+
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if form?.error}
 			<div role="alert" class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
 				{form.error}
@@ -183,4 +186,4 @@
 			{/if}
 		{/if}
 	</div>
-</PageShell>
+</Page>

@@ -41,7 +41,7 @@
 	room, and approve / reject sit under it where a thumb reaches them,
 	instead of past the edge of a sideways-scrolling table on a phone.
 -->
-<Page title={m.admin_reviews_title()} description={m.admin_reviews_help()}>
+<Page width="wide" title={m.admin_reviews_title()} description={m.admin_reviews_help()}>
 	{#snippet titleMeta()}
 		{#if data.pendingCount > 0}
 			<Badge

@@ -57,13 +57,13 @@
 </svelte:head>
 
 <Page
-	width="wide"
+	width="narrow"
 	title={`${m.admin_apps_activity()}: ${data.name}`}
 	description={m.admin_apps_activity_help()}
 	backHref={resolve('/(admin)/admin/settings/apps/[kind]', { kind: data.kind })}
 	backLabel={data.name}
 >
-	<div class="space-y-5">
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if data.connected}
 			<Card title={m.admin_apps_inbox_title()} description={m.admin_apps_inbox_help()}>
 				{#if data.inbox.length === 0}

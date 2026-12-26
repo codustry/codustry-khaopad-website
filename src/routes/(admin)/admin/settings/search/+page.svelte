@@ -143,7 +143,7 @@
 {/each}
 
 <Page
-	width="wide"
+	width="narrow"
 	title={m.admin_synonyms_title()}
 	description={m.admin_synonyms_help()}
 	backHref={resolve('/(admin)/admin/settings')}

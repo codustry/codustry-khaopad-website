@@ -74,7 +74,8 @@
 		<h2 id="settings-hub-title" class="type-heading mb-3">
 			{m.admin_settings_hub_title()}
 		</h2>
-		<div class="grid items-start gap-[var(--admin-space-section)] lg:grid-cols-2 [&>*]:min-w-0">
+		<!-- One column: the settings screens are a centred narrow page (CS-13). -->
+		<div class="grid items-start gap-[var(--admin-space-section)] [&>*]:min-w-0">
 			{#each sections as section (section.key)}
 				<Card title={section.title()} flush>
 					<List>

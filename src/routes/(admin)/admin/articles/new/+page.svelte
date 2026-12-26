@@ -21,6 +21,7 @@
 	action and the always-on SaveBar submit the same form.
 -->
 <Page
+	width="default"
 	title={m.cms_new_article()}
 	backHref={resolve('/(admin)/admin/articles')}
 	backLabel={m.cms_articles()}

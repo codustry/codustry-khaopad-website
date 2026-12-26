@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
@@ -51,8 +52,8 @@
 	<title>{m.admin_pixels_title()} — {adminBrand()}</title>
 </svelte:head>
 
-<Page title={m.admin_pixels_title()} description={m.admin_pixels_help()} backHref="/admin/settings" backLabel={m.cms_settings()}>
-	<div class="space-y-6">
+<Page width="narrow" title={m.admin_pixels_title()} description={m.admin_pixels_help()} backHref={resolve('/(admin)/admin/settings')} backLabel={m.cms_settings()}>
+	<div class="space-y-[var(--admin-space-section)]">
 		<Card title={m.admin_pixels_ids()}>
 			<form method="POST" use:enhance={() => async ({ update }) => update({ reset: false })} class="space-y-4">
 				{#if form?.saved}

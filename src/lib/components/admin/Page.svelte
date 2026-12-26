@@ -17,7 +17,14 @@
 	 *   in the SaveBar, which are the same action (`form` on the action
 	 *   submits the page's form by id).
 	 *
-	 * PageShell and PageHeader stay exported for pages not yet migrated.
+	 * ## Width (required on every admin page)
+	 *
+	 * `width="narrow"` (672px: forms, settings, profile), `"default"`
+	 * (1000px: editors and detail pages with a sidebar column) or `"wide"`
+	 * (1400px: lists, tables, dashboards). The column is centred beside
+	 * the sidebar; gutters and the header → content gap come from the kit
+	 * tokens. See PageShell.svelte. Every +page.svelte renders through
+	 * this component with an explicit width (page-layout.node.test.ts).
 	 */
 	import { ChevronLeft, ChevronRight, ExternalLink } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui';
@@ -129,7 +136,7 @@
 	{/if}
 {/snippet}
 
-<PageShell {width} class={cn(className, stickyPrimary && primaryAction && 'pb-24 lg:pb-8')}>
+<PageShell {width} class={cn(className, stickyPrimary && primaryAction && 'pb-16 lg:pb-0')}>
 	<PageHeader {title} {description} {backHref} {backLabel} {breadcrumbs} {titleMeta}>
 		{#snippet actions()}
 			{#if hasActions}
@@ -183,7 +190,7 @@
 	</PageHeader>
 
 	{#if banner}
-		<div class="mb-5">{@render banner()}</div>
+		<div class="mb-[var(--admin-space-section)]">{@render banner()}</div>
 	{/if}
 
 	{@render children()}

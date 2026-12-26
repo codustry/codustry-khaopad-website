@@ -2,9 +2,9 @@
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { Ticket, Download } from '@lucide/svelte';
+	import { Download } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { PageShell, PageHeader, Card, StatusBadge } from '$lib/components/admin';
+	import { Page, Card, StatusBadge } from '$lib/components/admin';
 	import { Banner } from '$lib/components/admin/kit';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { formatMoney } from '$lib/i18n/format';
@@ -60,10 +60,9 @@
 	<title>{title} — {m.shop_admin_discounts()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader title={title} icon={Ticket} backHref="/admin/shop/discounts" backLabel={m.shop_admin_discounts()} />
+<Page width="default" title={title} backHref="/admin/shop/discounts" backLabel={m.shop_admin_discounts()}>
 
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if form?.error}
 			<div role="alert" class="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">{form.error}</div>
 		{/if}
@@ -241,4 +240,4 @@
 			</Card>
 		{/if}
 	</div>
-</PageShell>
+</Page>

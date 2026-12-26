@@ -122,6 +122,7 @@
 <form bind:this={deleteForm} method="POST" action="?/delete" class="hidden" use:enhance></form>
 
 <Page
+	width="default"
 	{title}
 	backHref={resolve('/(admin)/admin/articles')}
 	backLabel={m.cms_articles()}

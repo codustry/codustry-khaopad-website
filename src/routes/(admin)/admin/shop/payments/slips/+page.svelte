@@ -8,7 +8,7 @@
 	import { enhance } from '$app/forms';
 	import { CheckCircle2, ImageOff, Trash2, XCircle } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { PageShell, PageHeader, StatusBadge, EmptyState } from '$lib/components/admin';
+	import { Page, StatusBadge, EmptyState } from '$lib/components/admin';
 	import type { StatusTone } from '$lib/components/admin';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import { slipRefLabel, type SlipChecks } from '$plugins/shop/slip-check';
@@ -112,8 +112,7 @@
 	<title>{m.shop_slips_title()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell>
-	<PageHeader title={m.shop_slips_title()} description={m.shop_slips_intro()} />
+<Page width="wide" title={m.shop_slips_title()} description={m.shop_slips_intro()}>
 
 	{#if form && 'done' in form && form.done}
 		<p role="status" class="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
@@ -155,7 +154,7 @@
 			</ul>
 		</section>
 	{/if}
-</PageShell>
+</Page>
 
 {#snippet card(row: Row, open: boolean)}
 	<li class="rounded-lg border border-border p-4 text-sm" aria-labelledby={`slip-${row.id}`}>

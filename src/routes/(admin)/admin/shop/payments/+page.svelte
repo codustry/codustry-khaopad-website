@@ -53,7 +53,7 @@
 	<title>{m.shop_admin_payments()} — {adminBrand()}</title>
 </svelte:head>
 
-<Page title={m.shop_admin_payments()} width="form">
+<Page title={m.shop_admin_payments()} width="narrow">
 	<form
 		id="payments-form"
 		method="POST"

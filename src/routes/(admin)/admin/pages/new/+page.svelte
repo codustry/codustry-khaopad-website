@@ -16,6 +16,7 @@
 </svelte:head>
 
 <Page
+	width="default"
 	title={m.cms_pages_new()}
 	backHref={resolve('/(admin)/admin/pages')}
 	backLabel={m.cms_pages()}

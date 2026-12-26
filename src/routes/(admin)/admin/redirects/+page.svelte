@@ -170,7 +170,7 @@
 		}
 	]}
 >
-	<div class="space-y-4">
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if form && 'created' in form && form.created}
 			<Banner tone="success">{m.seo_redirects_created({ path: form.created })}</Banner>
 		{/if}

@@ -513,6 +513,18 @@
     --admin-control-px: 0.75rem;
     --admin-row-h: 2.75rem;
 
+    /* Page widths and gutters (kit `Page`, PageShell.svelte). The width
+     * is the content column; the gutter sits outside it, so a narrow page
+     * is 672px of content at every screen size. The column is centred in
+     * the space beside the sidebar. header = page header → first card. */
+    --admin-page-narrow: 42rem;
+    --admin-page-default: 62.5rem;
+    --admin-page-wide: 87.5rem;
+    --admin-page-gutter: 1rem;
+    --admin-page-top: 1.25rem;
+    --admin-page-bottom: 2rem;
+    --admin-space-header: 1.25rem;
+
     /* Text colours by role. */
     --admin-ink: var(--color-foreground);
     --admin-ink-subdued: var(--color-muted-foreground);
@@ -531,6 +543,14 @@
       --admin-space-section: 1.25rem;
       --admin-control-h: 2.25rem;
       --admin-row-h: 2.25rem;
+      --admin-page-gutter: 1.5rem;
+      --admin-page-top: 1.5rem;
+      --admin-space-header: 1.5rem;
+    }
+  }
+  @media (min-width: 64rem) {
+    [data-surface="admin"] {
+      --admin-page-gutter: 2rem;
     }
   }
 }

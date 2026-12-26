@@ -71,7 +71,7 @@
 	<title>{m.seo_settings_title()} — {adminBrand()}</title>
 </svelte:head>
 
-<Page width="default" title={m.seo_settings_title()} description={m.seo_settings_help()}>
+<Page width="narrow" title={m.seo_settings_title()} description={m.seo_settings_help()} backHref={resolve('/(admin)/admin/settings')} backLabel={m.cms_settings()}>
 	<form
 		method="POST"
 		bind:this={formEl}
