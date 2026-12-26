@@ -111,7 +111,7 @@
 		fields = next;
 	}
 
-	const fieldName = (f: FormFieldDef, i: number) => f.label.trim() || `#${i + 1}`;
+	const fieldName = (f: FormFieldDef, i: number) => (f.label ?? '').trim() || `#${i + 1}`;
 	/** The server named this field as the problem in the last save. */
 	const fieldError = (i: number, problem: 'label' | 'name') =>
 		formState?.fieldIndex === i && formState?.fieldProblem === problem;
@@ -225,7 +225,7 @@
 							<FormField
 								label={m.cms_forms_field_label()}
 								required
-								error={fieldError(i, 'label') && !field.label.trim()
+								error={fieldError(i, 'label') && !(field.label ?? '').trim()
 									? m.admin_form_err_label_inline()
 									: null}
 							>
@@ -233,7 +233,7 @@
 									<TextInput
 										id={a.id}
 										aria-describedby={a.describedBy}
-										bind:value={field.label}
+										bind:value={() => field.label ?? '', (v) => (field.label = String(v ?? ''))}
 										aria-invalid={a.invalid || undefined}
 										required
 									/>
@@ -243,7 +243,7 @@
 								label={m.cms_forms_field_name()}
 								help={m.admin_form_field_name_help()}
 								required
-								error={fieldError(i, 'name') && !field.name.trim()
+								error={fieldError(i, 'name') && !(field.name ?? '').trim()
 									? m.admin_form_err_name_inline()
 									: null}
 							>
@@ -251,7 +251,7 @@
 									<TextInput
 										id={a.id}
 										aria-describedby={a.describedBy}
-										bind:value={field.name}
+										bind:value={() => field.name ?? '', (v) => (field.name = String(v ?? ''))}
 										aria-invalid={a.invalid || undefined}
 										pattern="[A-Za-z0-9_\-]+"
 										autocapitalize="off"
@@ -262,7 +262,13 @@
 								{/snippet}
 							</FormField>
 						</div>
-						<CheckboxRow bind:checked={field.required} label={m.cms_forms_field_required()} />
+						<!-- A saved field may have no `required` key (older forms, API-made
+						     forms): read it as false without writing it, so an untouched
+						     save stores the field list exactly as it was. -->
+						<CheckboxRow
+							bind:checked={() => field.required ?? false, (v) => (field.required = v)}
+							label={m.cms_forms_field_required()}
+						/>
 					</Section>
 				{/each}
 			{/if}
