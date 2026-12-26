@@ -428,6 +428,13 @@
       "when": 1798269401000,
       "tag": "0071_promotions_admin_api",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1798269402000,
+      "tag": "0072_promotions_engine",
+      "breakpoints": true
     }
   ]
 }

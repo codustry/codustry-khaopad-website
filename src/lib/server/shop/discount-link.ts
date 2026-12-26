@@ -6,29 +6,21 @@
  *   URL carrying the code never renders a page, so it is never cached
  *   and the code never ends up in analytics or a shared cache entry.
  * - The cart and checkout loaders move a pending code onto the cart
- *   (`applyPendingDiscount`) and report the applied code with its current
- *   value (`appliedDiscount`), plus an automatic discount when it beats
- *   the code (`winningAutomaticDiscount`), so the page total matches what
- *   checkout/start charges. checkout/start stays the authority: it
- *   re-validates the cart's code against the real shipping quote.
+ *   (`applyPendingDiscount`). The money they show comes from
+ *   `quoteCart` (storefront-pricing.ts), the same promotions engine run
+ *   checkout/start charges with.
  */
 import type { Cookies, Handle } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
-import {
-  evaluateAutomaticDiscounts,
-  validateDiscount,
-} from "$plugins/shop/discount-service";
 import { shopCarts } from "$plugins/shop/schema-cart";
-import type { AppliedDiscount, AutomaticDiscount } from "$lib/shop/discount";
+import { cartCodes, priceCart, withCartCode } from "$plugins/shop/pricing";
 import {
   SHOP_RATE_LIMITS,
   hitRateLimit,
   isRateLimited,
   type DiscountThrottle,
 } from "./rate-limit";
-
-export type { AppliedDiscount, AutomaticDiscount };
 
 export const DISCOUNT_COOKIE = "kp_discount";
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 7; // 7 days
@@ -107,20 +99,26 @@ export const discountLinkHook: Handle = async ({ event, resolve }) => {
 type CartRow = { id: string; discountCode: string | null };
 type Shopper = { id: string; email: string } | null | undefined;
 
-const isRealCode = (code: string | null): code is string =>
-  !!code && !code.startsWith("attribution:");
+/** Reasons a link code keeps waiting for: the basket can still grow into it. */
+const WAITING = new Set(["SUBTOTAL_TOO_LOW", "CONDITIONS_NOT_MET"]);
+/** The code is good; another discount just saves more right now. */
+const SUPERSEDED = new Set(["NOT_COMBINABLE", "BETTER_DISCOUNT_APPLIED"]);
 
 /**
  * Move a code waiting in the cookie onto the cart, unless the cart already
  * carries a real code (an explicit choice wins over an old link). The
  * cookie is cleared once the code is applied or is definitely unusable;
- * a code that only needs a bigger basket (SUBTOTAL_TOO_LOW) keeps waiting.
+ * a code that only needs a bigger or different basket (SUBTOTAL_TOO_LOW,
+ * CONDITIONS_NOT_MET) keeps waiting.
+ *
+ * The code is checked by the promotions engine against the cart as it
+ * is, so v1 codes, promotions v2 codes and personal codes behave alike.
  *
  * The cookie is client-controlled, so it is a second way to ask "is this
  * code valid?". With `throttle` it shares POST /api/shop/cart/discount's
  * per-IP failure budget: rejected codes count, and once the client is over
  * the limit no cookie code is validated (it keeps waiting until the window
- * passes). SUBTOTAL_TOO_LOW is not counted: only a real code can produce
+ * passes). A waiting code is not counted: only a real code can produce
  * it, and the cart re-checks a waiting code on every load, so counting it
  * would lock out a genuine shopper who is still filling the basket.
  */
@@ -128,7 +126,6 @@ export async function applyPendingDiscount(
   db: D1Database,
   cookies: Cookies,
   cart: CartRow,
-  subtotalSatang: number,
   user: Shopper,
   throttle?: DiscountThrottle,
 ): Promise<void> {
@@ -138,7 +135,7 @@ export async function applyPendingDiscount(
       cookies.delete(DISCOUNT_COOKIE, { path: "/" });
     return;
   }
-  if (isRealCode(cart.discountCode)) {
+  if (cartCodes(cart.discountCode).length > 0) {
     cookies.delete(DISCOUNT_COOKIE, { path: "/" });
     return;
   }
@@ -152,24 +149,27 @@ export async function applyPendingDiscount(
   ) {
     return;
   }
-  const outcome = await validateDiscount(db, {
-    code,
-    subtotalSatang,
-    shippingSatang: 0,
-    userId: user?.id ?? null,
-    userEmail: user?.email ?? null,
+  const priced = await priceCart(db, {
+    cartId: cart.id,
+    codes: [code],
+    customer: { userId: user?.id ?? null, email: user?.email ?? null },
+    shipping: null,
+    tax: { enabled: false, ratePct: 0, pricesIncludeTax: true },
+    reconcileGifts: false,
   });
-  if (outcome.ok) {
+  const status = priced.codes[0];
+  if (status && (status.ok || SUPERSEDED.has(status.reason))) {
     // The code the shopper was sent (a personal code's own text), never
     // the promotion's code: for a unique-code promotion that is a SET-
-    // sentinel that can't be redeemed, so the next validation would fail.
+    // sentinel that can't be redeemed.
+    const stored = withCartCode(cart.discountCode, status.code);
     await drizzle(db)
       .update(shopCarts)
-      .set({ discountCode: outcome.code })
+      .set({ discountCode: stored })
       .where(eq(shopCarts.id, cart.id));
-    cart.discountCode = outcome.code;
+    cart.discountCode = stored;
     cookies.delete(DISCOUNT_COOKIE, { path: "/" });
-  } else if (outcome.reason !== "SUBTOTAL_TOO_LOW") {
+  } else if (!status || !WAITING.has(status.reason)) {
     if (throttle) {
       await hitRateLimit(
         throttle.store,
@@ -179,71 +179,4 @@ export async function applyPendingDiscount(
     }
     cookies.delete(DISCOUNT_COOKIE, { path: "/" });
   }
-}
-
-/** The cart's real code with its value for the current basket, or null. */
-export async function appliedDiscount(
-  db: D1Database,
-  cart: CartRow,
-  subtotalSatang: number,
-  user: Shopper,
-): Promise<AppliedDiscount | null> {
-  if (!isRealCode(cart.discountCode)) return null;
-  const outcome = await validateDiscount(db, {
-    code: cart.discountCode,
-    subtotalSatang,
-    shippingSatang: 0,
-    userId: user?.id ?? null,
-    userEmail: user?.email ?? null,
-  });
-  return outcome.ok
-    ? {
-        // The typed code, not a unique-code promotion's SET- sentinel.
-        code: outcome.code,
-        ok: true,
-        amountSatang: outcome.amountSatang,
-        freeShipping: outcome.freeShipping,
-      }
-    : { code: cart.discountCode, ok: false, reason: outcome.reason };
-}
-
-/**
- * The best automatic discount, but only when it beats the cart's code:
- * checkout/start gives the order ONE discount, the typed code or the best
- * automatic, whichever is worth more (tie to the code). Evaluated with
- * shipping 0 like `appliedDiscount`; the page adds the shipping line.
- */
-export async function winningAutomaticDiscount(
-  db: D1Database,
-  code: AppliedDiscount | null,
-  subtotalSatang: number,
-  user: Shopper,
-): Promise<AutomaticDiscount | null> {
-  const auto = await evaluateAutomaticDiscounts(db, {
-    subtotalSatang,
-    shippingSatang: 0,
-    userId: user?.id ?? null,
-    userEmail: user?.email ?? null,
-  });
-  if (!auto) return null;
-  // chooseBestDiscount's rule: the code wins ties.
-  if (code?.ok && code.amountSatang >= auto.amountSatang) return null;
-  return {
-    amountSatang: auto.amountSatang,
-    freeShipping: auto.freeShipping,
-  };
-}
-
-/** What the page charges for goods: the subtotal minus the winning discount. */
-export function discountedSubtotal(
-  subtotalSatang: number,
-  code: AppliedDiscount | null,
-  automatic: AutomaticDiscount | null,
-): number {
-  const off = automatic
-    ? automatic.amountSatang
-    : code?.ok
-      ? code.amountSatang
-      : 0;
-  return subtotalSatang - off;
 }

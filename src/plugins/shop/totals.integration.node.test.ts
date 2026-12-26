@@ -435,8 +435,9 @@ describe("checkout/start totals glue (source-level)", () => {
   );
 
   it("computes totals through the pure engine, not inline math", () => {
-    expect(src).toContain("computeTotals(");
-    expect(src).toContain("resolveTaxRate(");
+    // quoteCart resolves the tax rate and priceCart calls computeTotals.
+    expect(src).toContain("quoteCart(");
+    expect(src).toContain("quote.priced.totals");
     expect(src).toContain("taxSatang: totals.taxSatang");
     expect(src).toContain("discountSatang: totals.discountSatang");
   });
@@ -445,8 +446,9 @@ describe("checkout/start totals glue (source-level)", () => {
     expect(src).toContain("shippingAddress?.countryCode");
   });
 
-  it("passes the free-shipping flag so goods lines carry no allocation", () => {
-    expect(src).toContain("discountIsFreeShipping");
+  it("re-prices the locked cart and passes the engine's allocations", () => {
+    expect(src).toContain("orderDiscountsFrom(locked.priced)");
+    expect(src).toContain("PRICE_CHANGED");
   });
 
   it("order creation carries the B6 allocation note (#108)", () => {

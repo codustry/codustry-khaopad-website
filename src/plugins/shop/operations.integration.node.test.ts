@@ -497,6 +497,7 @@ function fakeOrder(): OrderWithItems {
     discountId: null,
     paymentMethod: null,
     codFeeSatang: 0,
+    shippingDiscountSatang: 0,
     attributionJson: null,
     items: [
       {
@@ -510,6 +511,8 @@ function fakeOrder(): OrderWithItems {
         lineSubtotalSatang: 25000,
         lineTaxSatang: 0,
         discountAllocatedSatang: 0,
+        isGift: false,
+        giftDiscountId: null,
       },
     ],
     adjustments: [],

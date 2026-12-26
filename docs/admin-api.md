@@ -152,6 +152,19 @@ Payment fields (additive, `api_version` unchanged):
 - `amounts.cod_fee_satang` — the part of `shipping_satang` that is the
   cash-on-delivery fee; `0` for every other order. Informational: the total
   is still `subtotal − discount + shipping + tax`.
+- `discounts[]` — every discount the order applied, in application order
+  (product, order, shipping): `{ id, discount_id, external_id, code,
+code_external_ref, title, type, class, value, amount_satang,
+campaign_id }`. `code` is `null` for an automatic discount. Each line
+  has `discount_allocations[]` (`{ order_discount_id, amount_satang }`,
+  summing to its `discount_allocated_satang`) and `is_gift` (a gift line
+  keeps its list price and is allocated in full).
+  `amounts.shipping_discount_satang` (also `shipping.discount_satang`) is
+  the part of `discount_satang` paid against shipping. `discount` still
+  describes the primary discount (the first typed code, else the
+  largest). Orders from before the promotions engine report their single
+  discount as one entry. Shapes and invariants:
+  [`contracts/connectors/promotions.md`](../contracts/connectors/promotions.md) §5.
 
 `attribution` (added without an api_version change; treat it as optional)
 is the web order's marketing source, or `null`. It is `null` when the

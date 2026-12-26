@@ -34,7 +34,12 @@ import {
 import { shopFulfillments } from "$plugins/shop/schema-operations";
 import { listMoneyRows } from "$plugins/shop/payment-ledger";
 import { shopOrderTaxLines } from "$plugins/shop/schema-shipping-tax";
-import { shopDiscountCodes } from "$plugins/shop/schema-discount";
+import {
+  shopDiscountCodes,
+  shopDiscountRedeemCodes,
+  shopOrderDiscounts,
+  shopOrderItemDiscounts,
+} from "$plugins/shop/schema-discount";
 import { shopProductVariants } from "$plugins/shop/schema";
 import { AdminApiError } from "./errors";
 import {
@@ -109,6 +114,71 @@ function discountKind(kind: string | null | undefined) {
   if (kind === "fixed_satang") return "fixed";
   if (kind === "free_shipping") return "free_shipping";
   return null;
+}
+
+type WireDiscountValue = {
+  kind: "percent" | "fixed";
+  percent: number | null;
+  fixed_satang: number | null;
+  applies_on_each_item: boolean;
+  max_discount_satang: number | null;
+};
+
+/** Stored value (contract or engine shape) → the contract's value. */
+function wireValue(json: string | null | undefined): WireDiscountValue | null {
+  if (!json) return null;
+  try {
+    const v = JSON.parse(json) as Record<string, unknown>;
+    return {
+      kind: v.kind === "percent" ? "percent" : "fixed",
+      percent: (v.percent as number | null | undefined) ?? null,
+      fixed_satang:
+        ((v.fixed_satang ?? v.fixedSatang) as number | null | undefined) ??
+        null,
+      applies_on_each_item: Boolean(
+        v.applies_on_each_item ?? v.appliesOnEachItem,
+      ),
+      max_discount_satang:
+        ((v.max_discount_satang ?? v.maxDiscountSatang) as
+          number | null | undefined) ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** A v1 row's value in the contract's shape. */
+function v1WireValue(
+  d: typeof shopDiscountCodes.$inferSelect,
+): WireDiscountValue | null {
+  if (d.kind === "percent")
+    return {
+      kind: "percent",
+      percent: d.valuePercent ?? null,
+      fixed_satang: null,
+      applies_on_each_item: false,
+      max_discount_satang: null,
+    };
+  if (d.kind === "fixed_satang")
+    return {
+      kind: "fixed",
+      percent: null,
+      fixed_satang: d.valueSatang ?? null,
+      applies_on_each_item: false,
+      max_discount_satang: null,
+    };
+  return null;
+}
+
+/** The v1 `discount.kind` of a promotions-engine type. */
+function engineKind(
+  type: string,
+  value: WireDiscountValue | null,
+): string | null {
+  if (type === "free_shipping") return "free_shipping";
+  if (type === "amount_off_order" && value)
+    return value.kind === "percent" ? "percentage" : "fixed";
+  return type;
 }
 
 export type OrderFilters = {
@@ -286,8 +356,49 @@ export async function serializeOrders(
     : [];
   const variantById = new Map(variants.map((v) => [v.id, v]));
 
+  // 0072: every discount an order applied, and their per-line split.
+  const orderDiscounts = await db
+    .select()
+    .from(shopOrderDiscounts)
+    .where(inArray(shopOrderDiscounts.orderId, ids))
+    .orderBy(asc(shopOrderDiscounts.position))
+    .all();
+  const itemDiscounts = orderDiscounts.length
+    ? await db
+        .select()
+        .from(shopOrderItemDiscounts)
+        .where(
+          inArray(
+            shopOrderItemDiscounts.orderDiscountId,
+            orderDiscounts.map((d) => d.id),
+          ),
+        )
+        .all()
+    : [];
+  const redeemIds = [
+    ...new Set(
+      orderDiscounts.map((d) => d.redeemCodeId).filter((v): v is string => !!v),
+    ),
+  ];
+  const redeemRefById = new Map(
+    (redeemIds.length
+      ? await db
+          .select({
+            id: shopDiscountRedeemCodes.id,
+            externalRef: shopDiscountRedeemCodes.externalRef,
+          })
+          .from(shopDiscountRedeemCodes)
+          .where(inArray(shopDiscountRedeemCodes.id, redeemIds))
+          .all()
+      : []
+    ).map((r) => [r.id, r.externalRef ?? null]),
+  );
+
   const discountIds = [
-    ...new Set(rows.map((r) => r.discountId).filter((v): v is string => !!v)),
+    ...new Set([
+      ...rows.map((r) => r.discountId).filter((v): v is string => !!v),
+      ...orderDiscounts.map((d) => d.discountId),
+    ]),
   ];
   const discounts = discountIds.length
     ? await db
@@ -308,6 +419,19 @@ export async function serializeOrders(
     return m;
   };
   const itemsBy = group(items);
+  const orderDiscountsBy = group(orderDiscounts);
+  const allocationsByItem = new Map<
+    string,
+    { order_discount_id: string; amount_satang: number }[]
+  >();
+  for (const a of itemDiscounts) {
+    const arr = allocationsByItem.get(a.orderItemId) ?? [];
+    arr.push({
+      order_discount_id: a.orderDiscountId,
+      amount_satang: a.amountSatang,
+    });
+    allocationsByItem.set(a.orderItemId, arr);
+  }
   const refundsBy = group(adjustments);
   const fulfilBy = group(fulfillments);
   const taxBy = group(taxLines);
@@ -332,6 +456,58 @@ export async function serializeOrders(
     const shippingAddr = parseAddress(o.shippingAddressJson);
     const billingAddr = parseAddress(o.billingAddressJson);
     const disc = o.discountId ? discountById.get(o.discountId) : undefined;
+
+    // Contract §5: one entry per applied discount. An order written
+    // before the promotions engine gets one synthesised entry from its
+    // single discount, its lines' allocations pointing at it.
+    const engineRows = orderDiscountsBy.get(o.id) ?? [];
+    const legacyId = `odl_${o.id}`;
+    const wireDiscounts = engineRows.length
+      ? engineRows.map((d) => {
+          const row = discountById.get(d.discountId);
+          return {
+            id: d.id,
+            discount_id: d.discountId,
+            external_id: row?.externalId ?? null,
+            code: d.method === "code" ? d.code : null,
+            code_external_ref: d.redeemCodeId
+              ? (redeemRefById.get(d.redeemCodeId) ?? null)
+              : null,
+            title: d.title ?? row?.title ?? row?.description ?? null,
+            type: d.type,
+            class: d.discountClass,
+            value: wireValue(d.valueJson),
+            amount_satang: d.amountSatang,
+            campaign_id: row?.campaignId ?? null,
+          };
+        })
+      : o.discountId && o.discountSatang > 0
+        ? [
+            {
+              id: legacyId,
+              discount_id: o.discountId,
+              external_id: disc?.externalId ?? null,
+              code:
+                disc?.method === "automatic"
+                  ? null
+                  : (o.discountCodeSnapshot ?? null),
+              code_external_ref: null,
+              title: disc?.description ?? null,
+              type:
+                disc?.kind === "free_shipping"
+                  ? "free_shipping"
+                  : "amount_off_order",
+              class: disc?.kind === "free_shipping" ? "shipping" : "order",
+              value: disc ? v1WireValue(disc) : null,
+              amount_satang: o.discountSatang,
+              campaign_id: disc?.campaignId ?? null,
+            },
+          ]
+        : [];
+    const primaryEngine = engineRows.find((d) => d.discountId === o.discountId);
+    const primaryValue = primaryEngine
+      ? wireValue(primaryEngine.valueJson)
+      : null;
 
     // Tax lines grouped by (name, rate); the shipping part is the lines
     // not tied to an order item.
@@ -404,6 +580,8 @@ export async function serializeOrders(
         subtotal_satang: o.subtotalSatang,
         discount_satang: o.discountSatang,
         shipping_satang: o.shippingSatang,
+        // 0072: the part of discount_satang paid against shipping.
+        shipping_discount_satang: o.shippingDiscountSatang ?? 0,
         tax_satang: o.taxSatang,
         tax_included_satang: o.taxIncludedSatang,
         total_satang: o.totalSatang,
@@ -418,8 +596,17 @@ export async function serializeOrders(
         // cash-on-delivery fee. 0 for every other order.
         cod_fee_satang: o.codFeeSatang ?? 0,
       },
-      discount:
-        o.discountCodeSnapshot || disc
+      discount: primaryEngine
+        ? {
+            code: o.discountCodeSnapshot ?? null,
+            kind: engineKind(primaryEngine.type, primaryValue),
+            value: primaryValue
+              ? primaryValue.kind === "percent"
+                ? primaryValue.percent
+                : primaryValue.fixed_satang
+              : null,
+          }
+        : o.discountCodeSnapshot || disc
           ? {
               code: o.discountCodeSnapshot ?? disc?.code ?? null,
               kind: discountKind(disc?.kind),
@@ -430,6 +617,7 @@ export async function serializeOrders(
                 : null,
             }
           : null,
+      discounts: wireDiscounts,
       attribution: wireAttribution(o.attributionJson, customerVisible),
       lines: oItems.map((i) => {
         const v = i.variantId ? variantById.get(i.variantId) : undefined;
@@ -442,6 +630,17 @@ export async function serializeOrders(
           unit_price_satang: i.priceSnapshotSatang,
           line_subtotal_satang: i.lineSubtotalSatang,
           discount_allocated_satang: i.discountAllocatedSatang ?? 0,
+          discount_allocations: engineRows.length
+            ? (allocationsByItem.get(i.id) ?? [])
+            : (i.discountAllocatedSatang ?? 0) > 0 && wireDiscounts.length
+              ? [
+                  {
+                    order_discount_id: legacyId,
+                    amount_satang: i.discountAllocatedSatang ?? 0,
+                  },
+                ]
+              : [],
+          is_gift: Boolean(i.isGift),
           line_tax_satang: i.lineTaxSatang ?? lineTax.get(i.id) ?? 0,
           taxable: v?.taxable ?? true,
           requires_shipping: v?.requiresShipping ?? true,
@@ -451,6 +650,7 @@ export async function serializeOrders(
       shipping: {
         method: null,
         amount_satang: o.shippingSatang,
+        discount_satang: o.shippingDiscountSatang ?? 0,
         tax_satang: shippingTax,
         address: customerVisible ? wireAddress(shippingAddr) : null,
       },

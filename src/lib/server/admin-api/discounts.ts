@@ -309,7 +309,9 @@ export type UpsertResult = { status: number; body: Json };
 /** PUT /discounts/by-external/{external_id} */
 export async function upsertPromotion(
   d1: D1Database,
-  key: Pick<ApiKeyRecord, "id">,
+  /** An API key (its source is derived), or an explicit source: the
+   *  admin's own promotions use `{ source: "admin" }`. */
+  key: Pick<ApiKeyRecord, "id"> | { source: string },
   externalIdRaw: string,
   rawBody: unknown,
   now: Date = new Date(),
@@ -318,7 +320,7 @@ export async function upsertPromotion(
   const v = validatePromotionUpsert(rawBody);
   if (!v.ok) invalid(v.errors);
   const body = rawBody as PromotionUpsert;
-  const source = await sourceForKey(d1, key);
+  const source = "source" in key ? key.source : await sourceForKey(d1, key);
   const db = drizzle(d1);
   const existing = await db
     .select()

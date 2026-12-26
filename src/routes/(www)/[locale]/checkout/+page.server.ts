@@ -12,12 +12,8 @@ import { error, redirect } from "@sveltejs/kit";
 import { localePath, toLocale } from "$lib/i18n";
 import { CartService } from "$plugins/shop/cart-service";
 import { readCartSession } from "$plugins/shop/cart-cookie";
-import {
-  appliedDiscount,
-  applyPendingDiscount,
-  discountedSubtotal,
-  winningAutomaticDiscount,
-} from "$lib/server/shop/discount-link";
+import { applyPendingDiscount } from "$lib/server/shop/discount-link";
+import { quoteCart } from "$lib/server/shop/storefront-pricing";
 import { discountThrottle } from "$lib/server/shop/rate-limit";
 import { listAddresses } from "$lib/server/account";
 import { promptpayDirectProblem } from "$plugins/shop/promptpay-direct";
@@ -41,36 +37,42 @@ export const load: PageServerLoad = async ({
   const cart = sessionId
     ? await svc.findCart({ sessionId, userId: locals.user?.id ?? null })
     : null;
-  const items = cart ? await svc.listCartItems(cart.id) : [];
+  let items = cart ? await svc.listCartItems(cart.id) : [];
   if (!cart || items.length === 0)
     throw redirect(303, localePath(toLocale(params.locale), "/cart"));
   const { needsShipping } = await svc.getCartShippingContext(cart.id);
-  const subtotal = items.reduce(
-    (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
-    0,
-  );
   await applyPendingDiscount(
     env.DB,
     cookies,
     cart,
-    subtotal,
     locals.user,
     discountThrottle(env, request),
   );
-  const discount = await appliedDiscount(env.DB, cart, subtotal, locals.user);
-  // checkout/start applies the better of the code and the best automatic
-  // discount; show the same one so the Pay button matches the order.
-  const automaticDiscount = await winningAutomaticDiscount(
-    env.DB,
-    discount,
-    subtotal,
-    locals.user,
+  // The opening price (no address yet). The page asks
+  // /api/shop/checkout/summary again as the shopper picks an address,
+  // a shipping method and a payment method; checkout/start charges the
+  // same quoteCart run.
+  const quote = await quoteCart(env.DB, {
+    cartId: cart.id,
+    user: locals.user,
+    reconcileGifts: cart.status === "open",
+  });
+  const ids = (xs: Array<{ id: string }>) =>
+    xs
+      .map((x) => x.id)
+      .sort()
+      .join(",");
+  if (ids(quote.priced.lines) !== ids(items)) {
+    items = await svc.listCartItems(cart.id);
+  }
+  const subtotal = items.reduce(
+    (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
+    0,
   );
   const ppd = await readPromptpayDirectSettings(env.DB);
   const cod = await readCodSettings(env.DB);
   return {
-    discount,
-    automaticDiscount,
+    summary: quote.summary,
     cart: {
       id: cart.id,
       status: cart.status,
@@ -78,13 +80,8 @@ export const load: PageServerLoad = async ({
     },
     items,
     subtotalSatang: subtotal,
-    // v3.2 ships no shipping calc + no tax lines yet — placeholders
-    // for the checkout UI. Shipping + tax sub-PRs (3f-h) wire this up.
-    shippingSatang: 0,
-    taxSatang: 0,
-    // Display only; checkout/start re-validates the code against the real
-    // shipping quote and is the authority on the charged total.
-    totalSatang: discountedSubtotal(subtotal, discount, automaticDiscount),
+    // Display only; checkout/start re-prices and is the authority.
+    totalSatang: quote.summary.totalSatang,
     // Physical goods: the address form starts open and cannot be
     // switched off (checkout/start refuses a shipping cart without one,
     // unless the deployment opted out).

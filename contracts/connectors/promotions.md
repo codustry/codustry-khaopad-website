@@ -1,9 +1,11 @@
 # Promotions v2: connector contract additions
 
-Status: **served** for the scopes, endpoints and events (§1–§4).
-§5 (order payload) and §7 (cross-channel reservation) are still marked
-"not served yet" below until the checkout engine and the reservation
-client land. A connector (for example a back-office system such as
+Status: **served** for the scopes, endpoints, events and order payload (§1–§5).
+§7 (cross-channel reservation) is still marked "not served yet" below
+until the reservation client lands. An order written before the
+promotions engine reports its single discount as one `discounts[]`
+entry (`id: "odl_<order id>"`), with its lines' allocations pointing at
+it. A connector (for example a back-office system such as
 Tonbab that acts as the promotion master for several sales channels)
 pushes promotions and codes with these calls.
 
@@ -211,7 +213,7 @@ the test secret in `_test`).
   `discount.reserved` (provisionally), confirm on `redeemed`, and
   un-burn on `released`.
 
-## 5. Order payload additions (not served yet)
+## 5. Order payload additions
 
 Fixture: `orders.get.stacked-discounts-gwp.json`: a gift-with-purchase
 code, an automatic 10% off the order and free shipping on one order.

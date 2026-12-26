@@ -53,8 +53,8 @@ import {
 import { ensureCartSession } from "$plugins/shop/cart-cookie";
 import { ShopValidationError } from "$plugins/shop/service";
 import { quoteShipping } from "$plugins/shop/shipping";
-import { resolveTaxRate } from "$plugins/shop/tax";
-import { computeTotals } from "$plugins/shop/totals";
+import { orderDiscountsFrom, withoutCartCode } from "$plugins/shop/pricing";
+import { blockingCode, quoteCart } from "$lib/server/shop/storefront-pricing";
 import { validateOrderAddress } from "$lib/shop/address-validation";
 import type { OrderAddress } from "$plugins/shop/order-service";
 import { track, buildEventContext } from "$lib/server/analytics/track";
@@ -333,115 +333,66 @@ export const POST: RequestHandler = async ({
       );
     }
 
-    // v3.5: read the discount code that may be stashed on the cart
-    // (via POST /api/shop/cart/discount). Re-validate at checkout time
-    // — the code might have hit its cap or expired between apply and
-    // checkout. Attribution stashes have `attribution:` prefix; only
-    // plain codes get applied here.
-    let discountSatang = 0;
-    let discountCodeSnapshot: string | null = null;
-    let discountId: string | null = null;
-    let discountRedeemCodeId: string | null = null;
-    let discountIsFreeShipping = false;
-    {
-      const {
-        validateDiscount,
-        evaluateAutomaticDiscounts,
-        chooseBestDiscount,
-      } = await import("$plugins/shop/discount-service");
-      const discountContext = {
-        subtotalSatang: shippingContext.subtotalSatang,
-        shippingSatang,
-        userId: locals.user?.id ?? null,
-        userEmail: email,
-        // 0052: phone-bound codes and phone-keyed per-customer caps.
-        userPhone: shippingAddress?.phone ?? null,
-      };
-      let codeOutcome: Awaited<ReturnType<typeof validateDiscount>> | null =
-        null;
-      if (cart.discountCode && !cart.discountCode.startsWith("attribution:")) {
-        codeOutcome = await validateDiscount(env.DB, {
-          code: cart.discountCode,
-          ...discountContext,
-        });
-        // Refuse rather than drop it: the checkout page showed this
-        // code's discount in the Pay total, so an order placed without it
-        // would charge more than the button said. Common for a personal
-        // code, which is accepted provisionally until the checkout email
-        // or phone is known (then NOT_YOUR_CODE), and for a code that
-        // expired or ran out since the cart. Nothing is claimed yet; the
-        // customer fixes the email or removes the code and submits again.
-        if (!codeOutcome.ok) {
-          return json(
-            {
-              ok: false,
-              code: "DISCOUNT_INVALID",
-              reason: codeOutcome.reason,
-              message: codeOutcome.message,
-            },
-            { status: 409 },
-          );
-        }
-      }
-      // D3: ALSO evaluate active automatic discounts (same validation
-      // core — windows, caps, min-order). Combination rule = BEST-OF a
-      // single discount: no stacking, the customer gets whichever of
-      // {typed code, best automatic} is worth more. Shopify's 25-way
-      // combinability matrix (each discount class declaring what it
-      // stacks with) is explicitly skipped — it exists for merchants
-      // running dozens of concurrent promotions; one-discount-per-order
-      // has been the rule here since v3.5 and best-of preserves it
-      // while guaranteeing max customer benefit. Tie goes to the typed
-      // code — the customer expressed intent and expects to see THAT
-      // code on the receipt.
-      const autoOutcome = await evaluateAutomaticDiscounts(
-        env.DB,
-        discountContext,
-      );
-      const chosen = chooseBestDiscount(codeOutcome, autoOutcome);
-      if (chosen) {
-        discountSatang = chosen.amountSatang;
-        // 0052: the typed redeem code (a personal code's own text, not
-        // its promotion's sentinel); unchanged for automatics.
-        discountCodeSnapshot = chosen.code;
-        discountId = chosen.discount.id;
-        discountRedeemCodeId = chosen.redeemCodeId;
-        // Free-shipping automatics ride the existing
-        // discountIsFreeShipping path — allocation and totals treat
-        // them identically to free-shipping codes.
-        discountIsFreeShipping = chosen.freeShipping;
-      }
-    }
-
-    // #107/#112: totals via the pure engine in totals.ts. The tax
-    // rate resolves against the shipping destination (site default
-    // when there's no address — digital goods); VAT is computed on
-    // the actual consideration (subtotal − discount + shipping),
-    // rounded half-up ONCE at the order level. In prices-inclusive
-    // mode (Thai default) taxSatang stays 0 — the VAT is already in
-    // the sticker price and only broken out on the receipt.
-    // PR 7: cash on delivery. The fee joins the delivery charge AFTER
-    // discounts were evaluated (a free-shipping code covers shipping,
-    // never the COD fee), so VAT and the total stay one formula.
+    // Promotions engine: one quoteCart run prices the cart exactly as the
+    // checkout page's Pay button showed it — every code on the cart and
+    // every automatic discount that combines (product → order →
+    // shipping), BXGY, free gifts (the gift line is added here, before
+    // the cart is locked, so it is reserved with the rest), the
+    // shipping discount, the COD fee (after discounts: a free-shipping
+    // discount never covers the COD fee) and tax against the shipping
+    // destination (#107/#112). The quoted shipping matches the
+    // validation above; the amount never comes from the request.
     const wantsCod = body?.paymentMethod === COD_METHOD;
     const codSettings = wantsCod ? await readCodSettings(env.DB) : null;
-    const codFeeSatang = codSettings?.feeSatang ?? 0;
-
-    const cartLines = await cartSvc.listCartItems(cart.id);
-    const taxRate = await resolveTaxRate(env.DB, {
-      countryCode: shippingAddress?.countryCode ?? "",
-      regionCode: shippingAddress?.region ?? undefined,
+    const quoteInput = {
+      cartId: cart.id,
+      user: locals.user,
+      email,
+      address: shippingAddress
+        ? {
+            countryCode: shippingAddress.countryCode,
+            region: shippingAddress.region ?? null,
+            postalCode: shippingAddress.postalCode ?? null,
+            // 0052: phone-bound codes and phone-keyed per-customer caps.
+            phone: shippingAddress.phone ?? null,
+          }
+        : null,
+      shippingMethod: requestedMethod,
+      cod: wantsCod,
+    };
+    const quote = await quoteCart(env.DB, {
+      ...quoteInput,
+      reconcileGifts: true,
     });
-    const totals = computeTotals({
-      lines: cartLines.map((item) => ({
-        id: item.id,
-        amountSatang: item.priceSatangAtAdd * item.quantity,
-      })),
-      shippingSatang: shippingSatang + codFeeSatang,
-      discountSatang,
-      discountIsFreeShipping,
-      tax: taxRate,
-    });
+    // Refuse rather than drop a code the page showed: an order placed
+    // without it would charge more than the button said. Common for a
+    // personal code checked before the email or phone was known
+    // (NOT_YOUR_CODE), and for a code that expired or ran out since the
+    // cart. A code that merely lost to a better discount is fine: the
+    // total already left it out. Nothing is claimed yet.
+    const blocked = blockingCode(quote.summary);
+    if (blocked) {
+      return json(
+        {
+          ok: false,
+          code: "DISCOUNT_INVALID",
+          reason: blocked.reason,
+          discountCode: blocked.code,
+          message: `Discount code ${blocked.code}: ${blocked.reason}`,
+        },
+        { status: 409 },
+      );
+    }
+    if (quote.shipping.satang !== shippingSatang) {
+      // Both come from quoteShipping for the same method: a mismatch is
+      // a bug, and charging either number would be wrong.
+      throw new Error(
+        `shipping quote mismatch: ${quote.shipping.satang} != ${shippingSatang}`,
+      );
+    }
+    const codFeeSatang = quote.codFeeSatang;
+    const taxRate = quote.tax;
+    const totals = quote.priced.totals;
 
     if (codSettings) {
       const problem = codProblem(codSettings, {
@@ -495,6 +446,30 @@ export const POST: RequestHandler = async ({
       email,
     });
 
+    // The cart is locked now: price it once more, read-only. A total that
+    // moved between the first quote and the lock (a code used up, a gift
+    // that ran out, a concurrent edit) is refused, never charged
+    // silently.
+    const locked = await quoteCart(env.DB, {
+      ...quoteInput,
+      reconcileGifts: false,
+    });
+    if (
+      locked.priced.totals.totalSatang !== totals.totalSatang ||
+      locked.priced.totals.discountSatang !== totals.discountSatang
+    ) {
+      await cartSvc.abortCheckout(cart.id).catch(() => {});
+      return json(
+        {
+          ok: false,
+          code: "PRICE_CHANGED",
+          message: "Your total changed — review it and try again",
+        },
+        { status: 409 },
+      );
+    }
+    const orderDiscounts = orderDiscountsFrom(locked.priced);
+
     // #113: createFromCart emits order.created through the core
     // webhook dispatcher (fire-and-forget, no PII in the payload).
     const orderSvc = new OrderService(env.DB, {
@@ -528,11 +503,10 @@ export const POST: RequestHandler = async ({
         taxIncludedSatang: totals.taxIncludedSatang,
         taxMode: taxRate.pricesIncludeTax ? "inclusive" : "exclusive",
         discountSatang: totals.discountSatang,
-        discountIsFreeShipping,
-        discountCodeSnapshot,
-        discountRedeemCodeId,
+        // Every discount the engine applied, with its per-line allocations
+        // and shipping part; createFromCart reserves each one atomically.
+        discounts: orderDiscounts,
         userPhone: shippingAddress?.phone ?? null,
-        discountId,
       });
     } catch (err) {
       // No order was written: give the stock back and reopen the cart
@@ -552,12 +526,21 @@ export const POST: RequestHandler = async ({
         // it (it would otherwise be refused as DISCOUNT_INVALID). Only
         // when the code was the discount chosen: a code that lost to an
         // automatic discount is still good.
-        if (discountRedeemCodeId) {
+        // The code that lost the race for its last use comes off the cart,
+        // so the resubmit the message asks for goes through without it.
+        const typed = orderDiscounts.filter((d) => d.method === "code");
+        const match = typed.filter((d) => d.discountId === err.discountId);
+        const lost = match.length ? match : typed;
+        if (lost.length) {
+          const next = lost.reduce<string | null>(
+            (stored, d) => withoutCartCode(stored, d.code),
+            cart.discountCode,
+          );
           await env.DB.prepare(
-            `UPDATE shop_carts SET discount_code = NULL
-             WHERE id = ?1 AND discount_code = ?2`,
+            `UPDATE shop_carts SET discount_code = ?2
+             WHERE id = ?1 AND discount_code NOT LIKE 'attribution:%'`,
           )
-            .bind(cart.id, discountCodeSnapshot)
+            .bind(cart.id, next)
             .run()
             .catch(() => {
               /* best-effort: the resubmit then explains the code instead */

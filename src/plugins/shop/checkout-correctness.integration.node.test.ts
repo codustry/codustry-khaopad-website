@@ -705,7 +705,7 @@ describe("route wiring", () => {
   it("checkout/start validates prices and availability before pricing", () => {
     expect(start.indexOf("assertReadyForCheckout(")).toBeGreaterThan(-1);
     expect(start.indexOf("assertReadyForCheckout(")).toBeLessThan(
-      start.indexOf("computeTotals("),
+      start.indexOf("quoteCart("),
     );
   });
 
@@ -720,7 +720,7 @@ describe("route wiring", () => {
       /userId: locals\.user\?\.id \?\? null,\s+providerName/,
     );
     expect(start).toMatch(/\.toLowerCase\(\)/);
-    expect(start).toMatch(/discountId,\s+\}\);/);
+    expect(start).toMatch(/discounts: orderDiscounts,/);
   });
 
   it("checkout/start releases the checkout when the order cannot be written", () => {
