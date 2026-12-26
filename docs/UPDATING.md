@@ -14,8 +14,12 @@ deploy around it.
   - [3. Repository settings, secrets and variables](#3-repository-settings-secrets-and-variables)
   - [4. Worker secrets and variables](#4-worker-secrets-and-variables)
   - [5. Add the workflows](#5-add-the-workflows)
+  - [6. Optional: the push App, for releases that change workflow files](#6-optional-the-push-app-for-releases-that-change-workflow-files)
+- [Which runs start which](#which-runs-start-which)
 - [Updating by hand](#updating-by-hand)
 - [Migration rule for releases (expand/contract)](#migration-rule-for-releases-expandcontract)
+- [Release notes for upgraders](#release-notes-for-upgraders)
+  - [5.1](#51)
 - [When something goes wrong](#when-something-goes-wrong)
 - [Security notes](#security-notes)
 
@@ -41,9 +45,22 @@ audit log (`updater.prepare`, `updater.publish`), including refused ones.
    - if all of that passes, pushes the branch, opens or updates a pull
      request, and deploys that build to the **staging** Worker.
 
-   A merge conflict, a failed check, or a change to `.github/workflows/`
-   stops the run before anything is pushed. The page then shows **Needs a
-   developer**, with the step that failed and the conflicted files.
+   A merge conflict or a failed check stops the run before anything is
+   pushed. The page then shows **Needs a developer**, with the step that
+   failed and the conflicted files.
+
+   A release that changes `.github/workflows/` depends on the optional
+   [push App](#6-optional-the-push-app-for-releases-that-change-workflow-files):
+   - **with it**, the changes are applied like any other file. The page
+     and the pull request list the workflow files the update changes, as
+     a note to review them before you publish;
+   - **without it**, the run stops with **Needs a developer** and the list
+     of workflow files, because the workflow's own `GITHUB_TOKEN` is never
+     allowed to push them;
+   - **either way**, if the site has its own edits to an engine workflow
+     file and the release changes that file too, the run stops with that
+     file listed as a conflict, even if git could merge it. A developer
+     merges it by hand.
 
 3. **Publish** (after you have checked staging) dispatches `deploy.yml`
    with `environment=production` and `khaopad_update_tag=vX.Y.Z`. That run:
@@ -105,7 +122,8 @@ Leave all **Organization** and **Account** permissions as _No access_, and
 subscribe to no events.
 
 The App cannot push code, merge pull requests or read secrets. The
-workflows do the writing, with their own short-lived `GITHUB_TOKEN`. When
+workflows do the writing, with their own short-lived `GITHUB_TOKEN` (or
+the optional push App of step 6). When
 the Worker mints an installation token, it narrows the token again to the
 one repository in `KHAOPAD_UPDATER_REPO` and to exactly the permissions
 above.
@@ -132,7 +150,8 @@ In the site repository:
 
 - **Settings → Actions → General → Workflow permissions**: tick **Allow
   GitHub Actions to create and approve pull requests**. Without it the
-  Prepare run fails at "Open or update pull request".
+  Prepare run fails at "Open or update pull request". (With the push App
+  from step 6, the App opens the pull request and this is not needed.)
 - **Settings → Environments**: `staging` and `production` must exist.
   `deploy.yml` uses them already. A required-reviewer rule on
   `production` still applies: Publish waits for that approval.
@@ -156,7 +175,8 @@ In the site repository:
   runner is offline instead of waiting for it. See
   [Self-hosted runner](DEPLOYMENT.md#self-hosted-runner-optional).
 - **Branch protection** on the default branch: Publish merges the pull
-  request with the workflow's `GITHUB_TOKEN`. If a rule blocks that merge
+  request with the workflow's `GITHUB_TOKEN`, or with the push App's token
+  when that is set up (step 6). If a rule blocks that merge
   (required reviews, required checks that do not run on bot pull
   requests), production stays healthy on the new code, and the run tells
   you to merge the pull request by hand.
@@ -197,6 +217,95 @@ They arrive with the engine release that introduces this feature. The
 updater cannot install them itself (see [security notes](#security-notes)),
 so make that one update by hand. If your site's `deploy.yml` has diverged
 from the engine's, copy the publish-mode parts across.
+
+### 6. Optional: the push App, for releases that change workflow files
+
+Without this, Prepare stops with **Needs a developer** whenever a release
+changes a file in `.github/workflows/`, and a developer applies that
+update by hand. With it, Prepare applies those changes and lists them for
+review.
+
+This is a **second** GitHub App, separate from the one in step 1. The
+step 1 App lives in the Worker and can only start runs and read their
+status. This one lives in GitHub's own secret store and is used only by
+the Prepare job that pushes the update branch, and by the Publish job
+that merges the pull request. Do not reuse one App for both: a key on
+the Worker should never be able to change workflow files.
+
+Create it once per organisation:
+
+1. GitHub → your organisation → **Settings → Developer settings → GitHub
+   Apps → New GitHub App**.
+2. **GitHub App name**: e.g. `acme-khaopad-push`. **Homepage URL**: any
+   URL you own.
+3. **Webhook**: untick **Active**. The App receives no events.
+4. **Repository permissions**. Set exactly these and leave everything
+   else as _No access_:
+
+   | Permission        | Access             | Used for                                                   |
+   | ----------------- | ------------------ | ---------------------------------------------------------- |
+   | **Contents**      | **Read and write** | push the `khaopad-update/*` branch; merge the pull request |
+   | **Pull requests** | **Read and write** | open and update the update pull request; merge it          |
+   | **Workflows**     | **Read and write** | push and merge changes to files in `.github/workflows/`    |
+   | **Metadata**      | **Read-only**      | mandatory for every App; GitHub selects it for you         |
+
+   Leave all **Organization** and **Account** permissions as _No access_.
+   Subscribe to no events.
+
+5. **Where can this GitHub App be installed?**: **Only on this account**.
+   Click **Create GitHub App**.
+6. On the App's page, note the **App ID** (the **Client ID**, `Iv…`, also
+   works). Under **Private keys**, click **Generate a private key**; a
+   `.pem` file downloads.
+7. **Install App** → pick the organisation → **Only select
+   repositories** → select each site repository that should use it.
+8. Organisation → **Settings → Secrets and variables → Actions**:
+   - **Variables** tab → **New organization variable**:
+     `KHAOPAD_UPDATER_PUSH_APP_ID` = the App ID. Repository access: the same
+     site repositories.
+   - **Secrets** tab → **New organization secret**:
+     `KHAOPAD_UPDATER_PUSH_APP_PRIVATE_KEY` = the whole content of the `.pem`
+     file, from `-----BEGIN` to `END … KEY-----`. Repository access:
+     **Selected repositories**, the same site repositories.
+9. Delete the downloaded `.pem`. GitHub keeps the only copy you need.
+
+A repository variable or secret with the same name overrides the
+organisation one, which is how a single repository can use a different
+App. Both must be set: with only one of them, the workflows behave as if
+there were no App.
+
+To check it: press **Prepare** for a release. The `validate` job's log
+says "Updater push App configured" and the `push` job has a "Mint
+updater push App token" step that succeeded.
+
+Note: these names are GitHub Actions settings, and the `PUSH` in them
+keeps them apart from the Worker's `KHAOPAD_UPDATER_APP_ID` from step 4,
+which is for the step 1 App. Do not copy one into the other.
+
+## Which runs start which
+
+GitHub does not start workflows for pushes or pull requests made with a
+workflow's own `GITHUB_TOKEN`. It does for the push App's token, as it
+would for a person. The update flow is built so that this never runs
+anything twice and never loops:
+
+| Action                                      | Token               | Starts                                                                                                                               |
+| ------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Prepare / Publish button                    | Worker App (step 1) | one `khaopad-update.yml` or `deploy.yml` run (`workflow_dispatch`)                                                                   |
+| Prepare pushes `khaopad-update/vX.Y.Z`      | `GITHUB_TOKEN`      | nothing                                                                                                                              |
+| Prepare pushes `khaopad-update/vX.Y.Z`      | push App            | `ci.yml` once on the pull request (`opened` for a new one, `synchronize` after a new push). Its `push` trigger is for `main` only    |
+| Prepare updates the pull request body       | either              | nothing (`edited` is not a `ci.yml` trigger)                                                                                         |
+| Publish merges the pull request into `main` | `GITHUB_TOKEN`      | nothing                                                                                                                              |
+| Publish merges the pull request into `main` | push App            | nothing: the merge commit message carries `[skip ci]`, so no push-triggered workflow (CI, or a deploy on push) ships the build again |
+
+`khaopad-update.yml` and `deploy.yml` are `workflow_dispatch` only, so
+no push or pull request can start them. If your site changed `ci.yml` or
+`deploy.yml` to run on other branches or events, check this table
+against your triggers.
+
+With the push App, the CI run on the update pull request is the normal
+pull request check. If branch protection requires that check, it now
+passes on update pull requests too; with `GITHUB_TOKEN` it never ran.
 
 ## Updating by hand
 
@@ -268,6 +377,47 @@ updated by hand with a planned database restore window, not with Publish.
 Reviewers: a pull request that adds a file under `drizzle/` must state in
 its description which phase each statement belongs to.
 
+## Release notes for upgraders
+
+The GitHub release notes list what is new. This section lists only what
+you must do, or must know, when you move a site up to that release.
+
+### 5.1
+
+**Migration `0074_admin_locale`** adds a nullable `users.admin_locale`
+column (additive, so it follows the expand/contract rule). Apply it to the
+remote D1 **before** the new code serves traffic. One-click **Publish**
+does this for you. By hand, run `pnpm run db:migrate:remote` before
+`wrangler deploy`.
+
+**The admin now has its own language, separate from the storefront.** It
+is chosen in this order: the user's saved choice (Admin → Profile), the
+`KP_ADMIN_LOCALE` cookie (set by the admin's language toggle, scoped to
+`/admin`), the browser's `Accept-Language`, then the new optional
+`ADMIN_DEFAULT_LOCALE` var, which defaults to `th`. See
+[I18N.md](I18N.md) and [DEPLOYMENT.md](DEPLOYMENT.md).
+
+This changes what existing admins see after the upgrade:
+
+- The admin no longer reads the storefront's `PARAGLIDE_LOCALE` cookie, so
+  a language picked in the 5.0 admin is not carried over. Nobody has a
+  saved choice or a `KP_ADMIN_LOCALE` cookie yet.
+- In 5.0 the admin fell back to `DEFAULT_LOCALE` (usually `en`). In 5.1 it
+  falls back to `ADMIN_DEFAULT_LOCALE`, which is `th` when unset. An admin
+  whose browser does not ask for English or Thai first will now see Thai,
+  even on a site whose `DEFAULT_LOCALE` is `en`.
+
+**To keep the 5.0 behaviour** on an English-first site, set the fallback
+in `wrangler.toml`:
+
+```toml
+[vars]
+ADMIN_DEFAULT_LOCALE = "en"
+```
+
+Each admin can also pick a language once in Admin → Profile; that choice
+is saved on their account and wins over everything else.
+
 ## When something goes wrong
 
 **Prepare says "Needs a developer" with conflicted files.** Check out the
@@ -277,10 +427,23 @@ hand](#updating-by-hand)), resolve the conflicts, push to
 fix.
 
 **Prepare stops on workflow files.** The release changes
-`.github/workflows/`. The workflow's `GITHUB_TOKEN` is not allowed to push
-those changes (GitHub requires the `workflows` permission, which that
-token never has), and they deserve a human review anyway. Do this update
-by hand.
+`.github/workflows/` and the [push App](#6-optional-the-push-app-for-releases-that-change-workflow-files)
+is not set up. The workflow's `GITHUB_TOKEN` is not allowed to push those
+changes (GitHub requires the `workflows` permission, which that token
+never has). Set up the push App and press **Prepare again**, or do this
+update by hand.
+
+**Prepare lists a workflow file as a conflict.** The site has its own
+edits to that engine workflow file, and the release changes it too. Even
+when git merges the two cleanly, the result is a mix nobody wrote, in a
+file that runs with the repository's secrets, so the updater stops.
+Merge the file by hand on `khaopad-update/vX.Y.Z` (keep your edits, take
+the release's), push, and press **Prepare again**: it builds on your
+branch. Without the push App, that update is done by hand.
+
+**Prepare succeeded and lists workflow files to review.** The push App
+applied them. Read their diff in the pull request before you press
+Publish, as you would review any change to CI or deploy.
 
 **Prepare fails at a check (svelte-check, tests, build).** Usually a
 site-specific file no longer fits the new engine. Fix it on the update
@@ -341,3 +504,21 @@ branch.
   without saving credentials and cleans its workspace when it ends.
 - Pushes to the update branch are fast-forward only, so a developer's
   commits there are never overwritten.
+- The push App's private key is an **organisation-wide** credential: it
+  can mint a token for any repository the App is installed on, with
+  permission to change workflow files, which run with that repository's
+  secrets. Install the App only on the site repositories, give the
+  organisation secret access only to them, and rotate the key (generate
+  a new one, update the secret, delete the old one on the App's page) if
+  it may have leaked.
+- The key is read only by the `push` job of `khaopad-update.yml` and the
+  `merge-update` job of `deploy.yml`. Both always run on fresh
+  GitHub-hosted VMs, never on a `CI_RUNS_ON` self-hosted runner, and run
+  no dependency code. The verify job, which installs and runs
+  dependencies, never sees it: the `validate` job passes on only whether
+  the App is configured.
+- Each run mints its own installation token with
+  `actions/create-github-app-token` (pinned by commit SHA), scoped to the
+  current repository only and to `contents:write`,
+  `pull-requests:write` and `workflows:write`. It expires within an hour
+  and the action revokes it when the job ends.

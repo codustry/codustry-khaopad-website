@@ -26,6 +26,10 @@ pnpm exec tsx scripts/seed-demo-user.ts --role super_admin
 pnpm exec wrangler d1 execute khaopad-db --local \
   --command "INSERT OR REPLACE INTO site_settings (key, value) VALUES ('enabledPlugins', '[\"shop\"]');"
 
+# One promotion (engine v2), so the discounts list renders its v2 row
+# (title link, value, "Manage" link) and the audit measures those too.
+pnpm exec wrangler d1 execute khaopad-db --local --command "INSERT OR REPLACE INTO shop_discount_codes (id, code, kind, value_percent, active, description, created_at, updated_at, method, engine_version, title, title_localizations_json, type, discount_class, value_json, source, status) VALUES ('dsc_touch_audit_v2', 'AUTO-TOUCHAUDITV2', 'percent', 10, 1, 'Touch audit promotion', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'automatic', 2, 'Touch audit 10% off', '{\"en\":\"Touch audit 10% off\",\"th\":\"ลด 10% (ตรวจปุ่ม)\"}', 'amount_off_order', 'order', '{\"kind\":\"percent\",\"percent\":10,\"max_discount_satang\":null}', 'admin', 'active');"
+
 # Media: a tiny 8×8 JPEG per product slug, enough to render the media grid
 # with its per-tile actions.
 IMAGES="$(mktemp -d)"

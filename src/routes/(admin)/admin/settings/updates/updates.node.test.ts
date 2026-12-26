@@ -6,6 +6,8 @@
  *  - without the App secrets: notes + manual commands, no GitHub calls;
  *  - Prepare / Publish dispatch the right workflow with validated inputs;
  *  - conflicts and the D1 bookmark are read back from the job log;
+ *  - workflow-file changes: applied and listed for review with the push
+ *    App, blocking without it, a conflict when the site edited them too;
  *  - every action attempt is audited; the token never reaches the page,
  *    and is never sent to the log-storage host.
  */
@@ -378,6 +380,84 @@ describe("load", () => {
     const data = await runLoad(env);
     expect(data.statusError).toMatch(/404/);
     expect(JSON.stringify(data)).not.toContain(TOKEN);
+  });
+});
+
+describe("workflow file changes", () => {
+  const verifyJob = (conclusion: string, step: string) => ({
+    id: 41,
+    name: "verify",
+    status: "completed",
+    conclusion,
+    steps: [{ name: step, status: "completed", conclusion }],
+  });
+
+  it("with the push App: applied, Publish offered, files listed for review from the push job only", async () => {
+    state.prepareRuns = [run({ id: 4 })];
+    state.prs = [
+      { number: 8, html_url: "https://github.com/acme/site/pull/8" },
+    ];
+    state.jobs[4] = [
+      verifyJob("success", "Merge release into update branch"),
+      { id: 42, name: "push", status: "completed", conclusion: "success" },
+      { id: 43, name: "staging", status: "completed", conclusion: "success" },
+    ];
+    state.logs[41] =
+      "2026-12-25T01:00:01Z KHAOPAD_WORKFLOW_REVIEW .github/workflows/should-not-be-read.yml";
+    state.logs[42] = [
+      "2026-12-25T01:05:00Z ##[warning]This update changes 2 workflow file(s). Review them in the pull request.",
+      "2026-12-25T01:05:00Z KHAOPAD_WORKFLOW_REVIEW .github/workflows/ci.yml",
+      "2026-12-25T01:05:00Z KHAOPAD_WORKFLOW_REVIEW .github/workflows/deploy.yml",
+    ].join("\n");
+    const data = await runLoad(configuredEnv());
+    const prepare = data.status?.prepare;
+    expect(prepare?.conclusion).toBe("success");
+    expect(prepare?.workflowReview).toEqual([
+      ".github/workflows/ci.yml",
+      ".github/workflows/deploy.yml",
+    ]);
+    expect(prepare?.workflowChanges).toEqual([]);
+    expect(prepare?.conflicts).toEqual([]);
+    expect(data.status?.canPublish).toBe(true);
+    const logHosts = state.calls
+      .filter((c) => c.url.startsWith("https://logs.example/"))
+      .map((c) => c.url);
+    expect(logHosts).toEqual(["https://logs.example/42"]);
+  });
+
+  it("without the push App: stops as before, listing the files, no Publish", async () => {
+    state.prepareRuns = [run({ id: 5, conclusion: "failure" })];
+    state.jobs[5] = [
+      verifyJob("failure", "Merge release into update branch"),
+      { id: 52, name: "push", status: "completed", conclusion: "skipped" },
+    ];
+    state.logs[41] = [
+      "2026-12-25T01:00:01Z ##[error]This update changes 1 workflow file(s). Set up the updater push App or merge it by hand.",
+      "2026-12-25T01:00:01Z KHAOPAD_WORKFLOW_CHANGE .github/workflows/ci.yml",
+    ].join("\n");
+    const data = await runLoad(configuredEnv());
+    const prepare = data.status?.prepare;
+    expect(prepare?.failedStep).toBe(
+      "verify › Merge release into update branch",
+    );
+    expect(prepare?.workflowChanges).toEqual([".github/workflows/ci.yml"]);
+    expect(prepare?.workflowReview).toEqual([]);
+    expect(data.status?.canPublish).toBe(false);
+    expect(data.status?.canPrepare).toBe(true);
+  });
+
+  it("a workflow file the site edited and the release changes is a conflict for a developer", async () => {
+    state.prepareRuns = [run({ id: 6, conclusion: "failure" })];
+    state.jobs[6] = [verifyJob("failure", "Merge release into update branch")];
+    state.logs[41] = [
+      "2026-12-25T01:00:01Z ##[error]The site and v99.0.0 both changed 1 workflow file(s). A developer must merge them.",
+      "2026-12-25T01:00:01Z KHAOPAD_CONFLICT .github/workflows/deploy.yml",
+    ].join("\n");
+    const data = await runLoad(configuredEnv());
+    const prepare = data.status?.prepare;
+    expect(prepare?.conflicts).toEqual([".github/workflows/deploy.yml"]);
+    expect(prepare?.workflowReview).toEqual([]);
+    expect(data.status?.canPublish).toBe(false);
   });
 });
 

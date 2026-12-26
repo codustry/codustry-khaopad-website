@@ -96,6 +96,14 @@
           </div>
         {/if}
       {/if}
+      {#if run.workflowReview.length}
+        <div>
+          <p class="font-medium">{m.admin_updates_workflow_review()}</p>
+          <ul class="type-caption mt-1 list-inside list-disc break-all font-mono">
+            {#each run.workflowReview as file (file)}<li>{file}</li>{/each}
+          </ul>
+        </div>
+      {/if}
       <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external GitHub / staging URL, not an app route -->
       <a href={run.url}
         target="_blank"

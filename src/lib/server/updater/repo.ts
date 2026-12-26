@@ -20,6 +20,12 @@ import { isValidReleaseTag, updateBranchFor } from "./version";
 
 export const PREPARE_WORKFLOW = "khaopad-update.yml";
 export const PUBLISH_WORKFLOW = "deploy.yml";
+/**
+ * The Prepare job that pushes. On a successful run its (short) log is
+ * read for the workflow files the update applied, so the page can list
+ * them for review. The verify job's log is far larger and not read then.
+ */
+export const PREPARE_PUSH_JOB = "push";
 
 export const prepareRunTitle = (tag: string) => `Khao Pad update ${tag}`;
 export const publishRunTitle = (tag: string) => `Khao Pad publish ${tag}`;
@@ -55,8 +61,10 @@ export type RunView = {
   failedStep: string | null;
   /** Files the merge left conflicted (prepare). */
   conflicts: string[];
-  /** Workflow files the release changes (prepare; needs a developer). */
+  /** Workflow files the release changes and that blocked it (no push App). */
   workflowChanges: string[];
+  /** Workflow files the update applied with the push App: review them. */
+  workflowReview: string[];
   /** D1 Time Travel bookmark recorded before migrating (publish). */
   bookmark: string | null;
 };
@@ -70,13 +78,26 @@ const PATH_PATTERN = /^[A-Za-z0-9._/@+-]{1,300}$/;
 const BOOKMARK_PATTERN = /^[0-9a-f][0-9a-f-]{15,127}$/i;
 /** Lines the workflows print on purpose: `<timestamp> KHAOPAD_<KIND> <value>`. */
 const MARKER_LINE =
-  /^(?:\d{4}-\d{2}-\d{2}T\S+\s)?KHAOPAD_(CONFLICT|WORKFLOW_CHANGE|D1_BOOKMARK) (\S+)\s*$/;
+  /^(?:\d{4}-\d{2}-\d{2}T\S+\s)?KHAOPAD_(CONFLICT|WORKFLOW_CHANGE|WORKFLOW_REVIEW|D1_BOOKMARK) (\S+)\s*$/;
 
 export type LogMarkers = {
   conflicts: string[];
   workflowChanges: string[];
+  workflowReview: string[];
   bookmark: string | null;
 };
+
+const LIST_FOR = {
+  CONFLICT: "conflicts",
+  WORKFLOW_CHANGE: "workflowChanges",
+  WORKFLOW_REVIEW: "workflowReview",
+} as const;
+
+function addPaths(list: string[], paths: string[]) {
+  for (const p of paths) {
+    if (list.length < MAX_MARKERS && !list.includes(p)) list.push(p);
+  }
+}
 
 /**
  * Extract marker lines from a job log. Only whole lines that start with
@@ -88,6 +109,7 @@ export function parseLogMarkers(log: string): LogMarkers {
   const out: LogMarkers = {
     conflicts: [],
     workflowChanges: [],
+    workflowReview: [],
     bookmark: null,
   };
   for (const raw of log.split(/\r?\n/)) {
@@ -99,8 +121,7 @@ export function parseLogMarkers(log: string): LogMarkers {
       continue;
     }
     if (!PATH_PATTERN.test(value)) continue;
-    const list = kind === "CONFLICT" ? out.conflicts : out.workflowChanges;
-    if (list.length < MAX_MARKERS && !list.includes(value)) list.push(value);
+    addPaths(out[LIST_FOR[kind as keyof typeof LIST_FOR]], [value]);
   }
   return out;
 }
@@ -172,7 +193,15 @@ export function createRepoClient(
     return res.ok ? await res.text() : "";
   }
 
-  async function describeRun(run: RawRun, withLogs: boolean): Promise<RunView> {
+  /**
+   * `withLogs`: on a completed run, read the markers from the logs of the
+   * failed jobs and, when the run succeeded, from `reviewJob`'s log.
+   */
+  async function describeRun(
+    run: RawRun,
+    withLogs: boolean,
+    reviewJob?: string,
+  ): Promise<RunView> {
     const view: RunView = {
       id: run.id,
       status: foldStatus(run.status),
@@ -183,6 +212,7 @@ export function createRepoClient(
       failedStep: null,
       conflicts: [],
       workflowChanges: [],
+      workflowReview: [],
       bookmark: null,
     };
     let jobs: RawJob[];
@@ -209,13 +239,20 @@ export function createRepoClient(
     }
     if (withLogs && view.status === "completed") {
       for (const job of jobs) {
-        // Markers matter when something failed: the conflict list, or the
-        // bookmark for a manual restore. Successful jobs are not read.
-        if (job.conclusion !== "failure") continue;
+        // Markers matter when something failed (the conflict list, the
+        // bookmark for a manual restore) and, on success, for the workflow
+        // files to review. Other successful jobs are not read.
+        const review =
+          !!reviewJob &&
+          run.conclusion === "success" &&
+          job.name === reviewJob &&
+          job.conclusion === "success";
+        if (job.conclusion !== "failure" && !review) continue;
         try {
           const markers = parseLogMarkers(await jobLog(job.id));
-          view.conflicts.push(...markers.conflicts);
-          view.workflowChanges.push(...markers.workflowChanges);
+          addPaths(view.conflicts, markers.conflicts);
+          addPaths(view.workflowChanges, markers.workflowChanges);
+          addPaths(view.workflowReview, markers.workflowReview);
           view.bookmark ??= markers.bookmark;
         } catch {
           // Logs are a nicety; the failed step is already reported.
@@ -288,7 +325,7 @@ export async function getUpdateStatus(
     client.openPullRequest(tag),
   ]);
   const [prepare, publish] = await Promise.all([
-    prepareRun ? client.describeRun(prepareRun, true) : null,
+    prepareRun ? client.describeRun(prepareRun, true, PREPARE_PUSH_JOB) : null,
     publishRun ? client.describeRun(publishRun, true) : null,
   ]);
   // A publish newer than the last prepare is the one that counts; an

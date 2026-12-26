@@ -435,6 +435,15 @@ jobs:
   # ──────────────────────────────────────
   # Publish mode: production runs the update branch and is healthy, so
   # merge its pull request. Only this job can write to the repo.
+  #
+  # GITHUB_TOKEN cannot merge a pull request that changes
+  # .github/workflows. With the updater push App configured (see
+  # khaopad-update.yml and docs/UPDATING.md) the merge uses a short-lived
+  # App token for this repo instead. An App-token merge would start the
+  # repo's push workflows on the default branch, so its commit message
+  # carries [skip ci]: production already runs this exact build, and a
+  # push-triggered deploy must not ship it a second time. A GITHUB_TOKEN
+  # merge starts nothing, as before.
   # ──────────────────────────────────────
   merge-update:
     runs-on: ubuntu-latest
@@ -444,16 +453,48 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      - name: Check for the updater push App
+        id: push-app
+        env:
+          APP_ID: ${{ vars.KHAOPAD_UPDATER_PUSH_APP_ID }}
+          HAS_KEY: ${{ secrets.KHAOPAD_UPDATER_PUSH_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$APP_ID" && "$HAS_KEY" == "true" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint updater push App token
+        id: app-token
+        if: steps.push-app.outputs.configured == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.KHAOPAD_UPDATER_PUSH_APP_ID }}
+          private-key: ${{ secrets.KHAOPAD_UPDATER_PUSH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
       - name: Merge update pull request
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          WITH_APP: ${{ steps.push-app.outputs.configured }}
+          TAG: ${{ inputs.khaopad_update_tag }}
           BRANCH: ${{ needs.resolve-ref.outputs.branch }}
           SHA: ${{ needs.resolve-ref.outputs.ref }}
         run: |
           set -euo pipefail
+          subject=()
+          if [[ "$WITH_APP" == "true" ]]; then
+            subject=(--subject "Update Khao Pad to ${TAG} [skip ci]")
+          fi
           # --match-head-commit: merge exactly the commit that was deployed.
           gh pr merge "$BRANCH" --repo "$GITHUB_REPOSITORY" --merge \
-            --match-head-commit "$SHA" --delete-branch || {
+            --match-head-commit "$SHA" --delete-branch "${subject[@]}" || {
             echo "::error::Production is live on ${BRANCH}, but its pull request could not be merged (branch protection?). Merge it by hand so the default branch matches production."
             exit 1
           }

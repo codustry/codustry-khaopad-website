@@ -20,7 +20,7 @@
 		type Column
 	} from '$lib/components/admin/kit';
 	import { getLocale } from '$lib/paraglide/runtime';
-	import { formatMoney } from '$lib/i18n/format';
+	import { discountValueText } from '$lib/shop/discount-value';
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import type { PageData, ActionData } from './$types';
@@ -79,11 +79,8 @@
 			: c.method === 'automatic'
 				? (c.description ?? m.shop_admin_method_automatic())
 				: c.code;
-	function valueText(c: Code): string {
-		if (c.valuePercent != null) return `${c.valuePercent}%`;
-		if (c.valueSatang != null) return formatMoney(c.valueSatang, locale);
-		return '—';
-	}
+	/** Kind-aware: a v2 tier / BXGY / gift promotion has no single value and shows a dash. */
+	const valueText = (c: Code): string => discountValueText(c, locale);
 	const usedText = (c: Code) =>
 		c.maxRedemptions ? `${c.redemptions} / ${c.maxRedemptions}` : String(c.redemptions);
 	/** v2 rows open the promotion; v1 rows open their edit page (the same URL redirects). */
