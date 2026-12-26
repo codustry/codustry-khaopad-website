@@ -2397,7 +2397,6 @@
   "promo_usage_redeemed": "ใช้แล้ว (ชำระแล้ว)",
   "promo_usage_reserved": "จองไว้ (ยังไม่ชำระ)",
   "promo_uses_per_order": "จำนวนครั้งต่อออเดอร์ (ไม่บังคับ)",
-  "promo_view": "ดู",
   "shop_discount_err_not_combinable": "ใช้ร่วมกับส่วนลดอื่นในตะกร้าไม่ได้",
   "shop_discount_err_better_applied": "ไม่ได้ใช้โค้ดนี้ เพราะส่วนลดในตะกร้าคุ้มกว่าแล้ว",
   "shop_discount_err_conditions": "สินค้าในตะกร้ายังไม่ตรงเงื่อนไขของโค้ดนี้",

@@ -46,7 +46,7 @@
   "src/routes/(admin)/admin/shop/collections/[id]/+page.svelte": 21,
   "src/routes/(admin)/admin/shop/collections/+page.svelte": 21,
   "src/routes/(admin)/admin/shop/discounts/[id]/+page.svelte": 33,
-  "src/routes/(admin)/admin/shop/discounts/+page.svelte": 61,
+  "src/routes/(admin)/admin/shop/discounts/+page.svelte": 59,
   "src/routes/(admin)/admin/shop/orders/+page.svelte": 3,
   "src/routes/(admin)/admin/shop/payments/slips/+page.svelte": 14,
   "src/routes/(admin)/admin/shop/products/[id]/+page.svelte": 7,

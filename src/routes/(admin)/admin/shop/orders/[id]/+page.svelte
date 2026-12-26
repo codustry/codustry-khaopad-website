@@ -447,16 +447,9 @@
 								<span class="text-muted-foreground">{m.shop_order_tracking()}</span>
 								{#if fulfillmentTrackingUrl}
 									<!-- External carrier tracking URL, not an app route. -->
-									<!-- eslint-disable svelte/no-navigation-without-resolve -->
-									<a
-										href={fulfillmentTrackingUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										class="inline-flex items-center gap-1 underline underline-offset-2 tabular-nums"
-									>
+									<LinkAction href={fulfillmentTrackingUrl} external class="gap-1 tabular-nums underline">
 										{fulfillment.trackingNumber}<ExternalLink class="h-3 w-3" aria-hidden="true" />
-									</a>
-									<!-- eslint-enable svelte/no-navigation-without-resolve -->
+									</LinkAction>
 								{:else}
 									<span class="tabular-nums">{fulfillment.trackingNumber}</span>
 								{/if}

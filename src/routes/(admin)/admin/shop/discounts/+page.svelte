@@ -3,9 +3,9 @@
 	import { resolve } from '$app/paths';
 	import { Ticket, Plus } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
+	import { PageShell, PageHeader, DataTable, StatusBadge, LinkAction, type Column } from '$lib/components/admin';
 	import { getLocale } from '$lib/paraglide/runtime';
-	import { formatMoney } from '$lib/i18n/format';
+	import { discountValueText } from '$lib/shop/discount-value';
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import type { PageData, ActionData } from './$types';
@@ -87,15 +87,7 @@
 {/snippet}
 
 {#snippet valueCell(c: Code)}
-	{#if c.engineVersion === 2}
-		<a class="text-sm underline underline-offset-2" href={resolve('/(admin)/admin/shop/discounts/[id]', { id: c.id })}>{m.promo_view()}</a>
-	{:else if c.kind === 'percent'}
-		{c.valuePercent}%
-	{:else if c.kind === 'fixed_satang' && c.valueSatang != null}
-		{formatMoney(c.valueSatang, getLocale())}
-	{:else}
-		—
-	{/if}
+	{discountValueText(c, getLocale())}
 {/snippet}
 
 {#snippet usedCell(c: Code)}
@@ -114,7 +106,7 @@
 
 {#snippet actionsCell(c: Code)}
 	{#if c.engineVersion === 2}
-		<a class="text-sm underline underline-offset-2" href={resolve('/(admin)/admin/shop/discounts/[id]', { id: c.id })}>{m.promo_manage()}</a>
+		<LinkAction href={resolve('/(admin)/admin/shop/discounts/[id]', { id: c.id })}>{m.promo_manage()}</LinkAction>
 	{:else}
 	<form method="POST" action="?/toggle" use:enhance>
 		<input type="hidden" name="id" value={c.id} />

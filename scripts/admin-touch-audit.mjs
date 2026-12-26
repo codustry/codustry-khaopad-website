@@ -173,10 +173,12 @@ const context = await browser.newContext({
   deviceScaleFactor: 2,
   locale: "th-TH",
 });
-// The admin language lives in this cookie (see AdminLocaleToggle).
+// The admin's language choice lives in KP_ADMIN_LOCALE, scoped to /admin
+// (src/lib/i18n/admin-locale.ts). The storefront's PARAGLIDE_LOCALE is
+// never read by the admin.
 const host = new URL(BASE).hostname;
 await context.addCookies([
-  { name: "PARAGLIDE_LOCALE", value: "th", domain: host, path: "/" },
+  { name: "KP_ADMIN_LOCALE", value: "th", domain: host, path: "/admin" },
 ]);
 
 const results = {};

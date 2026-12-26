@@ -2397,7 +2397,6 @@
   "promo_usage_redeemed": "Used (paid)",
   "promo_usage_reserved": "Held by unpaid orders",
   "promo_uses_per_order": "Times per order (optional)",
-  "promo_view": "View",
   "shop_discount_err_not_combinable": "Can't be used together with another discount in your cart.",
   "shop_discount_err_better_applied": "Not used: a discount in your cart already saves you more.",
   "shop_discount_err_conditions": "Your cart doesn't qualify for this code yet.",

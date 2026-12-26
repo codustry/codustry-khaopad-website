@@ -379,12 +379,14 @@ try {
       ...opts,
       locale: LOCALE === "th" ? "th-TH" : "en-US",
     });
+    // The admin's own language cookie (src/lib/i18n/admin-locale.ts); the
+    // storefront's PARAGLIDE_LOCALE does not change the admin.
     await context.addCookies([
       {
-        name: "PARAGLIDE_LOCALE",
+        name: "KP_ADMIN_LOCALE",
         value: LOCALE,
         domain: new URL(BASE).hostname,
-        path: "/",
+        path: "/admin",
       },
     ]);
     await signIn(context);
