@@ -454,6 +454,10 @@ Admin → Navigation are never hidden.
   in the staging admin too, then open `/en/products` and `/en/cart` on
   staging: both must answer 200.
 
+`pnpm run guard:head` checks `/en/products` by default. On a site with
+Shop off, point it at pages the site has:
+`HEAD_GUARD_ROUTES=/en,/th,/en/blog pnpm run guard:head`.
+
 Sites that replaced an engine shop route with their own file (a company
 catalogue at `/{locale}/products`, say) are not affected on that route:
 the check is one `await requireShopEnabled(locals)` line at the top of

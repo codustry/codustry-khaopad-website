@@ -30,13 +30,24 @@
  * USAGE
  *   node scripts/head-guard.mjs                 # against localhost:5173
  *   node scripts/head-guard.mjs --base <url>    # against a deployment
+ *   HEAD_GUARD_ROUTES=/en,/th node scripts/head-guard.mjs   # other routes
  */
 const baseIdx = process.argv.indexOf("--base");
 const BASE =
   baseIdx !== -1 ? process.argv[baseIdx + 1] : "http://localhost:5173";
 
-/** Public storefront routes — the surfaces a theme split moves. */
-const ROUTES = ["/en", "/en/products", "/th"];
+/**
+ * Public storefront routes — the surfaces a theme split moves.
+ *
+ * `/en/products` is the engine's shop index, which answers 404 on a site
+ * whose shop plugin is off (5.1). Such a site sets HEAD_GUARD_ROUTES to
+ * its own pages, comma-separated: HEAD_GUARD_ROUTES=/en,/th,/en/blog
+ */
+const ROUTES = process.env.HEAD_GUARD_ROUTES
+  ? process.env.HEAD_GUARD_ROUTES.split(",")
+      .map((r) => r.trim())
+      .filter((r) => r.startsWith("/"))
+  : ["/en", "/en/products", "/th"];
 
 /**
  * Some assertions only hold for a production build. `pnpm dev` serves CSS

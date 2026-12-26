@@ -84,3 +84,20 @@ describe("SiteHeader with the shop off", () => {
     expect(layout).toMatch(/hasShop: data\.hasShop !== false/);
   });
 });
+
+describe("DefaultHome with the shop off", () => {
+  it("offers the Shop hero button only while the shop is on", () => {
+    const home = readFileSync(
+      join(process.cwd(), "src/lib/components/www/DefaultHome.svelte"),
+      "utf8",
+    );
+    expect(home).toMatch(
+      /const hasShop = \$derived\(page\.data\.hasShop !== false\)/,
+    );
+    const gate = home.indexOf("{#if hasShop}");
+    const cta = home.indexOf("m.home_cta_shop()");
+    expect(gate).toBeGreaterThan(-1);
+    expect(cta).toBeGreaterThan(gate);
+    expect(home.indexOf("{/if}", gate)).toBeGreaterThan(cta);
+  });
+});

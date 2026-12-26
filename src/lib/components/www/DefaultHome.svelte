@@ -35,6 +35,8 @@
 		data.hero?.subtitle ?? (configuredSiteName ? null : m.site_description()),
 	);
 	const featured = $derived(data.featured);
+	// Layout data: false while the optional shop plugin is off (its routes 404).
+	const hasShop = $derived(page.data.hasShop !== false);
 </script>
 
 <!-- Hero copy is operator-configurable per locale (v3.17 D6, Settings →
@@ -49,13 +51,15 @@
 	<div class="flex flex-wrap justify-center gap-4">
 		<!-- Shop is the primary CTA on a commerce site; the hero used to
 		     offer Blog alone, leaving no path from the home page into the
-		     catalog at all. -->
-		<a
-			href={localePath(locale, '/products')}
-			class="inline-flex min-h-11 items-center rounded-lg bg-primary px-6 py-3 text-primary-foreground hover:opacity-90"
-		>
-			{m.home_cta_shop()}
-		</a>
+		     catalog at all. Not on a site whose shop plugin is off. -->
+		{#if hasShop}
+			<a
+				href={localePath(locale, '/products')}
+				class="inline-flex min-h-11 items-center rounded-lg bg-primary px-6 py-3 text-primary-foreground hover:opacity-90"
+			>
+				{m.home_cta_shop()}
+			</a>
+		{/if}
 		<a
 			href={localePath(locale, '/blog')}
 			class="inline-flex min-h-11 items-center rounded-lg border border-border px-6 py-3 hover:bg-muted"
