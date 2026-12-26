@@ -24,10 +24,12 @@ import { drizzle } from "drizzle-orm/d1";
 import { searchProducts, MIN_QUERY_LENGTH } from "$plugins/shop/search";
 import { storefrontQueryExpansions } from "$lib/server/search/synonyms";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 const RESULT_CAP = 8;
 
-export const GET: RequestHandler = async ({ platform, url }) => {
+export const GET: RequestHandler = async ({ locals, platform, url }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
 

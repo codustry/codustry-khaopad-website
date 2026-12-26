@@ -254,6 +254,8 @@
 		logoMediaId: themeLogoMediaId,
 		primaryNav: data.nav.primary,
 		hasCareers: data.hasCareers,
+		// Shop plugin switched off: no Shop / cart / account entry points.
+		hasShop: data.hasShop !== false,
 		cartItemCount,
 		alternateHref,
 	});

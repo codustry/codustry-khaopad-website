@@ -52,12 +52,16 @@ describe("?discount= link hook", () => {
     href: string,
     surface: "www" | "admin" = "www",
     method = "GET",
+    enabledPlugins: string[] = ["shop"],
   ) => {
     const { cookies } = fakeCookies();
     const event = {
       url: new URL(href),
       request: new Request(href, { method }),
-      locals: { surface },
+      locals: {
+        surface,
+        content: { getSettings: async () => ({ enabledPlugins }) },
+      },
       cookies,
     } as unknown as RequestEvent;
     let resolved = false;
@@ -105,10 +109,36 @@ describe("?discount= link hook", () => {
     expect((await run("https://shop.test/th?other=1")).resolved).toBe(true);
   });
 
+  it("does nothing while the shop plugin is off: no cookie, no redirect", async () => {
+    const { res, resolved } = await run(
+      "https://shop.test/th/about?discount=SALE10",
+      "www",
+      "GET",
+      [],
+    );
+    expect(resolved).toBe(true);
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("/discount/CODE 404s while the shop plugin is off, setting no cookie", async () => {
+    const { cookies } = fakeCookies();
+    await expect(
+      discountRouteGET({
+        cookies,
+        locals: { content: { getSettings: async () => ({}) } },
+        url: new URL("https://shop.test/discount/SALE10"),
+        params: { code: "SALE10" },
+      } as never),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
   it("/discount/CODE remembers the code and follows a safe redirect", async () => {
     const { cookies } = fakeCookies();
     const res = (await discountRouteGET({
       cookies,
+      locals: {
+        content: { getSettings: async () => ({ enabledPlugins: ["shop"] }) },
+      },
       url: new URL(
         "https://shop.test/discount/SALE10?redirect=/th/products/kit",
       ),
@@ -122,6 +152,9 @@ describe("?discount= link hook", () => {
 
     const evil = (await discountRouteGET({
       cookies,
+      locals: {
+        content: { getSettings: async () => ({ enabledPlugins: ["shop"] }) },
+      },
       url: new URL("https://shop.test/discount/SALE10?redirect=//evil.test"),
       params: { code: "SALE10" },
     } as never)) as Response;

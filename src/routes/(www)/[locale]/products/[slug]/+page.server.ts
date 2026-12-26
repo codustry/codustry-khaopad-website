@@ -29,6 +29,7 @@ import { buildProductJsonLd } from "$plugins/shop/jsonld";
 import { storefrontGallery } from "$lib/shop/gallery";
 import { ReviewService } from "$plugins/reviews/service";
 import type { PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const load: PageServerLoad = async ({
   params,
@@ -36,6 +37,7 @@ export const load: PageServerLoad = async ({
   platform,
   locals,
 }) => {
+  await requireShopEnabled(locals);
   const locale = toLocale(params.locale);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");

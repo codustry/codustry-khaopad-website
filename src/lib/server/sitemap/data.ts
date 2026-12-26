@@ -262,6 +262,8 @@ export async function changedPaths(
     now: string;
     locales: readonly string[];
     limit: number;
+    /** Include products and collections (default true). False while the shop plugin is off. */
+    shop?: boolean;
   },
 ): Promise<string[]> {
   const { since, now, limit } = opts;
@@ -298,6 +300,7 @@ export async function changedPaths(
   );
   for (const r of pages) push(r.locale, `/${r.slug}`);
 
+  if (opts.shop === false) return out;
   try {
     const products = await all<{ slug: string; locale: string }>(
       d1,

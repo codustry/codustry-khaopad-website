@@ -8,8 +8,10 @@
 import { error, json } from "@sveltejs/kit";
 import { ShopService } from "$plugins/shop/service";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
-export const GET: RequestHandler = async ({ platform, params }) => {
+export const GET: RequestHandler = async ({ locals, platform, params }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
 

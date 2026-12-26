@@ -30,6 +30,7 @@ import {
   rateLimitStore,
 } from "$lib/server/shop/rate-limit";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const POST: RequestHandler = async ({
   request,
@@ -37,6 +38,7 @@ export const POST: RequestHandler = async ({
   url,
   locals,
 }) => {
+  await requireShopEnabled(locals);
   const guard = requireSameOrigin(request, url);
   if (guard) return guard;
   const env = platform?.env;

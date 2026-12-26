@@ -43,6 +43,7 @@ import {
 } from "$lib/components/shop/browse";
 import { loadBrowseProducts } from "$lib/server/shop/browse";
 import type { PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const load: PageServerLoad = async ({
   params,
@@ -50,6 +51,7 @@ export const load: PageServerLoad = async ({
   platform,
   locals,
 }) => {
+  await requireShopEnabled(locals);
   const locale = toLocale(params.locale);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");

@@ -13,6 +13,7 @@
 import type { Cookies, Handle } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
+import { isShopEnabled } from "$lib/server/plugins/enabled";
 import { shopCarts } from "$plugins/shop/schema-cart";
 import { cartCodes, priceCart, withCartCode } from "$plugins/shop/pricing";
 import {
@@ -68,7 +69,7 @@ export function safeRedirectPath(raw: string | null, fallback: string): string {
 
 /**
  * `?discount=CODE` on a storefront GET: remember the code, then redirect
- * to the same URL without the parameter.
+ * to the same URL without the parameter. Only while the shop plugin is on.
  */
 export const discountLinkHook: Handle = async ({ event, resolve }) => {
   const { url, request } = event;
@@ -81,6 +82,10 @@ export const discountLinkHook: Handle = async ({ event, resolve }) => {
   ) {
     return resolve(event);
   }
+  // Shop plugin off: the parameter means nothing, so no cookie and no
+  // redirect. Checked only for ?discount= requests, after the cheap
+  // tests above, so ordinary page views pay nothing for it.
+  if (!(await isShopEnabled(event.locals))) return resolve(event);
   const code = normalizeDiscountCode(url.searchParams.get("discount"));
   const clean = new URL(url);
   clean.searchParams.delete("discount");

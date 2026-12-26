@@ -77,6 +77,12 @@ export type SiteHeaderProps = {
   logoMediaId: string | null;
   primaryNav: readonly ChromeNavItem[];
   hasCareers: boolean;
+  /**
+   * v5.1: false while the optional shop plugin is switched off. A header
+   * should then render no Shop link, cart or account icon: those routes
+   * 404 on a site without a shop. Optional; absent means true.
+   */
+  hasShop?: boolean;
   cartItemCount: number;
   /** Locale-swapped version of the current URL, query string preserved. */
   alternateHref: string;

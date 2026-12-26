@@ -7,6 +7,8 @@ import * as m from "$lib/paraglide/messages";
 import { LOCALE_NAMES, SUPPORTED_LOCALES, DEFAULT_LOCALE } from "$lib/i18n";
 import { loadActiveCollections } from "$lib/server/shop/browse";
 import type { Locale } from "$lib/server/content/types";
+import { isPluginEnabled } from "$lib/plugins/optional";
+import { requestSettings } from "$lib/server/plugins/enabled";
 import {
   AGENTS_MD_OVERRIDE_KEY,
   buildAgentsMd,
@@ -41,12 +43,17 @@ export async function generateAgentsMd(ctx: {
 }): Promise<string> {
   const content = ctx.locals.content;
   const d1 = ctx.platform?.env?.DB;
-  const settings = await safe(() => content.getSettings(), null);
+  const settings = await requestSettings(ctx.locals);
   const defaultLocale = (settings?.defaultLocale ?? DEFAULT_LOCALE) as Locale;
+  // Shop plugin off: no product feed, API or collections are advertised
+  // (those routes 404), and the shop tables are not queried.
+  const shopD1 = isPluginEnabled("shop", settings?.enabledPlugins ?? [])
+    ? d1
+    : undefined;
 
   const [products, collections, pages, articles] = await Promise.all([
-    d1 ? safe(() => countActiveProducts(d1), 0) : 0,
-    d1 ? safe(() => loadActiveCollections(d1), []) : [],
+    shopD1 ? safe(() => countActiveProducts(shopD1), 0) : 0,
+    shopD1 ? safe(() => loadActiveCollections(shopD1), []) : [],
     safe(
       () => content.listPages({ status: "published", onlyPublished: true }),
       [],
@@ -130,7 +137,7 @@ export async function resolveAgentsMd(ctx: {
   platform: App.Platform | undefined;
   origin: string;
 }): Promise<string> {
-  const settings = await safe(() => ctx.locals.content.getSettings(), null);
+  const settings = await requestSettings(ctx.locals);
   const override = normalizeAgentsOverride(settings?.[AGENTS_MD_OVERRIDE_KEY]);
   return override ? `${override}\n` : generateAgentsMd(ctx);
 }

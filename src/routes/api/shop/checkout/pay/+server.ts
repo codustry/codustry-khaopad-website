@@ -74,6 +74,7 @@ import {
   codRef,
 } from "$plugins/shop/cod";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 /** How long a created charge stays payable (Beam: QR 30 min, link 60). */
 const QR_HOLD_MS = 30 * 60 * 1000;
@@ -86,6 +87,7 @@ export const POST: RequestHandler = async ({
   cookies,
   locals,
 }) => {
+  await requireShopEnabled(locals);
   // Checkout creates orders and initiates charges — the highest-value
   // state change in the app, and it had no provenance check at all
   // while the lower-stakes cart routes did.

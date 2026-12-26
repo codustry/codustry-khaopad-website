@@ -14,6 +14,7 @@ import { quoteCart } from "$lib/server/shop/storefront-pricing";
 import { discountThrottle } from "$lib/server/shop/rate-limit";
 import { toLocale } from "$lib/i18n";
 import type { Actions, PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const load: PageServerLoad = async ({
   platform,
@@ -24,6 +25,7 @@ export const load: PageServerLoad = async ({
   request,
   params,
 }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   // Lets the page's qty/remove handlers refresh via
@@ -120,6 +122,7 @@ export const actions: Actions = {
    * cart of their own to receive the items.
    */
   restore: async ({ request, platform, cookies, locals, url }) => {
+    await requireShopEnabled(locals);
     const env = platform?.env;
     if (!env) throw error(503, "Platform not ready");
     const form = await request.formData();

@@ -49,6 +49,7 @@ import {
 import type { BackgroundPlatform } from "$lib/server/background";
 import { COD_PROVIDER } from "$plugins/shop/cod";
 import type { Actions, PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const load: PageServerLoad = async ({
   params,
@@ -58,6 +59,7 @@ export const load: PageServerLoad = async ({
   locals,
   request,
 }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
 
@@ -317,6 +319,7 @@ export const actions: Actions = {
    * slip-upload.server.ts.
    */
   uploadSlip: async ({ request, params, platform, locals, cookies, url }) => {
+    await requireShopEnabled(locals);
     const env = platform?.env;
     if (!env) return fail(503, { slipError: "error" as const });
     const pre = await precheckSlipUpload(env, request);
@@ -358,6 +361,7 @@ export const actions: Actions = {
    * (must be paid + shipped, no return already in flight).
    */
   requestReturn: async ({ request, params, platform, locals, cookies }) => {
+    await requireShopEnabled(locals);
     const env = platform?.env;
     if (!env) return fail(503, { error: "unavailable" });
     const fd = await request.formData();
