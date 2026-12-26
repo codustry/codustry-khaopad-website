@@ -14,7 +14,7 @@
 	import { page } from '$app/state';
 	import { Save, History, Trash2 } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
+	import { Page, StatusBadge } from '$lib/components/admin';
 	import { statusLabel } from '$lib/components/admin/status-map';
 	import RegistryField from '$lib/components/admin/registry/RegistryField.svelte';
 	import type { PageData, ActionData } from './$types';
@@ -86,20 +86,20 @@
 	<title>{data.isNew ? m.admin_reg_new_entry() : (data.entry?.slug ?? m.admin_reg_entry())} — {c.apiId} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="form">
-	<PageHeader
-		title={data.isNew ? m.admin_reg_new_entry() : (data.entry?.slug ?? m.admin_reg_entry())}
-		breadcrumbs={[
-			{
-				label: c.apiId,
-				href: resolve('/(admin)/admin/content/[collection]', {
-					collection: c.apiId,
-				}),
-			},
-			{ label: data.isNew ? m.admin_reg_new_entry() : (data.entry?.slug ?? m.admin_reg_entry()) },
-		]}
-		actions={headerActions}
-	/>
+<Page
+	width="narrow"
+	title={data.isNew ? m.admin_reg_new_entry() : (data.entry?.slug ?? m.admin_reg_entry())}
+	breadcrumbs={[
+		{
+			label: c.apiId,
+			href: resolve('/(admin)/admin/content/[collection]', {
+				collection: c.apiId,
+			}),
+		},
+		{ label: data.isNew ? m.admin_reg_new_entry() : (data.entry?.slug ?? m.admin_reg_entry()) },
+	]}
+	titleMeta={headerActions}
+>
 
 	{#if justCreated}
 		<div
@@ -146,7 +146,7 @@
 					submitting = false;
 				};
 			}}
-			class="space-y-6"
+			class="space-y-[var(--admin-space-section)]"
 		>
 			<!-- ── Entry-level fields ────────────────────────── -->
 			<section class="grid grid-cols-2 gap-3 rounded-lg border border-border p-4">
@@ -279,7 +279,7 @@
 	     document, so it lives OUTSIDE the save form: each value posts
 	     its own action and the entry form never has to round-trip. -->
 	{#if !data.isNew && data.entry}
-		<section class="mt-6 space-y-4 rounded-lg border border-border p-4">
+		<section class="mt-[var(--admin-space-section)] space-y-4 rounded-lg border border-border p-4">
 			<h2
 				class="text-sm font-semibold uppercase tracking-wider text-muted-foreground"
 			>
@@ -537,4 +537,4 @@
 			{/if}
 		</section>
 	{/if}
-</PageShell>
+</Page>

@@ -2,12 +2,11 @@
   import { enhance } from "$app/forms";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { KeyRound } from "@lucide/svelte";
   import * as m from "$lib/paraglide/messages";
   import { adminBrand } from "$lib/components/admin/admin-title";
   import { getLocale } from "$lib/paraglide/runtime";
   import { Button } from "$lib/components/ui";
-  import { PageShell, PageHeader, StatusBadge } from "$lib/components/admin";
+  import { Page, StatusBadge } from "$lib/components/admin";
   import { TextInput } from "$lib/components/admin/kit";
   import { secretGroup, secretHelp, secretLabel } from "./secret-text";
   import type { ActionData, PageData } from "./$types";
@@ -19,16 +18,13 @@
 
 <svelte:head><title>{m.admin_secrets_title()} — {adminBrand()}</title></svelte:head>
 
-<PageShell width="form">
-  <PageHeader
-    title={m.admin_secrets_title()}
-    description={m.admin_secrets_help()}
-    icon={KeyRound}
-    breadcrumbs={[
-      { label: m.cms_settings(), href: resolve("/(admin)/admin/settings") },
-      { label: m.admin_secrets_title() },
-    ]}
-  />
+<Page
+  width="narrow"
+  title={m.admin_secrets_title()}
+  description={m.admin_secrets_help()}
+  backHref={resolve("/(admin)/admin/settings")}
+  backLabel={m.cms_settings()}
+>
 
   {#if !data.platformReady}
     <div
@@ -283,4 +279,4 @@
       </p>
     </section>
   {/if}
-</PageShell>
+</Page>

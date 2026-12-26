@@ -1,59 +1,61 @@
 <script lang="ts" module>
 	/**
-	 * The one padding scale and the one max-width for admin pages.
+	 * The admin's page width system: three widths, one gutter scale, one
+	 * vertical rhythm. Pages reach it through the kit `Page`
+	 * (`<Page width="narrow">`); a +page.svelte never renders PageShell or
+	 * a hand-rolled `max-w-* mx-auto` column itself. The guard is
+	 * src/lib/components/admin/page-layout.node.test.ts.
 	 *
-	 * Before this existed, 41 pages picked their own: five padding scales
-	 * (`p-3` ×25, `p-6` ×19, `p-4` ×16, `p-8` ×11, `p-2` ×2) and six
-	 * max-widths (`4xl` ×9, `3xl` ×7, `md` ×3, `5xl` ×3, `2xl` ×3, `sm` ×2).
-	 * That spread is why pages felt subtly different from one another even
-	 * when each looked fine in isolation.
+	 * ## The three widths (content column, gutters not included)
 	 *
-	 * ## Why these widths
+	 *   narrow   672px   single forms and settings, profile, detail sheets.
+	 *                    About 75 characters a line, close to Polaris's
+	 *                    662px narrow page. Every settings screen uses it.
+	 *   default  1000px  editors and detail pages with a sidebar column
+	 *                    (product, order, article): a 2/3 main column and
+	 *                    a 22rem aside, Polaris's 998px default page.
+	 *   wide     1400px  lists, tables, dashboards and reports.
 	 *
-	 * Sized for a single operator or small team — comfortable density,
-	 * not a 20-editor newsroom's compact scale. Tightening a comfortable
-	 * scale later is a token change; loosening a compact one is a
-	 * redesign, so this is the safer direction to default to.
+	 * The values are tokens in src/app.css (`--admin-page-*`), next to the
+	 * other admin kit tokens.
 	 *
-	 * `form` is ~672px, close to Polaris's 662px primary column: a
-	 * measure of roughly 75 characters, past which the eye loses the line
-	 * on the return sweep. `wide` is for data tables, which want the
-	 * horizontal room. `full` opts out for editors that manage their own
-	 * layout (the split markdown preview, for one).
+	 * ## Centred, and capped (supersedes the #195 left-anchored, fluid caps)
 	 *
-	 * ## Why `wide` and `default` are no longer fixed caps (#195)
+	 * The column is centred in the space beside the sidebar. Before, the
+	 * shell hugged the sidebar and `default`/`wide` grew with the window,
+	 * so the same admin showed a 672px column pinned left on one screen
+	 * and a 1600px table on the next: on a 1920px monitor three settings
+	 * pages had three different right edges. Shopify's admin centres every
+	 * page at one of a few widths; the eye learns where content starts and
+	 * every screen feels the same. A 1400px cap still gives a table about
+	 * 85% of the area beside the sidebar at 1920px.
 	 *
-	 * A downstream measured the previous caps against real monitors: at
-	 * 1920px the `wide` dashboard left 384px (23%) of the available area
-	 * empty, and `default` wasted 640px (38%); at 2560px `wide` wasted
-	 * 44%. Nineteen pages are data tables that scroll horizontally
-	 * INSIDE a container itself short of the window — columns truncated
-	 * next to blank screen. A cap measured in pixels cannot follow a
-	 * viewport, so the two layout widths now scale with it:
+	 * ## Gutter and rhythm
 	 *
-	 *   wide     → fills the available width outright. Tables want every
-	 *              pixel; there is no reading measure to protect.
-	 *   default  → tracks the viewport but stops at 96rem, so mixed
-	 *              content (cards + prose + a table) grows on a 1920px
-	 *              screen without turning body copy into a 1600px line.
-	 *
-	 * `form` deliberately stays a FIXED `max-w-2xl`. It is the one width
-	 * protecting a reading measure: a single-column form stretched to
-	 * 1664px is materially worse than the whitespace beside it. The 60%
-	 * "waste" the issue measures for `form` at 1920px is the feature.
+	 * Gutter: 16px on phones, 24px from md (768px), 32px from lg (1024px).
+	 * Top 20px (24px from md), bottom 32px. Header → first card 20px
+	 * (24px from md, PageHeader); card → card `--admin-space-section`.
 	 */
-	export type ShellWidth = 'form' | 'default' | 'wide' | 'full';
+	export type PageWidth = 'narrow' | 'default' | 'wide';
+	/**
+	 * `form` and `full` are the pre-5.2 names, kept so pages outside this
+	 * repo still compile. `form` = `narrow`, `full` = `wide`.
+	 */
+	export type ShellWidth = PageWidth | 'form' | 'full';
 
 	const WIDTHS: Record<ShellWidth, string> = {
-		// Fixed: protects the ~75-character measure. See the note above
-		// before "fixing" this one — it is intentional.
-		form: 'max-w-2xl',
-		// Fluid to 96rem (1536px): grows on wide monitors, still stops
-		// body copy short of an unreadable line length.
-		default: 'max-w-[96rem]',
-		// Uncapped: data tables take the whole available width.
-		wide: 'max-w-none',
-		full: 'max-w-none'
+		narrow: 'max-w-[var(--admin-page-narrow)]',
+		default: 'max-w-[var(--admin-page-default)]',
+		wide: 'max-w-[var(--admin-page-wide)]',
+		form: 'max-w-[var(--admin-page-narrow)]',
+		full: 'max-w-[var(--admin-page-wide)]'
+	};
+	const NAMES: Record<ShellWidth, PageWidth> = {
+		narrow: 'narrow',
+		default: 'default',
+		wide: 'wide',
+		form: 'narrow',
+		full: 'wide'
 	};
 </script>
 
@@ -67,23 +69,18 @@
 		children
 	}: {
 		width?: ShellWidth;
+		/** Extra classes on the content column (not the gutter). */
 		class?: string;
 		children: Snippet;
 	} = $props();
 </script>
 
-<!--
-	Padding steps up with the viewport rather than staying fixed: 16px on
-	a phone, where every pixel of content width counts, to 32px on a
-	desktop, where edge-to-edge text is uncomfortable to read.
-
-	No `mx-auto`: the max-width container hugs the left content edge,
-	right after the sidebar. Centering it in the leftover viewport put a
-	~500px dead gap between the sidebar and a `form`-width page on a
-	2000px screen — the eye had to travel from the nav, across nothing,
-	to the content. Left-aligned, the reading edge stays anchored next
-	to the sidebar at every viewport and every ShellWidth.
--->
-<div class={cn('w-full px-4 py-5 sm:px-6 sm:py-6 lg:px-8', WIDTHS[width], className)}>
-	{@render children()}
+<div
+	class="w-full px-[var(--admin-page-gutter)] pb-[var(--admin-page-bottom)] pt-[var(--admin-page-top)]"
+>
+	<!-- `data-admin-page` lets scripts/admin-layout-audit.mjs check that
+	     screens of one width agree on width and gutter. -->
+	<div data-admin-page={NAMES[width]} class={cn('mx-auto w-full min-w-0', WIDTHS[width], className)}>
+		{@render children()}
+	</div>
 </div>

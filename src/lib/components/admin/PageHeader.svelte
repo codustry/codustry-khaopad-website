@@ -54,7 +54,7 @@
 	} = $props();
 </script>
 
-<header class={cn('mb-5 lg:mb-6', className)}>
+<header class={cn('mb-[var(--admin-space-header)]', className)}>
 	{#if breadcrumbs?.length}
 		<!--
 			`aria-label` distinguishes this nav from the sidebar nav; without

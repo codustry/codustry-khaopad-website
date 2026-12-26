@@ -21,10 +21,10 @@ describe("specs admin page", () => {
   const server = readFileSync(SERVER, "utf8");
 
   it("renders through the admin design system", () => {
-    expect(page).toContain("PageShell");
-    expect(page).toContain("PageHeader");
+    // The kit Page renders PageShell + PageHeader (page-layout guard).
+    expect(page).toMatch(/<Page\s[^>]*width="wide"/);
     expect(page).toContain("DataTable");
-    // PageHeader owns the h1 — a hand-rolled one reintroduces the
+    // Page's header owns the h1 — a hand-rolled one reintroduces the
     // two-competing-weights drift the design system ended.
     expect(page).not.toMatch(/<h1[\s>]/);
   });

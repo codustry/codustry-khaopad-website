@@ -4,8 +4,7 @@
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { slugify } from '$lib/utils';
 	import { Button } from '$lib/components/ui';
-	import { confirmSubmit, PageShell, PageHeader } from '$lib/components/admin';
-	import { Blocks } from '@lucide/svelte';
+	import { confirmSubmit, Page } from '$lib/components/admin';
 	import type { ContentBlockRecord } from '$lib/server/content/types';
 
 	// Workaround: paraglide-generated `cms_blocks_help` is typed as
@@ -53,14 +52,14 @@
 	<title>{m.cms_blocks()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell>
-	<PageHeader title={m.cms_blocks()} description={blocksHelp()} icon={Blocks}>
-		{#snippet actions()}
-			<Button type="button" onclick={startCreate}>{m.cms_blocks_new()}</Button>
-		{/snippet}
-	</PageHeader>
+<Page
+	width="wide"
+	title={m.cms_blocks()}
+	description={blocksHelp()}
+	primaryAction={{ label: m.cms_blocks_new(), onSelect: startCreate }}
+>
 
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if form?.error}
 			<div role="alert" class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
 				{form.error}
@@ -236,4 +235,4 @@
 			</div>
 		{/if}
 	</div>
-</PageShell>
+</Page>

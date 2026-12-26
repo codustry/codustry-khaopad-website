@@ -35,7 +35,8 @@
     "guard:head": "node scripts/head-guard.mjs",
     "guard:contract": "node scripts/contract-guard.mjs",
     "guard:contract:update": "node scripts/contract-guard.mjs --update",
-    "guard:touch": "node scripts/admin-touch-audit.mjs"
+    "guard:touch": "node scripts/admin-touch-audit.mjs",
+    "guard:layout": "node scripts/admin-layout-audit.mjs --check"
   },
   "dependencies": {
     "@inlang/paraglide-js": "^3.5.1",

@@ -988,6 +988,7 @@
 {/snippet}
 
 <Page
+	width="default"
 	title={pageTitle}
 	backHref={resolve('/(admin)/admin/shop/products')}
 	backLabel={m.shop_admin_products()}

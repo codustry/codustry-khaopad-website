@@ -69,6 +69,7 @@
 ></form>
 
 <Page
+	width="default"
 	{title}
 	backHref={resolve('/(admin)/admin/pages')}
 	backLabel={m.cms_pages()}

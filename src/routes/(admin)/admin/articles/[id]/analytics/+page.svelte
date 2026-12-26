@@ -2,9 +2,8 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { resolve } from '$app/paths';
-	import { BarChart3 } from '@lucide/svelte';
 	import { Badge } from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
+	import { Page } from '$lib/components/admin';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -25,22 +24,21 @@
 	<title>{m.shop_admin_analytics()} — {data.articleTitle} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="default">
-	<PageHeader
-		title={m.shop_admin_analytics()}
-		description={m.admin_article_analytics_desc({ title: data.articleTitle, days: data.analytics.windowDays })}
-		icon={BarChart3}
-		breadcrumbs={[
-			{ label: m.cms_articles(), href: resolve('/(admin)/admin/articles') },
-			{
-				label: data.articleTitle,
-				href: resolve('/(admin)/admin/articles/[id]', { id: data.articleId }),
-			},
-			{ label: m.shop_admin_analytics() },
-		]}
-	/>
+<Page
+	width="default"
+	title={m.shop_admin_analytics()}
+	description={m.admin_article_analytics_desc({ title: data.articleTitle, days: data.analytics.windowDays })}
+	breadcrumbs={[
+		{ label: m.cms_articles(), href: resolve('/(admin)/admin/articles') },
+		{
+			label: data.articleTitle,
+			href: resolve('/(admin)/admin/articles/[id]', { id: data.articleId }),
+		},
+		{ label: m.shop_admin_analytics() },
+	]}
+>
 
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		<div class="grid gap-4 sm:grid-cols-3">
 			<div class="rounded-lg border border-border bg-card p-4">
 				<div class="text-xs uppercase tracking-wider text-muted-foreground">{m.admin_article_analytics_reads()}</div>
@@ -103,4 +101,4 @@
 			{/if}
 		</section>
 	</div>
-</PageShell>
+</Page>

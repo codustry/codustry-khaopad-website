@@ -373,6 +373,7 @@
 
 
 <Page
+	width="default"
 	title={order.orderNumber}
 	titleMeta={badges}
 	description={m.shop_order_placed_meta({

@@ -30,6 +30,19 @@ pnpm exec wrangler d1 execute khaopad-db --local \
 # (title link, value, "Manage" link) and the audit measures those too.
 pnpm exec wrangler d1 execute khaopad-db --local --command "INSERT OR REPLACE INTO shop_discount_codes (id, code, kind, value_percent, active, description, created_at, updated_at, method, engine_version, title, title_localizations_json, type, discount_class, value_json, source, status) VALUES ('dsc_touch_audit_v2', 'AUTO-TOUCHAUDITV2', 'percent', 10, 1, 'Touch audit promotion', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'automatic', 2, 'Touch audit 10% off', '{\"en\":\"Touch audit 10% off\",\"th\":\"ลด 10% (ตรวจปุ่ม)\"}', 'amount_off_order', 'order', '{\"kind\":\"percent\",\"percent\":10,\"max_discount_satang\":null}', 'admin', 'active');"
 
+# One page, form, content type + entry and article version, so the
+# layout audit (scripts/admin-layout-audit.mjs) can open every detail
+# screen under /admin, not only the shop ones.
+pnpm exec wrangler d1 execute khaopad-db --local --command "
+INSERT OR REPLACE INTO pages (id, slug, template, status, author_id, created_at, updated_at) VALUES ('layout_audit_page', 'layout-audit', 'default', 'draft', (SELECT id FROM users LIMIT 1), '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+INSERT OR REPLACE INTO page_localizations (id, page_id, locale, title, body) VALUES ('layout_audit_page_en', 'layout_audit_page', 'en', 'About us', 'Hello'), ('layout_audit_page_th', 'layout_audit_page', 'th', 'เกี่ยวกับเรา', 'สวัสดี');
+INSERT OR REPLACE INTO forms (id, key, label, fields, enabled, created_at, updated_at) VALUES ('layout_audit_form', 'layout-audit', 'Contact', '[{\"name\":\"email\",\"type\":\"email\",\"label\":\"Email\",\"required\":true}]', 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+INSERT OR REPLACE INTO collections (id, api_id, kind, labels_json, created_at, updated_at) VALUES ('layout_audit_team', 'layout_audit_team', 'collection', '{\"en\":\"Team\",\"th\":\"ทีม\"}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+INSERT OR REPLACE INTO collection_fields (id, collection_id, api_id, type, labels_json, position, created_at, updated_at) VALUES ('layout_audit_field', 'layout_audit_team', 'name', 'text', '{\"en\":\"Name\",\"th\":\"ชื่อ\"}', 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+INSERT OR REPLACE INTO entries (id, collection_id, slug, status, data_json, created_at, updated_at) VALUES ('layout_audit_entry', 'layout_audit_team', 'jane', 'draft', '{\"name\":\"Jane\"}', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+INSERT OR REPLACE INTO article_versions (id, article_id, locale, version, title, body, created_at) VALUES ('layout_audit_version', 'seed_article_hello', 'en', 1, 'Hello', 'Earlier body', '2026-01-01T00:00:00.000Z');
+"
+
 # Media: a tiny 8×8 JPEG per product slug, enough to render the media grid
 # with its per-tile actions.
 IMAGES="$(mktemp -d)"

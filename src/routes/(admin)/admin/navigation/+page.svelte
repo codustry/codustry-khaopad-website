@@ -233,6 +233,7 @@
 {/snippet}
 
 <Page
+	width="default"
 	title={m.cms_navigation()}
 	description={m.cms_navigation_help()}
 	secondaryActions={[

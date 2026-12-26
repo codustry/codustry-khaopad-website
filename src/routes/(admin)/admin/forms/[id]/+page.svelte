@@ -58,7 +58,7 @@
 
 <Page
 	title={data.form.label}
-	width="form"
+	width="default"
 	backHref={resolve('/(admin)/admin/forms')}
 	backLabel={m.cms_back_to_forms()}
 	primaryAction={{ label: m.cms_save(), form: 'form-editor' }}

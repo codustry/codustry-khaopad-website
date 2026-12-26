@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { BarChart3 } from '@lucide/svelte';
-	import { PageShell, PageHeader } from '$lib/components/admin';
+	import { Page } from '$lib/components/admin';
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import type { PageData } from './$types';
@@ -17,20 +16,19 @@
 	<title>{m.shop_admin_analytics()} — {data.productTitle} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell>
-	<PageHeader
-		title={m.shop_admin_analytics()}
-		description={m.shop_admin_analytics_desc({ title: data.productTitle, days: String(a.windowDays) })}
-		icon={BarChart3}
-		breadcrumbs={[
-			{ label: m.shop_admin_products(), href: resolve('/(admin)/admin/shop/products') },
-			{
-				label: data.productTitle,
-				href: resolve('/(admin)/admin/shop/products/[id]', { id: data.productId })
-			},
-			{ label: m.shop_admin_analytics() }
-		]}
-	/>
+<Page
+	width="default"
+	title={m.shop_admin_analytics()}
+	description={m.shop_admin_analytics_desc({ title: data.productTitle, days: String(a.windowDays) })}
+	breadcrumbs={[
+		{ label: m.shop_admin_products(), href: resolve('/(admin)/admin/shop/products') },
+		{
+			label: data.productTitle,
+			href: resolve('/(admin)/admin/shop/products/[id]', { id: data.productId })
+		},
+		{ label: m.shop_admin_analytics() }
+	]}
+>
 
 	<div class="grid gap-4 sm:grid-cols-3">
 		<div class="rounded-lg border border-border p-4">
@@ -68,4 +66,4 @@
 	>
 		{m.shop_admin_analytics_note()}
 	</section>
-</PageShell>
+</Page>

@@ -135,7 +135,7 @@
 	description={m.shop_mkt_description()}
 	secondaryActions={[{ label: m.shop_report_export_csv(), href: csvHref, icon: Download }]}
 >
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
 			<MetricTile lead label={m.shop_mkt_col_revenue()} value={money(report.totals.revenueSatang)} />
 			<MetricTile label={m.shop_report_col_orders()} value={report.totals.orders} />

@@ -2,8 +2,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Avatar, Badge, Button, Card } from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { ScrollText } from '@lucide/svelte';
+	import { Page } from '$lib/components/admin';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -25,8 +24,7 @@
 	<title>{m.cms_audit_log()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell>
-	<PageHeader title={m.cms_audit_log()} description={m.cms_audit_help()} icon={ScrollText} />
+<Page width="wide" title={m.cms_audit_log()} description={m.cms_audit_help()}>
 
 	{#if data.items.length === 0}
 		<Card>
@@ -89,4 +87,4 @@
 			</div>
 		</nav>
 	{/if}
-</PageShell>
+</Page>

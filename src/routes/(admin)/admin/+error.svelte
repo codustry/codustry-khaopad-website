@@ -81,7 +81,7 @@
 
 {#if signedIn}
 	<!-- The admin layout already provides <main id="main-content">. -->
-	<PageShell>{@render body()}</PageShell>
+	<PageShell width="narrow">{@render body()}</PageShell>
 {:else}
 	<main id="main-content" tabindex="-1" class="min-h-screen bg-background px-4 focus:outline-none">
 		{@render body()}

@@ -13,9 +13,8 @@
 		Input,
 		Label
 	} from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
+	import { Page } from '$lib/components/admin';
 	import { Select } from '$lib/components/admin/kit';
-	import { UserCircle } from '@lucide/svelte';
 	import type { PageData } from './$types';
 
 	type ActionResult = {
@@ -57,12 +56,11 @@
 	<title>{m.cms_profile()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="form">
-	<PageHeader
-		title={m.cms_profile()}
-		description={m.cms_profile_help()}
-		icon={UserCircle}
-	/>
+<Page
+	width="narrow"
+	title={m.cms_profile()}
+	description={m.cms_profile_help()}
+>
 
 	{#if form?.error}
 		<div
@@ -89,7 +87,7 @@
 		</div>
 	{/if}
 
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		<!-- Details -->
 		<Card>
 			<CardHeader>
@@ -257,4 +255,4 @@
 			</CardContent>
 		</Card>
 	</div>
-</PageShell>
+</Page>

@@ -4,8 +4,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Button } from '$lib/components/ui';
-	import { confirmSubmit, PageShell, PageHeader, StatusBadge } from '$lib/components/admin';
-	import { Webhook } from '@lucide/svelte';
+	import { confirmSubmit, Page, StatusBadge } from '$lib/components/admin';
 	import type {
 		WebhookDeliveryRecord,
 		WebhookDeliveryStatus,
@@ -73,14 +72,14 @@
 	<title>{m.cms_webhooks()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell>
-	<PageHeader title={m.cms_webhooks()} description={m.cms_webhooks_help()} icon={Webhook}>
-		{#snippet actions()}
-			<Button type="button" onclick={startCreate}>{m.cms_webhooks_new()}</Button>
-		{/snippet}
-	</PageHeader>
+<Page
+	width="wide"
+	title={m.cms_webhooks()}
+	description={m.cms_webhooks_help()}
+	primaryAction={{ label: m.cms_webhooks_new(), onSelect: startCreate }}
+>
 
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if form?.error}
 			<div role="alert" class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
 				{form.error}
@@ -380,4 +379,4 @@
 			{/if}
 		</section>
 	</div>
-</PageShell>
+</Page>

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { Plug } from "@lucide/svelte";
-  import { PageShell, PageHeader, StatusBadge } from "$lib/components/admin";
+  import { Page, StatusBadge } from "$lib/components/admin";
   import { adminTitle } from "$lib/components/admin/admin-title";
   import * as m from "$lib/paraglide/messages";
   import type { PageData } from "./$types";
@@ -33,16 +32,13 @@
 
 <svelte:head><title>{adminTitle(m.cms_connections())}</title></svelte:head>
 
-<PageShell width="form">
-  <PageHeader
-    title={m.cms_connections()}
-    description={m.admin_conn_description()}
-    icon={Plug}
-    breadcrumbs={[
-      { label: m.cms_settings(), href: resolve("/(admin)/admin/settings") },
-      { label: m.cms_connections() },
-    ]}
-  />
+<Page
+  width="narrow"
+  title={m.cms_connections()}
+  description={m.admin_conn_description()}
+  backHref={resolve("/(admin)/admin/settings")}
+  backLabel={m.cms_settings()}
+>
 
   {#if !data.platformReady}
     <div
@@ -176,4 +172,4 @@
       </p>
     </section>
   {/if}
-</PageShell>
+</Page>

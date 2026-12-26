@@ -46,6 +46,7 @@ export { default as LinkAction } from "./LinkAction.svelte";
 export { default as ActionMenu } from "../ActionMenu.svelte";
 
 export type { FieldWidth } from "./TextInput.svelte";
+export type { PageWidth } from "../PageShell.svelte";
 export type { StackGap } from "./Stack.svelte";
 export type { DescriptionItem } from "./DescriptionList.svelte";
 export type { FieldControlAttrs } from "../Field.svelte";

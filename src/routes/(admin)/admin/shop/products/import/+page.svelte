@@ -145,7 +145,7 @@
 	backHref={resolve('/(admin)/admin/shop/products')}
 	backLabel={m.shop_admin_products()}
 >
-	<div class="space-y-4">
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if !data.enabled}
 			<Banner tone="attention">{m.psync_sync_off()}</Banner>
 		{:else}
