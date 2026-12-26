@@ -14,14 +14,25 @@
 #   BRANCH_SHA     expected commit of an existing remote update branch, or
 #                  "none" (optional; when set, a mismatch aborts)
 #   UPSTREAM_URL   engine repo (default: https://github.com/codustry/khaopad.git)
+#   ALLOW_WORKFLOW_CHANGES
+#                  "true" when the push job will push with the updater
+#                  push App's token, which may change .github/workflows.
+#                  Anything else: a release that changes workflow files
+#                  stops with exit 3, as GITHUB_TOKEN cannot push them.
 #
 # Output lines (to $GITHUB_OUTPUT when set): base_sha, branch, branch_sha,
 # tree. Marker lines on stdout, read back by the admin page:
-#   KHAOPAD_CONFLICT <path>         a file the merge left conflicted
-#   KHAOPAD_WORKFLOW_CHANGE <path>  a workflow file the update changes
+#   KHAOPAD_CONFLICT <path>         a file the merge left conflicted, or a
+#                                   workflow file both the site and the
+#                                   release changed
+#   KHAOPAD_WORKFLOW_CHANGE <path>  a workflow file the update changes,
+#                                   blocking (no push App)
+#   KHAOPAD_WORKFLOW_REVIEW <path>  a workflow file the update changes,
+#                                   applied (push App); review it in the PR
 #
-# Exit codes: 0 merged; 2 conflicts; 3 workflow files changed; 4 bad
-# input or the branch moved; 5 the default branch already has this tag.
+# Exit codes: 0 merged; 2 conflicts (including workflow files edited on
+# both sides); 3 workflow files changed and no push App; 4 bad input or
+# the branch moved; 5 the default branch already has this tag.
 #
 # Portable to bash 3.2 (macOS /bin/bash, for self-hosted Mac runners): no
 # mapfile, no arrays (an empty one trips `set -u` there), no GNU-only flags.
@@ -42,6 +53,7 @@ if [[ ! "$DEFAULT_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
   exit 4
 fi
 BRANCH="khaopad-update/${TAG}"
+ALLOW_WORKFLOW_CHANGES="${ALLOW_WORKFLOW_CHANGES:-false}"
 
 git config user.name >/dev/null 2>&1 || git config user.name "github-actions[bot]"
 git config user.email >/dev/null 2>&1 ||
@@ -100,22 +112,63 @@ else
   git checkout --quiet -B "$BRANCH" "$BASE_SHA"
 fi
 
+# The site's side of the merge: the default branch, plus any fix a
+# developer pushed to the update branch.
+PRE_MERGE="$(git rev-parse HEAD)"
+
 git merge --no-edit --quiet -m "Update Khao Pad to ${TAG}" "refs/tags/${TAG}" ||
   report_conflicts "$TAG"
 
-# GITHUB_TOKEN cannot push changes to .github/workflows (GitHub refuses
-# them without the `workflows` permission, which that token never has),
-# and workflow changes deserve a human reading them anyway.
 wf="$(git diff --name-only "$BASE_SHA" HEAD -- .github/workflows)"
-if [[ -n "$wf" ]]; then
-  echo "::error::This update changes $(count_lines "$wf") workflow file(s); merge it by hand."
+if [[ -n "$wf" && "$ALLOW_WORKFLOW_CHANGES" != "true" ]]; then
+  # GITHUB_TOKEN cannot push changes to .github/workflows: GitHub refuses
+  # them without the `workflows` permission, which that token never has.
+  # The updater push App (docs/UPDATING.md) has it.
+  echo "::error::This update changes $(count_lines "$wf") workflow file(s). Set up the updater push App or merge it by hand."
   {
     echo "### Needs a developer: workflow files changed"
+    echo
+    echo "Without the updater push App (\`KHAOPAD_UPDATER_PUSH_APP_ID\`, \`KHAOPAD_UPDATER_PUSH_APP_PRIVATE_KEY\`) these cannot be pushed:"
     echo
     printf '%s\n' "$wf" | sed 's/.*/- `&`/'
   } >>"$SUMMARY"
   printf '%s\n' "$wf" | sed 's/^/KHAOPAD_WORKFLOW_CHANGE /'
   exit 3
+fi
+
+if [[ -n "$wf" ]]; then
+  # Safety rule: a workflow file the site changed on its side AND the
+  # release changed too is not taken on trust, even when git merged it
+  # cleanly. The result is a mix nobody wrote, in a file that runs with
+  # the repo's secrets: a developer decides.
+  ENGINE_BASE="$(git merge-base "$PRE_MERGE" "refs/tags/${TAG}")"
+  ours="$(git diff --name-only "$ENGINE_BASE" "$PRE_MERGE" -- .github/workflows | LC_ALL=C sort)"
+  theirs="$(git diff --name-only "$ENGINE_BASE" "refs/tags/${TAG}" -- .github/workflows | LC_ALL=C sort)"
+  both=""
+  if [[ -n "$ours" && -n "$theirs" ]]; then
+    both="$(LC_ALL=C comm -12 <(printf '%s\n' "$ours") <(printf '%s\n' "$theirs"))"
+  fi
+  if [[ -n "$both" ]]; then
+    echo "::error::The site and ${TAG} both changed $(count_lines "$both") workflow file(s). A developer must merge them."
+    {
+      echo "### Needs a developer: workflow files changed on both sides"
+      echo
+      echo "This site has its own changes to these engine workflow files, and \`${TAG}\` changes them too:"
+      echo
+      printf '%s\n' "$both" | sed 's/.*/- `&`/'
+    } >>"$SUMMARY"
+    printf '%s\n' "$both" | sed 's/^/KHAOPAD_CONFLICT /'
+    exit 2
+  fi
+
+  echo "::warning::This update changes $(count_lines "$wf") workflow file(s). Review them in the pull request."
+  {
+    echo "### Review: workflow files this update changes"
+    echo
+    printf '%s\n' "$wf" | sed 's/.*/- `&`/'
+    echo
+  } >>"$SUMMARY"
+  printf '%s\n' "$wf" | sed 's/^/KHAOPAD_WORKFLOW_REVIEW /'
 fi
 
 TREE="$(git rev-parse 'HEAD^{tree}')"

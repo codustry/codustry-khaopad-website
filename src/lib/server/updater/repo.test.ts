@@ -11,11 +11,14 @@ describe("parseLogMarkers", () => {
       "2026-12-25T10:00:01.2000000Z KHAOPAD_CONFLICT wrangler.toml",
       "2026-12-25T10:00:01.2000000Z KHAOPAD_CONFLICT wrangler.toml",
       "2026-12-25T10:00:01.3000000Z KHAOPAD_WORKFLOW_CHANGE .github/workflows/ci.yml",
+      "2026-12-25T10:00:01.4000000Z KHAOPAD_WORKFLOW_REVIEW .github/workflows/deploy.yml",
+      "2026-12-25T10:00:01.5000000Z KHAOPAD_WORKFLOW_REVIEW .github/workflows/deploy.yml",
       "2026-12-25T10:00:02.0000000Z KHAOPAD_D1_BOOKMARK 00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683",
     ].join("\n");
     expect(parseLogMarkers(log)).toEqual({
       conflicts: ["src/app.css", "wrangler.toml"],
       workflowChanges: [".github/workflows/ci.yml"],
+      workflowReview: [".github/workflows/deploy.yml"],
       bookmark: "00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683",
     });
   });
@@ -27,10 +30,12 @@ describe("parseLogMarkers", () => {
       "2026-12-25T10:00:00Z KHAOPAD_CONFLICT <script>alert(1)</script>",
       "2026-12-25T10:00:00Z KHAOPAD_D1_BOOKMARK not-a-bookmark!",
       "2026-12-25T10:00:00Z KHAOPAD_OTHER x.ts",
+      "2026-12-25T10:00:00Z KHAOPAD_WORKFLOW_REVIEW ../$(id)",
     ].join("\r\n");
     expect(parseLogMarkers(log)).toEqual({
       conflicts: [],
       workflowChanges: [],
+      workflowReview: [],
       bookmark: null,
     });
   });
