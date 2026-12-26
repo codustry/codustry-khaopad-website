@@ -113,17 +113,26 @@ export async function listArticlesForProduct(
 }
 
 /**
- * Replace all refs for one article. Delete-all + re-insert semantics —
- * simpler than diffing, matches the editor's "save the whole panel"
- * workflow. Composite PK (article, product, kind) means a product
- * can appear once per kind; the same product with different kinds is
- * legal (e.g. same product both `featured` in the hero and `mentioned`
- * inline).
+ * Replace all refs for one article.
  *
- * Uses D1's `batch()` API so the DELETE + INSERT run as a single
- * atomic unit. Partial-failure protection: without batch, a network
- * hiccup between the two statements would leave the article with an
- * empty ref set (worse than either the old state or the new state).
+ * The editor posts the checked boxes in catalogue order, not in the
+ * order the refs were stored, and a plain delete-all + re-insert turned
+ * an untouched save into a rewrite: every created_at reset and the
+ * storefront order could change. So this merges instead:
+ *
+ *   - refs that already exist keep their stored order, created_at and
+ *     created_by;
+ *   - new refs are appended after them, in submitted order;
+ *   - refs that are no longer submitted are removed;
+ *   - when the result equals what is stored, nothing is written.
+ *
+ * A caller that passes an explicit `position` gets exactly that order
+ * (submitted order wins), still keeping created_at/created_by.
+ *
+ * Composite PK (article, product, kind) means a product can appear once
+ * per kind. The write uses D1's `batch()` so the DELETE + INSERT run as
+ * one atomic unit; a failure between them can't leave the article with
+ * an empty ref set.
  */
 export async function setRefs(
   d1: D1Database,
@@ -132,14 +141,27 @@ export async function setRefs(
     refs: SetRefInput[];
     createdBy?: string | null;
   },
-): Promise<void> {
-  const now = new Date().toISOString();
+): Promise<{ changed: boolean }> {
+  const stored = (
+    await d1
+      .prepare(
+        `SELECT product_id, ref_kind, position, created_at, created_by
+           FROM shop_article_product_refs
+          WHERE article_id = ?1
+          ORDER BY position ASC, created_at ASC`,
+      )
+      .bind(input.articleId)
+      .all<StoredRefRow>()
+  ).results;
+  const planned = planRefs(stored, input.refs, input.createdBy ?? null);
+  if (!planned.changed) return { changed: false };
+
   const statements: D1PreparedStatement[] = [
     d1
       .prepare(`DELETE FROM shop_article_product_refs WHERE article_id = ?1`)
       .bind(input.articleId),
   ];
-  input.refs.forEach((r, index) => {
+  for (const r of planned.rows) {
     statements.push(
       d1
         .prepare(
@@ -149,15 +171,107 @@ export async function setRefs(
         )
         .bind(
           input.articleId,
-          r.productId,
-          r.refKind ?? "mentioned",
-          r.position ?? index,
-          now,
-          input.createdBy ?? null,
+          r.product_id,
+          r.ref_kind,
+          r.position,
+          r.created_at,
+          r.created_by,
         ),
     );
-  });
+  }
   await d1.batch(statements);
+  return { changed: true };
+}
+
+export type StoredRefRow = {
+  product_id: string;
+  ref_kind: string;
+  position: number;
+  created_at: string;
+  created_by: string | null;
+};
+
+/**
+ * Pure planner behind `setRefs`: the rows to store, and whether they
+ * differ from what is stored. Exported for tests.
+ */
+export function planRefs(
+  stored: StoredRefRow[],
+  refs: SetRefInput[],
+  createdBy: string | null,
+  now: string = new Date().toISOString(),
+): { changed: boolean; rows: StoredRefRow[] } {
+  const key = (productId: string, kind: string) => `${productId}\u0000${kind}`;
+  const storedByKey = new Map(
+    stored.map((r) => [key(r.product_id, r.ref_kind), r]),
+  );
+  // Dedupe the submission (the PK would reject a duplicate anyway).
+  const seen = new Set<string>();
+  const wanted: Array<{
+    k: string;
+    productId: string;
+    kind: string;
+    position?: number;
+  }> = [];
+  for (const r of refs) {
+    const kind = r.refKind ?? "mentioned";
+    const k = key(r.productId, kind);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    wanted.push({ k, productId: r.productId, kind, position: r.position });
+  }
+
+  const explicitOrder = wanted.some((w) => w.position !== undefined);
+  let ordered: typeof wanted;
+  if (explicitOrder) {
+    ordered = wanted
+      .map((w, i) => ({ w, i }))
+      .sort(
+        (a, b) => (a.w.position ?? a.i) - (b.w.position ?? b.i) || a.i - b.i,
+      )
+      .map((x) => x.w);
+  } else {
+    const kept = stored
+      .map((r) => key(r.product_id, r.ref_kind))
+      .filter((k) => seen.has(k));
+    const keptSet = new Set(kept);
+    const byKey = new Map(wanted.map((w) => [w.k, w]));
+    ordered = [
+      ...kept.map((k) => byKey.get(k)!),
+      ...wanted.filter((w) => !keptSet.has(w.k)),
+    ];
+  }
+
+  const rows: StoredRefRow[] = ordered.map((w, index) => {
+    const prev = storedByKey.get(w.k);
+    return {
+      product_id: w.productId,
+      ref_kind: w.kind,
+      position: w.position ?? index,
+      created_at: prev?.created_at ?? now,
+      created_by: prev ? prev.created_by : createdBy,
+    };
+  });
+
+  const sameSet =
+    rows.length === stored.length &&
+    rows.every((r) => storedByKey.has(key(r.product_id, r.ref_kind)));
+  const sameOrder =
+    sameSet &&
+    rows.every(
+      (r, i) =>
+        key(r.product_id, r.ref_kind) ===
+        key(stored[i].product_id, stored[i].ref_kind),
+    );
+  const samePositions =
+    sameOrder &&
+    (explicitOrder
+      ? rows.every((r, i) => r.position === stored[i].position)
+      : true);
+  if (sameOrder && samePositions) {
+    return { changed: false, rows: stored };
+  }
+  return { changed: true, rows };
 }
 
 /**

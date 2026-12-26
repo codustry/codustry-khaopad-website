@@ -22,6 +22,7 @@ import {
   PARTIAL_TH_ERROR,
   pickEnum,
   readPublishedAt,
+  keepStoredPublishedAt,
 } from "$lib/server/admin/editor-form";
 
 export const load: PageServerLoad = async ({ locals, params, platform }) => {
@@ -309,7 +310,10 @@ export const actions: Actions = {
     //   - draft always clears publishedAt
     //   - published with no form value falls back to existing or now()
     //   - archived keeps the existing value
-    const explicitPublishedAt = publishedAtParsed.iso;
+    const explicitPublishedAt = keepStoredPublishedAt(
+      publishedAtParsed.iso,
+      existing.publishedAt,
+    );
     const resolvedPublishedAt =
       nextStatus === "draft"
         ? null
