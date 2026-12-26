@@ -51,7 +51,10 @@ describe("(www) layout theme wiring", () => {
       here("../../lib/components/www/SiteHeader.svelte"),
       "utf8",
     );
-    expect(header).toMatch(/\/api\/media\/\$\{logoMediaId\}/);
+    // v5.1 SF-19: the URL is built by shopImageSources (small rendition
+    // when transforms are on, the original otherwise).
+    expect(header).toMatch(/shopImageSources\(logoMediaId/);
+    expect(header).toContain("src={logo.src}");
   });
 });
 
@@ -73,8 +76,14 @@ describe("homepage hero wiring", () => {
   });
 
   it("falls back to the Paraglide defaults when unset", () => {
-    expect(home).toMatch(/data\.hero\?\.title \?\? m\.site_name\(\)/);
-    expect(home).toMatch(/data\.hero\?\.subtitle \?\? m\.site_description\(\)/);
+    // v5.1 SF-06: a configured site name stands in before the engine
+    // defaults, and the engine tagline only shows on an unconfigured install.
+    expect(home).toMatch(
+      /data\.hero\?\.title \?\? configuredSiteName \?\? m\.site_name\(\)/,
+    );
+    expect(home).toMatch(
+      /data\.hero\?\.subtitle \?\? \(configuredSiteName \? null : m\.site_description\(\)\)/,
+    );
   });
 
   it("route resolves the home component from the registry with a default", () => {

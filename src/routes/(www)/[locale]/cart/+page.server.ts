@@ -12,6 +12,7 @@ import { verifyRestoreToken } from "$plugins/shop/abandoned-cart-email";
 import { applyPendingDiscount } from "$lib/server/shop/discount-link";
 import { quoteCart } from "$lib/server/shop/storefront-pricing";
 import { discountThrottle } from "$lib/server/shop/rate-limit";
+import { toLocale } from "$lib/i18n";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -21,6 +22,7 @@ export const load: PageServerLoad = async ({
   depends,
   url,
   request,
+  params,
 }) => {
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
@@ -57,7 +59,9 @@ export const load: PageServerLoad = async ({
   const cart = sessionId
     ? await svc.findCart({ sessionId, userId: locals.user?.id ?? null })
     : null;
-  let items = cart ? await svc.listCartItems(cart.id) : [];
+  let items = cart
+    ? await svc.listCartItems(cart.id, toLocale(params.locale))
+    : [];
   // A code from a shared link waits in a cookie until there is a cart.
   if (cart && items.length > 0) {
     await applyPendingDiscount(
@@ -85,7 +89,7 @@ export const load: PageServerLoad = async ({
       .sort()
       .join(",");
   if (cart && quote && ids(quote.priced.lines) !== ids(items)) {
-    items = await svc.listCartItems(cart.id);
+    items = await svc.listCartItems(cart.id, toLocale(params.locale));
   }
   const subtotal = items.reduce(
     (sum, i) => sum + i.priceSatangAtAdd * i.quantity,

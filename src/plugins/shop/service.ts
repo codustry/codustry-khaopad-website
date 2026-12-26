@@ -172,6 +172,12 @@ export type ShopProductWithGraph = ShopProduct & {
         onHand: number;
         reserved: number;
         available: number;
+        /**
+         * Sells past zero (untracked, or continue-selling for pre-order /
+         * made-to-order). Ordinary variants only; a bundle derives its
+         * stock from components (v5.1 SF-08).
+         */
+        sellsWithoutStock?: boolean;
       } | null;
       /** Non-null only for bundle variants (#165). */
       bundleComponents: BundleComponentDetail[] | null;
@@ -498,16 +504,25 @@ export class ShopService {
     };
     const inventoryByVariant = new Map<
       string,
-      { onHand: number; reserved: number; available: number } | null
+      {
+        onHand: number;
+        reserved: number;
+        available: number;
+        sellsWithoutStock: boolean;
+      } | null
     >();
     for (const raw of items as unknown as JoinRow[]) {
       const variantId = raw.shop_product_variants.id;
       const level = raw.shop_inventory_levels;
+      const invItem = raw.shop_inventory_items;
       if (level) {
         inventoryByVariant.set(variantId, {
           onHand: level.onHand,
           reserved: level.reserved,
           available: level.onHand - level.reserved,
+          sellsWithoutStock: invItem
+            ? !invItem.tracked || Boolean(invItem.continueSellingWhenOutOfStock)
+            : false,
         });
       } else {
         inventoryByVariant.set(variantId, null);

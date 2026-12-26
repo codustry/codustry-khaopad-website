@@ -84,7 +84,7 @@
 	<meta name="robots" content="noindex, follow" />
 </svelte:head>
 
-<div class="mx-auto max-w-3xl px-6 py-10">
+<div class="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
 	<header class="mb-6 flex items-center gap-3">
 		<ShoppingCart class="h-6 w-6 text-muted-foreground" />
 		<h1 class="text-2xl font-semibold">{m.shop_cart_title()}</h1>
@@ -152,7 +152,10 @@
 
 		<ul class="divide-y divide-border rounded-lg border border-border">
 			{#each data.items as item (item.id)}
-				<li class="flex items-center gap-4 p-4">
+				<!-- v5.1 SF-02: two rows so nothing overflows a 375px phone —
+				     thumbnail, title and line total on top; quantity and a
+				     44px remove button underneath. -->
+				<li class="flex gap-3 p-4 sm:gap-4">
 					{#if item.mediaId}
 						<!--
 							#152: the service has resolved mediaId per line (variant
@@ -177,85 +180,100 @@
 							/>
 						</a>
 					{/if}
-					<div class="flex-1 min-w-0">
-						<div class="font-medium">
-							<a
-								href={localePath(locale, `/products/${item.productSlug}`)}
-								class="hover:underline"
-							>
-								{item.productTitle}
-							</a>
+					<div class="min-w-0 flex-1">
+						<div class="flex items-start justify-between gap-3">
+							<div class="min-w-0">
+								<div class="font-medium">
+									<a
+										href={localePath(locale, `/products/${item.productSlug}`)}
+										class="hover:underline"
+									>
+										{item.productTitle}
+									</a>
+								</div>
+								{#if item.variantTitle}
+									<div class="text-xs text-muted-foreground">
+										{item.variantTitle}
+									</div>
+								{/if}
+								<!-- Unit price × quantity, so the line total is legible
+								     without mental division (#152). -->
+								{#if item.isGift}
+									<div class="mt-1 flex flex-wrap items-center gap-2 text-xs">
+										<span
+											class="rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary"
+											data-testid="gift-badge">{m.shop_free_gift()}</span
+										>
+										<span class="text-muted-foreground">{m.shop_free_gift_note()}</span>
+									</div>
+								{:else}
+									<div class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+										{formatSatang(item.priceSatangAtAdd as Satang, locale)} × {item.quantity}
+									</div>
+								{/if}
+								{#if item.availableStock < item.quantity}
+									{#if item.sellsWithoutStock}
+										<div class="mt-1 text-xs text-muted-foreground">
+											{m.shop_preorder_note()}
+										</div>
+									{:else}
+										<div class="mt-1 text-xs text-destructive">
+											{m.shop_only_n_in_stock({ count: item.availableStock })}
+										</div>
+									{/if}
+								{/if}
+							</div>
+							<div class="shrink-0 text-right tabular-nums">
+								{#if item.isGift}
+									<span class="block text-xs text-muted-foreground line-through">
+										{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
+									</span>
+									<span class="font-medium">{m.shop_free()}</span>
+								{:else}
+									{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
+								{/if}
+							</div>
 						</div>
-						{#if item.variantTitle}
-							<div class="text-xs text-muted-foreground">
-								{item.variantTitle}
-							</div>
-						{/if}
-						<!-- Unit price × quantity, so the line total is legible
-						     without mental division (#152). -->
-						{#if item.isGift}
-							<div class="mt-1 flex flex-wrap items-center gap-2 text-xs">
-								<span
-									class="rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary"
-									data-testid="gift-badge">{m.shop_free_gift()}</span
-								>
-								<span class="text-muted-foreground">{m.shop_free_gift_note()}</span>
-							</div>
-						{:else}
-							<div class="text-xs text-muted-foreground tabular-nums">
-								{formatSatang(item.priceSatangAtAdd as Satang, locale)} × {item.quantity}
-							</div>
-						{/if}
-						{#if item.availableStock < item.quantity}
-							<div class="mt-1 text-xs text-destructive">
-								{m.shop_only_n_in_stock({ count: item.availableStock })}
-							</div>
-						{/if}
+						<div class="mt-2 flex items-center justify-between gap-2">
+							{#if item.isGift}
+								<span class="text-sm tabular-nums text-muted-foreground">×{item.quantity}</span>
+							{:else}
+								<div class="flex items-center gap-1">
+									<!-- At quantity 1 minus removes the line, as shoppers expect. -->
+									<button
+										type="button"
+										onclick={() =>
+											item.quantity <= 1 ? remove(item.id) : updateQty(item.id, item.quantity - 1)}
+										disabled={busy}
+										class="h-11 w-11 rounded-md border border-input hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+										aria-label={item.quantity <= 1 ? m.shop_remove_item() : m.shop_decrease_qty()}
+									>
+										−
+									</button>
+									<span class="w-10 text-center tabular-nums">{item.quantity}</span>
+									<button
+										type="button"
+										onclick={() => updateQty(item.id, item.quantity + 1)}
+										disabled={busy ||
+											(!item.sellsWithoutStock && item.quantity >= item.availableStock)}
+										class="h-11 w-11 rounded-md border border-input hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+										aria-label={m.shop_increase_qty()}
+									>
+										+
+									</button>
+								</div>
+							{/if}
+							<button
+								type="button"
+								onclick={() => remove(item.id)}
+								disabled={busy}
+								class="inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+								aria-label={m.shop_remove_item()}
+							>
+								<Trash2 class="h-5 w-5" />
+							</button>
+						</div>
 					</div>
-					{#if item.isGift}
-						<span class="w-8 text-center text-sm tabular-nums">×{item.quantity}</span>
-					{:else}
-					<div class="flex items-center gap-2">
-						<button
-							type="button"
-							onclick={() => updateQty(item.id, item.quantity - 1)}
-							disabled={busy || item.quantity <= 1}
-							class="h-11 w-11 rounded-md border border-input hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:h-8 sm:w-8"
-							aria-label={m.shop_decrease_qty()}
-						>
-							−
-						</button>
-						<span class="w-8 text-center tabular-nums">{item.quantity}</span>
-						<button
-							type="button"
-							onclick={() => updateQty(item.id, item.quantity + 1)}
-							disabled={busy || item.quantity >= item.availableStock}
-							class="h-11 w-11 rounded-md border border-input hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:h-8 sm:w-8"
-							aria-label={m.shop_increase_qty()}
-						>
-							+
-						</button>
-					</div>
-					{/if}
-					<div class="w-24 text-right tabular-nums">
-						{#if item.isGift}
-							<span class="block text-xs text-muted-foreground line-through">
-								{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
-							</span>
-							<span class="font-medium">{m.shop_free()}</span>
-						{:else}
-							{formatSatang((item.priceSatangAtAdd * item.quantity) as Satang, locale)}
-						{/if}
-					</div>
-					<button
-						type="button"
-						onclick={() => remove(item.id)}
-						disabled={busy}
-						class="text-muted-foreground hover:text-destructive"
-						aria-label={m.shop_remove_item()}
-					>
-						<Trash2 class="h-4 w-4" />
-					</button>
 				</li>
 			{/each}
 		</ul>

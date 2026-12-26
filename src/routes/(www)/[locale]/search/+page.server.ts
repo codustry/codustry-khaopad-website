@@ -16,6 +16,8 @@ import { logSearch } from "$lib/server/analytics";
 import { drizzle } from "drizzle-orm/d1";
 import { searchProducts, MIN_QUERY_LENGTH } from "$plugins/shop/search";
 import { storefrontQueryExpansions } from "$lib/server/search/synonyms";
+import * as m from "$lib/paraglide/messages";
+import { listingPageTitle } from "$lib/seo/title-template";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -108,10 +110,15 @@ export const load: PageServerLoad = async ({
   const settings = await locals.content.getSettings().catch(() => null);
   const origin = resolveOrigin(url, platform?.env?.PUBLIC_SITE_URL);
   const seo: PageSeo = {
-    title: q
-      ? `${q} — ${settings?.siteName ?? "Khao Pad"}`
-      : `Search — ${settings?.siteName ?? "Khao Pad"}`,
-    description: "Search products and articles.",
+    // v5.1 SF-14: localized, and through the site's title template.
+    title: listingPageTitle(q || m.seo_search_title({}, { locale }), {
+      template: settings?.seoTitleTemplate,
+      siteName: settings?.siteName ?? "Khao Pad",
+    }),
+    description: m.seo_search_description(
+      { site: settings?.siteName ?? "Khao Pad" },
+      { locale },
+    ),
     canonical: canonicalUrl(origin, `/${locale}/search`),
     locale,
     ogType: "website",

@@ -22,9 +22,14 @@ import { background } from "$lib/server/background";
 import { flushConversions } from "$lib/server/marketing/conversions";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
-import { inArray } from "drizzle-orm";
-import { shopProducts, shopProductVariants } from "$plugins/shop/schema";
-import { OrderService } from "$plugins/shop/order-service";
+import { and, eq, inArray } from "drizzle-orm";
+import {
+  shopProductLocalizations,
+  shopProducts,
+  shopProductVariants,
+} from "$plugins/shop/schema";
+import { OrderService, orderLineTitle } from "$plugins/shop/order-service";
+import { toLocale } from "$lib/i18n";
 import { ShopValidationError } from "$plugins/shop/service";
 import { clearCartSession } from "$plugins/shop/cart-cookie";
 import { carrierLabel, trackingUrl } from "$plugins/shop/carriers";
@@ -158,12 +163,18 @@ export const load: PageServerLoad = async ({
     new Set(order.items.map((i) => i.variantId).filter(Boolean)),
   );
   const slugByVariantId = new Map<string, string>();
+  // v5.1 SF-03: the snapshot is the English title. On another locale the
+  // line reads in that language when the product still has a title in
+  // it; the snapshot stays the record (receipts, admin) and the fallback.
+  const pageLocale = toLocale(params.locale);
+  const localTitleByVariantId = new Map<string, string>();
   if (orderVariantIds.length > 0) {
     try {
       const variantRows = await db
         .select({
           id: shopProductVariants.id,
           productId: shopProductVariants.productId,
+          titleCached: shopProductVariants.titleCached,
         })
         .from(shopProductVariants)
         .where(inArray(shopProductVariants.id, orderVariantIds))
@@ -190,6 +201,35 @@ export const load: PageServerLoad = async ({
         for (const v of variantRows) {
           const slug = slugByProductId.get(v.productId);
           if (slug) slugByVariantId.set(v.id, slug);
+        }
+        if (pageLocale !== "en") {
+          const locs = await db
+            .select({
+              productId: shopProductLocalizations.productId,
+              title: shopProductLocalizations.title,
+            })
+            .from(shopProductLocalizations)
+            .where(
+              and(
+                inArray(shopProductLocalizations.productId, productIds),
+                eq(shopProductLocalizations.locale, pageLocale),
+              ),
+            )
+            .all();
+          const titleByProduct = new Map(
+            locs
+              .filter((l) => l.title?.trim())
+              .map((l) => [l.productId, l.title]),
+          );
+          for (const v of variantRows) {
+            const name = titleByProduct.get(v.productId);
+            if (name) {
+              localTitleByVariantId.set(
+                v.id,
+                orderLineTitle(name, v.titleCached),
+              );
+            }
+          }
         }
       }
     } catch (err) {
@@ -233,6 +273,7 @@ export const load: PageServerLoad = async ({
       items: order.items.map((i) => ({
         id: i.id,
         titleSnapshot: i.titleSnapshot,
+        displayTitle: localTitleByVariantId.get(i.variantId) ?? i.titleSnapshot,
         // With skuSnapshot, gives the pixel purchase item id (catalogItemId,
         // the same id the server conversion and the product feeds use).
         variantId: i.variantId,
@@ -251,6 +292,10 @@ export const load: PageServerLoad = async ({
       ? {
           image: directQr.image,
           accountName: directQr.accountName,
+          // SF-13: shown with a copy button so a shopper paying on the
+          // same phone can type it into their bank app. The QR already
+          // encodes it, so nothing new is disclosed.
+          promptpayId: directSettings?.promptpayId ?? "",
           amountSatang: directQr.amountSatang,
         }
       : null,
