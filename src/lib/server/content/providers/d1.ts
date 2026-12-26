@@ -1,5 +1,16 @@
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
-import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { generateSlugFromTitle, slugify } from "$lib/utils";
 import { safeNavUrl } from "$lib/safe-url";
@@ -1672,10 +1683,46 @@ export class D1ContentProvider implements ContentProvider {
     return this.toNavItem(row);
   }
 
+  /**
+   * Deletes one item. Its direct sub-items are kept and move to the top
+   * level of the menu, after the items already there and in their own
+   * order, as the editor's delete dialog says. Before, they kept a
+   * parent_id that pointed at the deleted row: the editor listed them at
+   * the top level, but the site header (top-level items only) never
+   * showed them again. One batch, so a failure leaves the menu as it was.
+   */
   async deleteNavigationItem(id: string): Promise<void> {
-    await this.db
-      .delete(schema.navigationItems)
-      .where(eq(schema.navigationItems.id, id));
+    const items = schema.navigationItems;
+    const item = await this.db
+      .select({ menuId: items.menuId })
+      .from(items)
+      .where(eq(items.id, id))
+      .get();
+    if (!item) return;
+    const [children, top] = await Promise.all([
+      this.db
+        .select({ id: items.id })
+        .from(items)
+        .where(eq(items.parentId, id))
+        .orderBy(asc(items.position), asc(items.createdAt))
+        .all(),
+      this.db
+        .select({ max: sql<number | null>`max(${items.position})` })
+        .from(items)
+        .where(and(eq(items.menuId, item.menuId), isNull(items.parentId)))
+        .get(),
+    ]);
+    let position = (top?.max ?? -1) + 1;
+    const moves = children.map((child) =>
+      this.db
+        .update(items)
+        .set({ parentId: null, position: position++ })
+        .where(eq(items.id, child.id)),
+    );
+    await this.db.batch([
+      this.db.delete(items).where(eq(items.id, id)),
+      ...moves,
+    ] as const);
   }
 
   async reorderNavigationItems(
