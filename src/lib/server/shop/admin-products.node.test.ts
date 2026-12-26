@@ -7,6 +7,7 @@ import {
   addProductsToCollection,
   filterProductRows,
   loadProductIndex,
+  membersInOrder,
   parseProductListQuery,
   productCollectionIds,
   productViewCounts,
@@ -223,5 +224,48 @@ describe("collection membership", () => {
     ).toBe(2);
     expect(await addProductsToCollection(db, "col_manual", [teeId])).toBe(0);
     expect(await addProductsToCollection(db, "col_smart", [teeId])).toBeNull();
+  });
+});
+
+describe("collection editor member order", () => {
+  it("lists members by stored position, not by product id", () => {
+    const rows = [
+      { productId: "a_daypack", position: 1 },
+      { productId: "b_notebook", position: 3 },
+      { productId: "z_tote", position: 0 },
+      { productId: "c_pouch", position: 2 },
+    ];
+    expect(membersInOrder(rows).map((r) => r.productId)).toEqual([
+      "z_tote",
+      "a_daypack",
+      "c_pouch",
+      "b_notebook",
+    ]);
+    // The input is not reordered in place.
+    expect(rows[0].productId).toBe("a_daypack");
+  });
+
+  it("breaks equal positions by product id, so the order is stable", () => {
+    expect(
+      membersInOrder([
+        { productId: "b", position: 0 },
+        { productId: "a", position: 0 },
+      ]).map((r) => r.productId),
+    ).toEqual(["a", "b"]);
+  });
+
+  it("an untouched save keeps the storefront order", () => {
+    // The editor seeds its hidden productIds inputs from memberIds, and
+    // the save action numbers them 0..n-1 in posted order.
+    const src = readFileSync(
+      new URL(
+        "../../../routes/(admin)/admin/shop/collections/[id]/+page.server.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(src).toMatch(
+      /const ordered = membersInOrder\(members\);\s+const memberIds = ordered\.map/,
+    );
   });
 });
