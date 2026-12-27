@@ -19,21 +19,29 @@ if [ ! -f .dev.vars ]; then
   printf 'BETTER_AUTH_SECRET=touch-audit-local-only-not-a-secret-0123456789\nBETTER_AUTH_URL=http://127.0.0.1:%s\n' "$PORT" > .dev.vars
 fi
 
+# Local D1 name: the top-level d1_databases entry in wrangler.toml (sites
+# rename it from the engine's "khaopad-db"). D1_DB_NAME overrides it; the
+# seed scripts below read the same variable.
+if [ -z "${D1_DB_NAME:-}" ]; then
+  D1_DB_NAME="$(awk '/^\[env\./{exit} /^database_name[[:space:]]*=/{gsub(/^database_name[[:space:]]*=[[:space:]]*"|".*$/, ""); print; exit}' wrangler.toml)"
+fi
+export D1_DB_NAME="${D1_DB_NAME:-khaopad-db}"
+
 pnpm run db:migrate
 pnpm run db:seed
 pnpm run db:seed:shop
 pnpm exec tsx scripts/seed-demo-user.ts --role super_admin
-pnpm exec wrangler d1 execute khaopad-db --local \
+pnpm exec wrangler d1 execute "$D1_DB_NAME" --local \
   --command "INSERT OR REPLACE INTO site_settings (key, value) VALUES ('enabledPlugins', '[\"shop\"]');"
 
 # One promotion (engine v2), so the discounts list renders its v2 row
 # (title link, value, "Manage" link) and the audit measures those too.
-pnpm exec wrangler d1 execute khaopad-db --local --command "INSERT OR REPLACE INTO shop_discount_codes (id, code, kind, value_percent, active, description, created_at, updated_at, method, engine_version, title, title_localizations_json, type, discount_class, value_json, source, status) VALUES ('dsc_touch_audit_v2', 'AUTO-TOUCHAUDITV2', 'percent', 10, 1, 'Touch audit promotion', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'automatic', 2, 'Touch audit 10% off', '{\"en\":\"Touch audit 10% off\",\"th\":\"ลด 10% (ตรวจปุ่ม)\"}', 'amount_off_order', 'order', '{\"kind\":\"percent\",\"percent\":10,\"max_discount_satang\":null}', 'admin', 'active');"
+pnpm exec wrangler d1 execute "$D1_DB_NAME" --local --command "INSERT OR REPLACE INTO shop_discount_codes (id, code, kind, value_percent, active, description, created_at, updated_at, method, engine_version, title, title_localizations_json, type, discount_class, value_json, source, status) VALUES ('dsc_touch_audit_v2', 'AUTO-TOUCHAUDITV2', 'percent', 10, 1, 'Touch audit promotion', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'automatic', 2, 'Touch audit 10% off', '{\"en\":\"Touch audit 10% off\",\"th\":\"ลด 10% (ตรวจปุ่ม)\"}', 'amount_off_order', 'order', '{\"kind\":\"percent\",\"percent\":10,\"max_discount_satang\":null}', 'admin', 'active');"
 
 # One page, form, content type + entry and article version, so the
 # layout audit (scripts/admin-layout-audit.mjs) can open every detail
 # screen under /admin, not only the shop ones.
-pnpm exec wrangler d1 execute khaopad-db --local --command "
+pnpm exec wrangler d1 execute "$D1_DB_NAME" --local --command "
 INSERT OR REPLACE INTO pages (id, slug, template, status, author_id, created_at, updated_at) VALUES ('layout_audit_page', 'layout-audit', 'default', 'draft', (SELECT id FROM users LIMIT 1), '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
 INSERT OR REPLACE INTO page_localizations (id, page_id, locale, title, body) VALUES ('layout_audit_page_en', 'layout_audit_page', 'en', 'About us', 'Hello'), ('layout_audit_page_th', 'layout_audit_page', 'th', 'เกี่ยวกับเรา', 'สวัสดี');
 INSERT OR REPLACE INTO forms (id, key, label, fields, enabled, created_at, updated_at) VALUES ('layout_audit_form', 'layout-audit', 'Contact', '[{\"name\":\"email\",\"type\":\"email\",\"label\":\"Email\",\"required\":true}]', 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
