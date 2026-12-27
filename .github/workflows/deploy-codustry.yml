@@ -167,4 +167,7 @@ jobs:
       - name: Guard — rendered <head>
         env:
           URL: ${{ needs.deploy.outputs.url }}
+          # The shop plugin is off on this site, so the engine's default
+          # /en/products answers 404 from Khao Pad 5.1. Check our own pages.
+          HEAD_GUARD_ROUTES: /en,/th,/en/about
         run: node scripts/head-guard.mjs --base "$URL"

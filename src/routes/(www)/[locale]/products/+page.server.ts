@@ -17,6 +17,7 @@
  */
 import { error } from "@sveltejs/kit";
 import * as m from "$lib/paraglide/messages";
+import { listingPageTitle } from "$lib/seo/title-template";
 import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
 import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
 import type { Locale } from "$lib/server/content/types";
@@ -36,6 +37,7 @@ import {
   type BrowseCollection,
 } from "$lib/server/shop/browse";
 import type { PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 const CACHE_KEY = "shop:browse:catalog:v1";
 const CACHE_TTL_SECONDS = 60;
@@ -69,6 +71,7 @@ export const load: PageServerLoad = async ({
   url,
   platform,
 }) => {
+  await requireShopEnabled(locals);
   const locale = toLocale(params.locale);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
@@ -136,7 +139,10 @@ export const load: PageServerLoad = async ({
   );
   const siteName = settings?.siteName ?? "Khao Pad";
   const seo: PageSeo = {
-    title: m.shop_seo_products_title({ site: siteName }, { locale }),
+    title: listingPageTitle(m.nav_shop({}, { locale }), {
+      template: settings?.seoTitleTemplate,
+      siteName,
+    }),
     description: m.shop_seo_products_description(
       { site: siteName },
       { locale },

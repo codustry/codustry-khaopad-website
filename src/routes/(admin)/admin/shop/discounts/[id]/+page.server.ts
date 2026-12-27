@@ -25,6 +25,7 @@ import {
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import type { Actions, PageServerLoad } from "./$types";
+import * as m from "$lib/paraglide/messages";
 
 const CODE_PAGE = 200;
 
@@ -54,7 +55,10 @@ export const load: PageServerLoad = async ({ locals, platform, params }) => {
   const d1 = platform?.env?.DB;
   if (!d1) throw error(503, "Platform not ready");
   const row = await loadRow(d1, params.id);
-  if (!row || row.engineVersion !== 2) throw error(404, "Not found");
+  if (!row) throw error(404, "Not found");
+  // A simple (v1) code has its own, smaller edit page.
+  if (row.engineVersion !== 2)
+    throw redirect(303, `/admin/shop/discounts/${row.id}/edit`);
   const usage = await discountUsage(d1, row.id);
   const codes =
     (
@@ -118,7 +122,7 @@ export const actions: Actions = {
     if (!d1) return fail(503, { error: "Platform not ready" });
     const row = await loadRow(d1, params.id);
     if (!row || row.engineVersion !== 2)
-      return fail(404, { error: "Not found" });
+      return fail(404, { error: m.admin_err_not_found() });
     if (row.method !== "code" || row.codeSetKind !== "unique")
       return fail(400, { error: "This promotion doesn't use personal codes." });
     const fd = await request.formData();
@@ -188,7 +192,7 @@ export const actions: Actions = {
     if (!d1) return fail(503, { error: "Platform not ready" });
     const row = await loadRow(d1, params.id);
     if (!row || row.engineVersion !== 2)
-      return fail(404, { error: "Not found" });
+      return fail(404, { error: m.admin_err_not_found() });
     const next = !row.pausedLocally;
     await d1
       .prepare(
@@ -209,7 +213,7 @@ export const actions: Actions = {
     if (!d1) return fail(503, { error: "Platform not ready" });
     const row = await loadRow(d1, params.id);
     if (!row || row.engineVersion !== 2)
-      return fail(404, { error: "Not found" });
+      return fail(404, { error: m.admin_err_not_found() });
     if ((row.source ?? "admin").startsWith("connector:"))
       return fail(409, {
         error: "Managed by a connector: use Pause on this site.",

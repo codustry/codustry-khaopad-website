@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
+	import { localeEndonym } from '$lib/i18n/admin-locale';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import {
 		Button,
 		Card,
@@ -10,8 +13,8 @@
 		Input,
 		Label
 	} from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { UserCircle } from '@lucide/svelte';
+	import { Page } from '$lib/components/admin';
+	import { Select } from '$lib/components/admin/kit';
 	import type { PageData } from './$types';
 
 	type ActionResult = {
@@ -40,21 +43,24 @@
 	const mismatch = $derived(
 		confirmPassword.length > 0 && newPassword !== confirmPassword
 	);
+	// Set by the updateLanguage action's redirect (a full page load, so
+	// the page renders in the newly chosen language).
+	const languageSaved = $derived(page.url.searchParams.get('saved') === 'language');
+
 	const canSubmitPassword = $derived(
 		currentPassword.length > 0 && newPassword.length >= 8 && !mismatch
 	);
 </script>
 
 <svelte:head>
-	<title>{m.cms_profile()} — {m.cms_app_name()}</title>
+	<title>{m.cms_profile()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="form">
-	<PageHeader
-		title={m.cms_profile()}
-		description={m.cms_profile_help()}
-		icon={UserCircle}
-	/>
+<Page
+	width="narrow"
+	title={m.cms_profile()}
+	description={m.cms_profile_help()}
+>
 
 	{#if form?.error}
 		<div
@@ -62,6 +68,14 @@
 			role="alert"
 		>
 			{form.error}
+		</div>
+	{/if}
+	{#if languageSaved && !form}
+		<div
+			class="type-body mb-6 rounded-md border border-primary/30 bg-primary/5 px-3 py-2.5 text-foreground"
+			role="status"
+		>
+			{m.cms_profile_language_saved()}
 		</div>
 	{/if}
 	{#if form?.ok}
@@ -73,7 +87,7 @@
 		</div>
 	{/if}
 
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		<!-- Details -->
 		<Card>
 			<CardHeader>
@@ -103,7 +117,7 @@
 							id="image"
 							name="image"
 							bind:value={image}
-							placeholder="https://example.com/avatar.png"
+							placeholder={m.admin_ph_avatar_url()}
 						/>
 						<p class="text-xs text-muted-foreground">{m.cms_profile_image_help()}</p>
 					</div>
@@ -133,6 +147,37 @@
 					<Button type="submit" disabled={savingProfile}>
 						{m.cms_save()}
 					</Button>
+				</form>
+			</CardContent>
+		</Card>
+
+		<!--
+			Admin language. A plain form POST (no use:enhance): the action
+			redirects, and the full page load renders in the new language.
+			Paraglide messages are not re-evaluated by a soft update.
+		-->
+		<Card>
+			<CardHeader>
+				<CardTitle>{m.cms_profile_language()}</CardTitle>
+			</CardHeader>
+			<CardContent>
+				<form method="POST" action="?/updateLanguage" class="space-y-6">
+					<div class="space-y-1.5">
+						<Label for="adminLocale" class="sr-only">{m.cms_profile_language()}</Label>
+						<Select
+							id="adminLocale"
+							name="adminLocale"
+							value={data.profile.adminLocale ?? ''}
+						>
+							<option value="">{m.cms_profile_language_auto()}</option>
+							{#each data.adminLocales as locale (locale)}
+								<option value={locale} lang={locale}>{localeEndonym(locale)}</option>
+							{/each}
+						</Select>
+						<p class="type-help ink-subdued">{m.cms_profile_language_help()}</p>
+					</div>
+
+					<Button type="submit">{m.cms_save()}</Button>
 				</form>
 			</CardContent>
 		</Card>
@@ -210,4 +255,4 @@
 			</CardContent>
 		</Card>
 	</div>
-</PageShell>
+</Page>

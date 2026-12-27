@@ -2,9 +2,10 @@
 	import * as m from '$lib/paraglide/messages';
 	import { renderMarkdown } from '$lib/markdown';
 	import MediaPicker from './MediaPicker.svelte';
+	import { blockPrefix } from './block-prefix';
 	// Lucide icons, not emoji: 🔗 and 🖼 render as empty boxes where the
 	// system emoji font lacks them (X18).
-	import { ImagePlus, Link } from '@lucide/svelte';
+	import { ImagePlus, Link, List, ListOrdered } from '@lucide/svelte';
 	import type { MediaRecord } from '$lib/server/media/types';
 
 	let {
@@ -169,11 +170,11 @@
 	function onMediaPicked(media: MediaRecord) {
 		const alt = media.altText || media.filename;
 		const url = `/api/media/${media.id}`;
-		if (media.mimeType.startsWith('image/')) {
-			insertAtCursor(`![${alt}](${url})`);
-		} else {
-			insertAtCursor(`[${alt}](${url})`);
-		}
+		const md = media.mimeType.startsWith('image/') ? `![${alt}](${url})` : `[${alt}](${url})`;
+		// An image is its own paragraph: start on a fresh line rather than
+		// gluing it to the text before the cursor.
+		const at = textarea?.selectionStart ?? (value ?? '').length;
+		insertAtCursor(blockPrefix((value ?? '').slice(0, at)) + md);
 	}
 
 	// ─── Keyboard shortcuts ──────────────────────────────
@@ -248,7 +249,7 @@
 				type="button"
 				onclick={() => surround('**', '**', m.cms_editor_ph_bold())}
 				title="{m.cms_editor_btn_bold()} (⌘B)"
-				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-bold"
+				class="inline-flex min-h-11 min-w-11 items-center justify-center px-2 py-1 rounded md:min-h-9 md:min-w-9 hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-bold"
 			>
 				<span aria-hidden="true">B</span>
 				<span class="sr-only">{m.cms_editor_btn_bold()}</span>
@@ -257,7 +258,7 @@
 				type="button"
 				onclick={() => surround('*', '*', m.cms_editor_ph_italic())}
 				title="{m.cms_editor_btn_italic()} (⌘I)"
-				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring italic"
+				class="inline-flex min-h-11 min-w-11 items-center justify-center px-2 py-1 rounded md:min-h-9 md:min-w-9 hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring italic"
 			>
 				<span aria-hidden="true">I</span>
 				<span class="sr-only">{m.cms_editor_btn_italic()}</span>
@@ -267,7 +268,7 @@
 				type="button"
 				onclick={() => prefixLine('# ')}
 				title={m.cms_editor_btn_h1()}
-				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="inline-flex min-h-11 min-w-11 items-center justify-center px-2 py-1 rounded md:min-h-9 md:min-w-9 hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				<span aria-hidden="true">H1</span>
 				<span class="sr-only">{m.cms_editor_btn_h1()}</span>
@@ -276,7 +277,7 @@
 				type="button"
 				onclick={() => prefixLine('## ')}
 				title={m.cms_editor_btn_h2()}
-				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="inline-flex min-h-11 min-w-11 items-center justify-center px-2 py-1 rounded md:min-h-9 md:min-w-9 hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				<span aria-hidden="true">H2</span>
 				<span class="sr-only">{m.cms_editor_btn_h2()}</span>
@@ -286,7 +287,7 @@
 				type="button"
 				onclick={() => surround('[', '](https://)', m.cms_editor_ph_link())}
 				title="{m.cms_editor_btn_link()} (⌘K)"
-				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="inline-flex min-h-11 min-w-11 items-center justify-center px-2 py-1 rounded md:min-h-9 md:min-w-9 hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				<Link class="h-4 w-4" aria-hidden="true" />
 				<span class="sr-only">{m.cms_editor_btn_link()}</span>
@@ -295,7 +296,7 @@
 				type="button"
 				onclick={() => (pickerOpen = true)}
 				title={m.cms_editor_btn_image()}
-				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="inline-flex min-h-11 min-w-11 items-center justify-center px-2 py-1 rounded md:min-h-9 md:min-w-9 hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				<ImagePlus class="h-4 w-4" aria-hidden="true" />
 				<span class="sr-only">{m.cms_editor_btn_image()}</span>
@@ -305,25 +306,25 @@
 				type="button"
 				onclick={() => prefixLine('- ')}
 				title={m.cms_editor_btn_ul()}
-				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="inline-flex min-h-11 min-w-11 items-center justify-center px-2 py-1 rounded md:min-h-9 md:min-w-9 hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				<span aria-hidden="true">• list</span>
+				<List class="h-4 w-4" aria-hidden="true" />
 				<span class="sr-only">{m.cms_editor_btn_ul()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => prefixLine('1. ')}
 				title={m.cms_editor_btn_ol()}
-				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="inline-flex min-h-11 min-w-11 items-center justify-center px-2 py-1 rounded md:min-h-9 md:min-w-9 hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
-				<span aria-hidden="true">1. list</span>
+				<ListOrdered class="h-4 w-4" aria-hidden="true" />
 				<span class="sr-only">{m.cms_editor_btn_ol()}</span>
 			</button>
 			<button
 				type="button"
 				onclick={() => surround('`', '`', 'code')}
 				title={m.cms_editor_btn_code()}
-				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono"
+				class="inline-flex min-h-11 min-w-11 items-center justify-center px-2 py-1 rounded md:min-h-9 md:min-w-9 hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono"
 			>
 				<span aria-hidden="true">&lt;/&gt;</span>
 				<span class="sr-only">{m.cms_editor_btn_code()}</span>
@@ -332,7 +333,7 @@
 				type="button"
 				onclick={() => prefixLine('> ')}
 				title={m.cms_editor_btn_quote()}
-				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="inline-flex min-h-11 min-w-11 items-center justify-center px-2 py-1 rounded md:min-h-9 md:min-w-9 hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				<span aria-hidden="true">“ ”</span>
 				<span class="sr-only">{m.cms_editor_btn_quote()}</span>
@@ -344,14 +345,14 @@
 			<button
 				type="button"
 				onclick={() => (mode = 'write')}
-				class="min-h-9 px-2 py-1 {mode === 'write' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}"
+				class="min-h-11 min-w-11 px-2 py-1 md:min-h-9 md:min-w-0 {mode === 'write' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}"
 			>
 				{m.cms_editor_mode_write()}
 			</button>
 			<button
 				type="button"
 				onclick={() => (mode = 'split')}
-				class="min-h-9 px-2 py-1 border-x border-border {mode === 'split'
+				class="min-h-11 min-w-11 px-2 py-1 md:min-h-9 md:min-w-0 border-x border-border {mode === 'split'
 					? 'bg-primary text-primary-foreground'
 					: 'hover:bg-muted'}"
 			>
@@ -360,7 +361,7 @@
 			<button
 				type="button"
 				onclick={() => (mode = 'preview')}
-				class="min-h-9 px-2 py-1 {mode === 'preview'
+				class="min-h-11 min-w-11 px-2 py-1 md:min-h-9 md:min-w-0 {mode === 'preview'
 					? 'bg-primary text-primary-foreground'
 					: 'hover:bg-muted'}"
 			>
@@ -382,7 +383,7 @@
 				id={id ?? name}
 				aria-label={label}
 				onkeydown={onKeydown}
-				class="w-full px-3 py-2 bg-background text-sm font-mono resize-y focus:outline-none
+				class="type-control w-full px-3 py-2 bg-background font-mono resize-y focus:outline-none
 					{mode === 'split' ? 'border-r border-border' : ''}"
 			></textarea>
 		{/if}

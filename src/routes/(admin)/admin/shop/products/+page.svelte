@@ -21,6 +21,7 @@
 	} from '$lib/components/admin';
 	import { statusLabel } from '$lib/components/admin/status-map';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { formatMoney, formatNumber } from '$lib/i18n/format';
 	import type { PageData } from './$types';
@@ -243,7 +244,9 @@
 		{ key: 'status', header: m.cms_filter_status(), sortable: true, cell: statusCell },
 		{ key: 'inventory', header: m.shop_prod_col_inventory(), sortable: true, cell: inventoryCell },
 		{ key: 'price', header: m.shop_admin_price_from(), align: 'right', numeric: true, sortable: true, cell: priceCell },
-		{ key: 'type', header: m.shop_admin_product_type(), cell: typeCell, class: 'hidden xl:table-cell' },
+		// From 1440 up: at 1280 the wide page's 976px column has no room for it
+		// and the table ran 15px past the window (layout audit).
+		{ key: 'type', header: m.shop_admin_product_type(), cell: typeCell, class: 'hidden min-[90rem]:table-cell' },
 		{ key: 'languages', header: m.shop_prod_col_languages(), cell: languagesCell, class: 'hidden lg:table-cell' },
 		{ key: 'actions', header: m.shop_prod_col_actions(), align: 'right', cell: actionsCell, mobile: 'hidden' }
 	];
@@ -329,7 +332,7 @@
 {/snippet}
 
 <svelte:head>
-	<title>{m.shop_admin_products()} — {m.cms_app_name()}</title>
+	<title>{m.shop_admin_products()} — {adminBrand()}</title>
 </svelte:head>
 
 <Page

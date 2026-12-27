@@ -9,14 +9,34 @@ import { ADMIN_ROUTE_STRATEGIES } from "./route-strategies";
  * must resolve cookie-first on the client too.
  */
 describe("admin route strategies", () => {
-  it("make /admin and /admin/* cookie-first, never url", () => {
+  it("make /admin and /admin/* cookie-first (the admin's own cookie), never url", () => {
     const matches = ADMIN_ROUTE_STRATEGIES.map((r) => r.match);
     expect(matches).toContain("/admin");
     expect(matches).toContain("/admin/:path(.*)?");
     for (const r of ADMIN_ROUTE_STRATEGIES) {
-      expect(r.strategy[0]).toBe("cookie");
+      // `custom-adminCookie` reads KP_ADMIN_LOCALE. The built-in
+      // "cookie" strategy reads PARAGLIDE_LOCALE, which the storefront
+      // writes, so it must not be used here.
+      expect(r.strategy[0]).toBe("custom-adminCookie");
+      expect(r.strategy).not.toContain("cookie");
       expect(r.strategy).not.toContain("url");
     }
+  });
+
+  it("register the custom strategy, reading KP_ADMIN_LOCALE", () => {
+    const client = readFileSync(
+      new URL("./admin-locale-client.ts", import.meta.url),
+      "utf8",
+    );
+    expect(client).toMatch(/defineCustomClientStrategy\(ADMIN_COOKIE_STRATEGY/);
+    expect(client).toMatch(
+      /readCookie\(document\.cookie, ADMIN_LOCALE_COOKIE\)/,
+    );
+    const layout = readFileSync(
+      new URL("../../routes/(admin)/admin/+layout.svelte", import.meta.url),
+      "utf8",
+    );
+    expect(layout).toMatch(/import '\$lib\/i18n\/admin-locale-client';/);
   });
 
   it("are wired into the Paraglide Vite plugin", () => {

@@ -14,6 +14,9 @@
 	import type { StatusTone } from '$lib/components/admin';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatDateTime, formatMoney } from '$lib/i18n/format';
+	import { providerLabel } from '$lib/shop/provider-label';
 	import { parseUnappliedNote } from '$plugins/shop/unapplied-reason';
 
 	type PaymentRow = {
@@ -87,14 +90,6 @@
 		cod: m.shop_pay_method_cash,
 		other: m.shop_pay_method_other,
 	};
-	const PROVIDER_LABEL: Record<string, string> = {
-		beam: 'Beam',
-		stripe: 'Stripe',
-		manual: m.shop_pay_kind_manual(),
-		promptpay_direct: m.shop_method_promptpay_direct(),
-		external: m.shop_pay_kind_external(),
-		cod: m.shop_method_cod(),
-	};
 
 	const methodLabel = (method: string | null) =>
 		method ? (METHOD_LABEL[method]?.() ?? method) : m.shop_pay_method_unknown();
@@ -106,8 +101,10 @@
 		row.status === 'unapplied' && row.resolvedAt
 			? 'neutral'
 			: (STATUS_TONE[row.status] ?? 'neutral');
-	const when = (iso: string | null) =>
-		iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+	// Same formatter as the order header (admin locale, Gregorian year,
+	// Bangkok time), so one page never shows two calendars, and the
+	// server and the browser render the same text.
+	const when = (iso: string | null) => (iso ? formatDateTime(iso, getLocale()) : '');
 	const FINANCIAL_LABEL: Record<string, () => string> = {
 		pending: m.shop_status_pending,
 		paid: m.shop_status_paid,
@@ -115,7 +112,7 @@
 		cancelled: m.shop_status_cancelled,
 	};
 	const satang = (v: string | undefined) =>
-		v && /^\d+$/.test(v) ? formatSatang(Number(v) as Satang) : '?';
+		v && /^\d+$/.test(v) ? formatMoney(Number(v), getLocale()) : '?';
 	/**
 	 * Unapplied notes are stored as codes (unapplied-reason.ts) and worded
 	 * here, in the admin's language. Older rows hold English text: shown as is.
@@ -144,29 +141,29 @@
 </script>
 
 <Card title={m.shop_pay_title()} id="payments">
-	<div class="space-y-3 text-sm">
+	<div class="type-body space-y-3">
 
 	{#if unappliedSatang > 0}
 		<div
 			role="alert"
-			class="flex gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm"
+			class="type-body flex gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3"
 		>
 			<AlertTriangle class="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--admin-critical-text)]" aria-hidden="true" />
 			<div class="space-y-1">
 				<p class="font-medium text-[color:var(--admin-critical-text)]">
-					{m.shop_pay_refund_due_title({ amount: formatSatang(unappliedSatang as Satang) })}
+					{m.shop_pay_refund_due_title({ amount: formatSatang(unappliedSatang as Satang, 'th') })}
 				</p>
-				<p class="text-xs text-muted-foreground">{m.shop_pay_refund_due_body()}</p>
+				<p class="type-help text-muted-foreground">{m.shop_pay_refund_due_body()}</p>
 			</div>
 		</div>
 	{/if}
 
 	{#if error}
-		<p role="alert" class="text-xs text-[color:var(--admin-critical-text)]">{error}</p>
+		<p role="alert" class="type-caption text-[color:var(--admin-critical-text)]">{error}</p>
 	{/if}
 
 	{#if slipsWaiting > 0}
-		<p class="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+		<p class="type-caption rounded-md border border-border bg-muted/40 px-3 py-2">
 			{m.shop_slips_order_waiting({ count: slipsWaiting })}
 			<a
 				href={resolve('/(admin)/admin/shop/payments/slips')}
@@ -177,7 +174,7 @@
 	{/if}
 
 	{#if rows.length === 0}
-		<p class="text-xs text-muted-foreground">{m.shop_pay_empty()}</p>
+		<p class="type-help text-muted-foreground">{m.shop_pay_empty()}</p>
 	{:else}
 		<ul class="divide-y divide-border">
 			{#each rows as row (row.id)}
@@ -185,11 +182,11 @@
 					<div class="flex flex-wrap items-start justify-between gap-2">
 						<div class="min-w-0 space-y-0.5">
 							<div class="flex flex-wrap items-center gap-2">
-								<span class="font-medium">{PROVIDER_LABEL[row.provider] ?? row.provider}</span>
-								<span class="text-xs text-muted-foreground">· {methodLabel(row.method)}</span>
+								<span class="font-medium">{providerLabel(row.provider)}</span>
+								<span class="type-help text-muted-foreground">· {methodLabel(row.method)}</span>
 								<StatusBadge status={row.status} label={statusLabel(row)} tone={statusTone(row)} />
 							</div>
-							<div class="text-xs text-muted-foreground">
+							<div class="type-help text-muted-foreground">
 								{when(row.processedAt ?? row.createdAt)}
 								{#if row.kind === 'charge' && (row.providerChargeId ?? row.providerRef)}
 									·
@@ -199,17 +196,17 @@
 								{/if}
 							</div>
 							{#if row.kind !== 'charge' && row.reference}
-								<div class="text-xs text-muted-foreground">
+								<div class="type-help text-muted-foreground">
 									{m.shop_pay_ref({ ref: row.reference })}
 								</div>
 							{/if}
 							{#if row.note && row.status === 'unapplied'}
-								<div class="text-xs text-[color:var(--admin-critical-text)]">{unappliedText(row.note)}</div>
+								<div class="type-caption text-[color:var(--admin-critical-text)]">{unappliedText(row.note)}</div>
 							{:else if row.note && row.kind === 'manual'}
-								<div class="text-xs text-muted-foreground">{row.note}</div>
+								<div class="type-help text-muted-foreground">{row.note}</div>
 							{/if}
 							{#if row.resolvedAt && row.resolutionNote}
-								<div class="text-xs text-muted-foreground">
+								<div class="type-help text-muted-foreground">
 									{m.shop_pay_resolved_by({ note: row.resolutionNote })}
 								</div>
 							{/if}
@@ -221,7 +218,7 @@
 									? 'font-medium text-[color:var(--admin-critical-text)]'
 									: 'text-muted-foreground'}"
 						>
-							{formatSatang(row.amountSatang as Satang)}
+							{formatSatang(row.amountSatang as Satang, 'th')}
 						</span>
 					</div>
 					{#if row.status === 'unapplied' && !row.resolvedAt}
@@ -233,7 +230,7 @@
 						>
 							<input type="hidden" name="txId" value={row.id} />
 							<div class="flex-1 space-y-1">
-								<Label for="resolve-{row.id}" class="text-xs">
+								<Label for="resolve-{row.id}" class="type-label ">
 									{m.shop_pay_resolve_note_label()}
 								</Label>
 								<Input
@@ -256,9 +253,9 @@
 
 	{@render children?.()}
 
-	<details class="text-xs">
+	<details class="type-caption">
 		<summary
-			class="cursor-pointer rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			class="cursor-pointer rounded-sm py-3.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:py-0"
 		>
 			{m.shop_pay_events_title({ count: String(events.length) })}
 		</summary>
@@ -273,7 +270,7 @@
 						{#if ev.eventType}<span class="font-mono">{ev.eventType}</span>{/if}
 						<span class="font-medium text-foreground">{ev.outcome}</span>
 						{#if ev.amountSatang != null}
-							<span class="tabular-nums">{formatSatang(ev.amountSatang as Satang)}</span>
+							<span class="tabular-nums">{formatSatang(ev.amountSatang as Satang, 'th')}</span>
 						{/if}
 						{#if ev.detail}<span class="break-all">{ev.detail}</span>{/if}
 					</li>

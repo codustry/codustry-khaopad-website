@@ -147,10 +147,11 @@
 										<span class="text-xs mt-1">{media.mimeType}</span>
 									</div>
 								{/if}
+								<!-- Always shown on touch screens, which have no hover. -->
 								<span
-									class="absolute inset-x-0 bottom-0 bg-black/60 text-white text-xs px-1 py-0.5 truncate opacity-0 group-hover:opacity-100"
+									class="type-caption absolute inset-x-0 bottom-0 truncate bg-black/60 px-1 py-0.5 text-white md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100"
 								>
-									{media.filename}
+									{media.altText || media.filename}
 								</span>
 							</button>
 						{/each}

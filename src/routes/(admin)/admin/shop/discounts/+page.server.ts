@@ -24,6 +24,11 @@ import { nanoid } from "nanoid";
 import { upsertPromotion } from "$lib/server/admin-api/discounts";
 import { AdminApiError } from "$lib/server/admin-api/errors";
 import { buildPromotionBody } from "$lib/server/shop/promotion-form";
+import {
+  promotionTitle,
+  promotionValue,
+  wallClockToIso,
+} from "$lib/server/shop/promotion-form";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, platform }) => {
@@ -47,42 +52,52 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
     .all();
   const countByDiscount = new Map(counts.map((c) => [c.discountId, c.total]));
 
+  const locale = locals.locale ?? "en";
   const collections =
     (
       await env.DB.prepare(
-        `SELECT c.slug, COALESCE(l.title, c.slug) AS title FROM shop_collections c
+        `SELECT c.slug, COALESCE(own.title, l.title, c.slug) AS title FROM shop_collections c
+       LEFT JOIN shop_collection_localizations own ON own.collection_id = c.id AND own.locale = ?1
        LEFT JOIN shop_collection_localizations l ON l.collection_id = c.id AND l.locale = 'en'
        WHERE c.status = 'active' ORDER BY title`,
-      ).all<{ slug: string; title: string }>()
+      )
+        .bind(locale)
+        .all<{ slug: string; title: string }>()
     ).results ?? [];
 
   return {
     collections,
-    codes: codes.map((c) => ({
-      id: c.id,
-      code: c.code,
-      method: c.method,
-      kind: c.kind,
-      // Promotions v2 (engine_version 2): its own type and title, who
-      // manages it, and whether it's paused on this site only.
-      engineVersion: c.engineVersion,
-      type: c.type,
-      title: c.title,
-      source: c.source,
-      status: c.status,
-      pausedLocally: Boolean(c.pausedLocally),
-      codeSetKind: c.codeSetKind,
-      valueSatang: c.valueSatang,
-      valuePercent: c.valuePercent,
-      maxRedemptions: c.maxRedemptions,
-      maxPerCustomer: c.maxPerCustomer,
-      minOrderSatang: c.minOrderSatang,
-      startsAt: c.startsAt,
-      endsAt: c.endsAt,
-      active: c.active,
-      description: c.description,
-      redemptions: countByDiscount.get(c.id) ?? 0,
-    })),
+    codes: codes.map((c) => {
+      const v2 = c.engineVersion === 2 ? promotionValue(c.valueJson) : null;
+      return {
+        id: c.id,
+        code: c.code,
+        method: c.method,
+        kind: c.kind,
+        // Promotions v2 (engine_version 2): its own type and title, who
+        // manages it, and whether it's paused on this site only.
+        engineVersion: c.engineVersion,
+        type: c.type,
+        // Promotions carry per-locale titles; show the admin's own.
+        title: promotionTitle(c.title, c.titleLocalizationsJson, locale),
+        source: c.source,
+        status: c.status,
+        pausedLocally: Boolean(c.pausedLocally),
+        codeSetKind: c.codeSetKind,
+        // v2 keeps its value in value_json; surface a plain percent or
+        // baht figure so the list can show it like a v1 code.
+        valueSatang: v2 ? v2.satang : c.valueSatang,
+        valuePercent: v2 ? v2.percent : c.valuePercent,
+        maxRedemptions: c.maxRedemptions,
+        maxPerCustomer: c.maxPerCustomer,
+        minOrderSatang: c.minOrderSatang,
+        startsAt: c.startsAt,
+        endsAt: c.endsAt,
+        active: c.active,
+        description: c.description,
+        redemptions: countByDiscount.get(c.id) ?? 0,
+      };
+    }),
   };
 };
 
@@ -113,7 +128,7 @@ export const actions: Actions = {
         type: built.body.type,
         method: built.body.method,
       });
-      throw redirect(303, `/admin/shop/discounts/${id}`);
+      throw redirect(303, `/admin/shop/discounts/${id}?created=1`);
     } catch (err) {
       if (err instanceof AdminApiError) {
         const details = err.details as {
@@ -157,6 +172,16 @@ export const actions: Actions = {
     );
     const minOrderBaht = String(fd.get("min_order_baht") ?? "").trim();
     const description = String(fd.get("description") ?? "").trim() || null;
+    const startsRaw = String(fd.get("starts_at") ?? "").trim();
+    const endsRaw = String(fd.get("ends_at") ?? "").trim();
+    const startsAt = startsRaw ? wallClockToIso(startsRaw) : null;
+    const endsAt = endsRaw ? wallClockToIso(endsRaw) : null;
+    if ((startsRaw && !startsAt) || (endsRaw && !endsAt)) {
+      return fail(400, { error: "Enter a valid date and time" });
+    }
+    if (startsAt && endsAt && endsAt <= startsAt) {
+      return fail(400, { error: "The end must be after the start" });
+    }
 
     if (!["code", "automatic"].includes(method)) {
       return fail(400, { error: "Invalid discount method" });
@@ -212,6 +237,8 @@ export const actions: Actions = {
             ? maxPerCustomer
             : null,
         minOrderSatang,
+        startsAt,
+        endsAt,
         description,
         createdBy: locals.user.id,
       });
@@ -219,12 +246,10 @@ export const actions: Actions = {
         code,
         method,
       });
+      // The page words the confirmation in the admin's language.
       return {
         success: true,
-        message:
-          method === "automatic"
-            ? "Created automatic discount"
-            : `Created code ${code.toUpperCase()}`,
+        created: method === "automatic" ? "" : code.toUpperCase(),
       };
     } catch (err) {
       return fail(400, {

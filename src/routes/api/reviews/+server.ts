@@ -29,12 +29,15 @@ import { logAudit } from "$lib/server/audit";
 import { ShopService } from "$plugins/shop/service";
 import { ReviewService, validateReviewPayload } from "$plugins/reviews/service";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const POST: RequestHandler = async ({
+  locals,
   request,
   platform,
   getClientAddress,
 }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
 

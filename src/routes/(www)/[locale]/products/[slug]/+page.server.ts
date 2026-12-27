@@ -29,6 +29,7 @@ import { buildProductJsonLd } from "$plugins/shop/jsonld";
 import { storefrontGallery } from "$lib/shop/gallery";
 import { ReviewService } from "$plugins/reviews/service";
 import type { PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const load: PageServerLoad = async ({
   params,
@@ -36,6 +37,7 @@ export const load: PageServerLoad = async ({
   platform,
   locals,
 }) => {
+  await requireShopEnabled(locals);
   const locale = toLocale(params.locale);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
@@ -218,6 +220,10 @@ export const load: PageServerLoad = async ({
         // here. See hydrateProduct in service.ts.
         available: v.inventory?.available ?? 0,
         onHand: v.inventory?.onHand ?? 0,
+        // v5.1 SF-08: pre-order / made-to-order variants stay buyable at
+        // zero stock, so the page says "pre-order", not "sold out".
+        sellsWithoutStock:
+          !v.bundleComponents && Boolean(v.inventory?.sellsWithoutStock),
         // #165 — bundle contents for the product page. Null for an
         // ordinary variant. Component stock is reduced to a boolean
         // in-stock flag: shoppers need to know WHICH item is holding

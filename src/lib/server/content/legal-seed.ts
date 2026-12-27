@@ -83,6 +83,7 @@ A cookie is a small text file stored on your device by your browser. We use them
 | --------------------- | ------------------------------------------------------------- | -------- |
 | \`better-auth.session\` | Authentication session — keeps you signed in after login    | 30 days  |
 | \`PARAGLIDE_LOCALE\`    | Remembers your language choice                               | 1 year   |
+| \`KP_ADMIN_LOCALE\`     | Remembers the admin language of staff accounts (\`/admin\` only) | 1 year   |
 | \`khaopad_consent\`     | Stores your decision in the cookie banner                    | 1 year   |
 
 ## Analytics cookies (off until you accept)

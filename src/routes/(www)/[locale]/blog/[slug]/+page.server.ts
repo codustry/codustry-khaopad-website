@@ -14,6 +14,7 @@ import { trackView, trackVisitorSource } from "$lib/server/analytics";
 import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
 import { commentsAllowedForArticle } from "$lib/server/comments";
 import type { Locale } from "$lib/server/content/types";
+import { isShopEnabled, requestSettings } from "$lib/server/plugins/enabled";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -66,6 +67,11 @@ export const load: PageServerLoad = async ({
   // before markdown → HTML. Batch-hydrates all embedded slugs in one
   // D1 pass, then replaces every embed with an <a> card. Products
   // that don't resolve (deleted, archived) get a comment marker.
+  //
+  // Shop plugin off: no product cards and no related products. Embeds
+  // resolve against an empty map, so they drop out as comment markers
+  // rather than linking to product pages that 404.
+  const shopOn = await isShopEnabled(locals);
   let expandedWithEmbeds = expanded;
   if (platform?.env?.DB) {
     const {
@@ -75,7 +81,9 @@ export const load: PageServerLoad = async ({
     } = await import("$plugins/shop/federation");
     const slugs = extractEmbeds(expanded);
     if (slugs.length > 0) {
-      const productsBySlug = await hydrateProductEmbeds(platform.env.DB, slugs);
+      const productsBySlug = shopOn
+        ? await hydrateProductEmbeds(platform.env.DB, slugs)
+        : new Map();
       expandedWithEmbeds = replaceEmbedsWithPlaceholders(
         expanded,
         productsBySlug,
@@ -92,13 +100,13 @@ export const load: PageServerLoad = async ({
   let relatedProducts: Awaited<
     ReturnType<typeof import("$plugins/shop/federation").listRefsForArticle>
   > = [];
-  if (platform?.env?.DB) {
+  if (shopOn && platform?.env?.DB) {
     const { listRefsForArticle } = await import("$plugins/shop/federation");
     relatedProducts = await listRefsForArticle(platform.env.DB, article.id);
   }
 
   // SEO surface for the public article page.
-  const settings = await locals.content.getSettings().catch(() => null);
+  const settings = await requestSettings(locals);
   const origin = resolveOrigin(url, platform?.env?.PUBLIC_SITE_URL);
   const canonical = canonicalUrl(origin, `/${locale}/blog/${article.slug}`);
   const alternates: Partial<Record<Locale, string>> = {};

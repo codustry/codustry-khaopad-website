@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { ArrowRight, Crown } from '@lucide/svelte';
 
@@ -10,7 +11,7 @@
 </script>
 
 <svelte:head>
-	<title>{m.cms_sign_up()} — {m.cms_app_name()}</title>
+	<title>{m.cms_sign_up()} — {adminBrand()}</title>
 </svelte:head>
 
 <div class="grid min-h-screen lg:grid-cols-2">
@@ -33,13 +34,13 @@
 			>
 				ข
 			</span>
-			<span class="text-base font-semibold tracking-tight">Codustry</span>
+			<span class="text-base font-semibold tracking-tight">{adminBrand()}</span>
 		</a>
 
 		<div class="relative max-w-md space-y-5">
 			<div class="inline-flex items-center gap-2 rounded-full border border-border bg-background/60 px-3 py-1 text-xs font-medium backdrop-blur">
 				<Crown class="h-3.5 w-3.5 text-primary" />
-				<span class="text-muted-foreground">First admin</span>
+				<span class="text-muted-foreground">{m.admin_auth_first_admin()}</span>
 			</div>
 			<h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">
 				{m.cms_sign_up_description()}
@@ -50,7 +51,7 @@
 		</div>
 
 		<p class="relative text-xs text-muted-foreground">
-			© {new Date().getFullYear()} Codustry. Built on Khao Pad (MIT).
+			{m.admin_auth_footer({ year: new Date().getFullYear(), brand: adminBrand() })}
 		</p>
 	</aside>
 
@@ -63,7 +64,7 @@
 				>
 					ข
 				</span>
-				<span class="text-base font-semibold tracking-tight">Codustry</span>
+				<span class="text-base font-semibold tracking-tight">{adminBrand()}</span>
 			</div>
 
 			<div class="mb-6">
@@ -103,7 +104,7 @@
 						type="email"
 						required
 						autocomplete="email"
-						placeholder="admin@example.com"
+						placeholder={m.admin_ph_admin_email()}
 					/>
 				</div>
 
@@ -117,7 +118,7 @@
 						minlength={8}
 						autocomplete="new-password"
 					/>
-					<p class="text-xs text-muted-foreground">Minimum 8 characters.</p>
+					<p class="text-xs text-muted-foreground">{m.admin_auth_password_min()}</p>
 				</div>
 
 				<Button type="submit" disabled={loading} class="w-full">

@@ -15,6 +15,7 @@
 	import { statusLabel } from '$lib/components/admin/status-map';
 	import { Button } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { formatAdminDate, formatMoney } from '$lib/i18n/format';
 	import type { PageData } from './$types';
@@ -215,7 +216,7 @@
 {/snippet}
 
 <svelte:head>
-	<title>{m.shop_admin_orders()} — {m.cms_app_name()}</title>
+	<title>{m.shop_admin_orders()} — {adminBrand()}</title>
 </svelte:head>
 
 <Page title={m.shop_admin_orders()} width="wide">

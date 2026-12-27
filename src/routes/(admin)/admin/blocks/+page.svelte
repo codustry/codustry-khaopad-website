@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { slugify } from '$lib/utils';
 	import { Button } from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { Blocks } from '@lucide/svelte';
+	import { confirmSubmit, Page } from '$lib/components/admin';
 	import type { ContentBlockRecord } from '$lib/server/content/types';
 
 	// Workaround: paraglide-generated `cms_blocks_help` is typed as
@@ -49,17 +49,17 @@
 </script>
 
 <svelte:head>
-	<title>{m.cms_blocks()} — {m.cms_app_name()}</title>
+	<title>{m.cms_blocks()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell>
-	<PageHeader title={m.cms_blocks()} description={blocksHelp()} icon={Blocks}>
-		{#snippet actions()}
-			<Button type="button" onclick={startCreate}>{m.cms_blocks_new()}</Button>
-		{/snippet}
-	</PageHeader>
+<Page
+	width="wide"
+	title={m.cms_blocks()}
+	description={blocksHelp()}
+	primaryAction={{ label: m.cms_blocks_new(), onSelect: startCreate }}
+>
 
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if form?.error}
 			<div role="alert" class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
 				{form.error}
@@ -164,13 +164,7 @@
 									<form
 										method="POST"
 										action="?/delete"
-										use:enhance={({ cancel }) => {
-											if (!confirm(m.cms_delete_confirm())) {
-												cancel();
-												return;
-											}
-											return async ({ update }) => update();
-										}}
+										use:enhance={confirmSubmit({ title: m.admin_delete_named_confirm({ name: block.label }), body: m.admin_delete_cannot_undo(), confirmLabel: m.cms_delete(), tone: 'critical' })}
 									>
 										<input type="hidden" name="id" value={block.id} />
 										<Button type="submit" variant="destructive" size="sm">
@@ -241,4 +235,4 @@
 			</div>
 		{/if}
 	</div>
-</PageShell>
+</Page>

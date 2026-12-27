@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
-	import { Database, Plus, Layers, Box } from '@lucide/svelte';
+	import { Plus, Layers, Box } from '@lucide/svelte';
 	import { Badge, Button, Input, Label } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
-	import { PageShell, PageHeader, DataTable } from '$lib/components/admin';
+	import { adminBrand } from '$lib/components/admin/admin-title';
+	import { Page, DataTable } from '$lib/components/admin';
 	import type { Column } from '$lib/components/admin';
 	import type { PageData, ActionData } from './$types';
 
@@ -114,15 +115,14 @@
 {/snippet}
 
 <svelte:head>
-	<title>{m.admin_nav_content_types()} — {m.cms_app_name()}</title>
+	<title>{m.admin_nav_content_types()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader
-		title={m.admin_nav_content_types()}
-		description={m.admin_content_help()}
-		icon={Database}
-	/>
+<Page
+	width="wide"
+	title={m.admin_nav_content_types()}
+	description={m.admin_content_help()}
+>
 
 	{#if form?.error}
 		<div role="alert"
@@ -140,7 +140,7 @@
 	{/if}
 
 	{#if data.canManageTypes}
-	<section class="mb-6 space-y-4 rounded-lg border border-border p-4">
+	<section class="mb-[var(--admin-space-section)] space-y-4 rounded-lg border border-border p-4">
 		<h2
 			class="text-sm font-semibold uppercase tracking-wider text-muted-foreground"
 		>
@@ -257,4 +257,4 @@
 			{/snippet}
 		</DataTable>
 	</section>
-</PageShell>
+</Page>

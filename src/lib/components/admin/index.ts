@@ -26,6 +26,7 @@ export { default as ConfirmDialog } from "./ConfirmDialog.svelte";
 export { default as Chip } from "./Chip.svelte";
 export { default as Banner } from "./Banner.svelte";
 export { default as Field } from "./Field.svelte";
+export { default as FormField } from "./Field.svelte";
 export { default as Select } from "./Select.svelte";
 export { default as IndexTable } from "./IndexTable.svelte";
 export { default as LocaleTabs } from "./LocaleTabs.svelte";
@@ -35,6 +36,18 @@ export { default as SkeletonRows } from "./SkeletonRows.svelte";
 export { default as Thumbnail } from "./Thumbnail.svelte";
 export { default as FilterChips } from "./FilterChips.svelte";
 export { default as ChipInput } from "./ChipInput.svelte";
+export { default as CheckboxRow } from "./CheckboxRow.svelte";
+// Admin kit additions (the full kit barrel is ./kit).
+export { default as Stack } from "./kit/Stack.svelte";
+export { default as Inline } from "./kit/Inline.svelte";
+export { default as Toolbar } from "./kit/Toolbar.svelte";
+export { default as TextInput } from "./kit/TextInput.svelte";
+export { default as Textarea } from "./kit/Textarea.svelte";
+export { default as SwitchRow } from "./kit/SwitchRow.svelte";
+export { default as DescriptionList } from "./kit/DescriptionList.svelte";
+export { default as List } from "./kit/List.svelte";
+export { default as ListRow } from "./kit/ListRow.svelte";
+export { default as LinkAction } from "./kit/LinkAction.svelte";
 export type { Filter, FilterOption } from "./TableToolbar.svelte";
 export type { IndexView, SavedIndexView } from "./IndexTable.svelte";
 export type { LocaleTab, LocaleTabState } from "./LocaleTabs.svelte";
@@ -56,7 +69,11 @@ export type { PickerItem } from "./resource-picker";
 // from ever forming.
 
 export { DirtyState, guardUnsavedChanges } from "./dirty-state.svelte";
-export { confirmAction, type ConfirmOptions } from "./confirm.svelte";
+export {
+  confirmAction,
+  confirmSubmit,
+  type ConfirmOptions,
+} from "./confirm.svelte";
 export {
   toast,
   enhanceWithToast,

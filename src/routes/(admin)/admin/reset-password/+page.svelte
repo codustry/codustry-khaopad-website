@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { ArrowLeft, CheckCircle2 } from '@lucide/svelte';
 	import type { PageData } from './$types';
@@ -40,7 +41,7 @@
 </script>
 
 <svelte:head>
-	<title>{m.cms_reset_password_title()} — {m.cms_app_name()}</title>
+	<title>{m.cms_reset_password_title()} — {adminBrand()}</title>
 </svelte:head>
 
 <div class="flex min-h-screen flex-col justify-center px-6 py-12 sm:px-12">
@@ -51,7 +52,7 @@
 			>
 				ข
 			</span>
-			<span class="text-base font-semibold tracking-tight">Khao Pad</span>
+			<span class="text-base font-semibold tracking-tight">{adminBrand()}</span>
 		</div>
 
 		{#if form?.ok}

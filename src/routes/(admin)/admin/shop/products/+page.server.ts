@@ -77,8 +77,8 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
   const { sort, dir } = parseSort(url, SORTABLE);
 
   const [all, collections, savedViews] = await Promise.all([
-    loadProductIndex(db),
-    listCollectionOptions(db),
+    loadProductIndex(db, locals.locale ?? "en"),
+    listCollectionOptions(db, locals.locale ?? "en"),
     listSavedViews(env.DB, locals.user.id, "products"),
   ]);
 

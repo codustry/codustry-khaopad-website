@@ -15,15 +15,16 @@
 				ghost: 'hover:bg-accent hover:text-accent-foreground',
 				link: 'text-primary underline-offset-4 hover:underline',
 			},
-			// Mobile-first sizing: 44px tall on touch, denser on desktop (sm:+).
-			// 44px is the Apple/Google minimum tap target; the previous 36px
-			// (h-9) missed it on every primary action, and icon buttons at
-			// 36x36 were the hardest to hit accurately.
+			// Mobile-first sizing: at least 44×44 on phones (below md, 768px),
+			// denser on desktop. 44px is the Apple/Google minimum tap target;
+			// `sm` used to stay 36px on phones and narrow labels ("ลบ") left
+			// buttons 26px wide. min-w-11 keeps a one-word button tappable.
+			// scripts/admin-touch-audit.mjs measures this in CI.
 			size: {
-				default: 'h-11 px-4 py-2 sm:h-9',
-				sm: 'h-9 rounded-md px-3 text-xs sm:h-8',
-				lg: 'h-12 rounded-md px-6 sm:h-10',
-				icon: 'h-11 w-11 sm:h-9 sm:w-9',
+				default: 'h-11 min-w-11 px-4 py-2 md:h-9 md:min-w-0',
+				sm: 'h-11 min-w-11 rounded-md px-3 text-sm md:h-8 md:min-w-0 md:text-xs',
+				lg: 'h-12 min-w-11 rounded-md px-6 md:h-10 md:min-w-0',
+				icon: 'h-11 w-11 md:h-9 md:w-9',
 			},
 		},
 		defaultVariants: { variant: 'default', size: 'default' },
@@ -60,6 +61,7 @@
 {#if href}
 	<a
 		{href}
+		data-slot="button"
 		class={cn(buttonVariants({ variant, size }), className)}
 		{...rest as HTMLAnchorAttributes}
 	>
@@ -67,6 +69,7 @@
 	</a>
 {:else}
 	<button
+		data-slot="button"
 		class={cn(buttonVariants({ variant, size }), className)}
 		{...rest as HTMLButtonAttributes}
 	>

@@ -86,7 +86,7 @@
 		<p class="text-[13px] leading-[18px] text-muted-foreground">{help}</p>
 	{/if}
 	<details class="text-[13px]">
-		<summary class="cursor-pointer text-muted-foreground hover:text-foreground">
+		<summary class="flex min-h-11 cursor-pointer items-center text-muted-foreground hover:text-foreground md:min-h-0">
 			{m.admin_media_field_id()}
 		</summary>
 		<input
@@ -96,7 +96,7 @@
 				filename = null;
 				broken = false;
 			}}
-			placeholder="media-id"
+			placeholder={m.admin_reg_media_id()}
 			aria-label={`${label}: ${m.admin_media_field_id()}`}
 			class="mt-2 w-full rounded-md border border-input bg-card px-3 py-2 font-mono text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
 		/>

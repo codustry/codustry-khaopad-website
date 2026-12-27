@@ -18,6 +18,7 @@ import { readCartSession } from "$plugins/shop/cart-cookie";
 import { requireSameOrigin } from "$lib/server/http/same-origin";
 import { quoteCart } from "$lib/server/shop/storefront-pricing";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 const str = (v: unknown, max: number): string | null =>
   typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
@@ -29,6 +30,7 @@ export const POST: RequestHandler = async ({
   locals,
   url,
 }) => {
+  await requireShopEnabled(locals);
   const originGuard = requireSameOrigin(request, url);
   if (originGuard) return originGuard;
   const env = platform?.env;

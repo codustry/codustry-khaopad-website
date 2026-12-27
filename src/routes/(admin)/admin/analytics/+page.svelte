@@ -13,9 +13,9 @@
 	 * dependency for it.
 	 */
 	import * as m from '$lib/paraglide/messages';
-	import { TrendingUp } from '@lucide/svelte';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui';
-	import { PageShell, PageHeader, DataTable, type Column } from '$lib/components/admin';
+	import { Page, DataTable, type Column } from '$lib/components/admin';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -107,15 +107,14 @@
 {/snippet}
 
 <svelte:head>
-	<title>{m.cms_analytics_title()} — {m.cms_app_name()}</title>
+	<title>{m.cms_analytics_title()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader
-		title={m.cms_analytics_title()}
-		description={m.cms_analytics_desc()}
-		icon={TrendingUp}
-	/>
+<Page
+	width="wide"
+	title={m.cms_analytics_title()}
+	description={m.cms_analytics_desc()}
+>
 
 	{#if !hasData}
 		<Card>
@@ -233,4 +232,4 @@
 			</p>
 		</div>
 	{/if}
-</PageShell>
+</Page>

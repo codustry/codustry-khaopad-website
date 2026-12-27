@@ -77,6 +77,12 @@ export type SiteHeaderProps = {
   logoMediaId: string | null;
   primaryNav: readonly ChromeNavItem[];
   hasCareers: boolean;
+  /**
+   * v5.1: false while the optional shop plugin is switched off. A header
+   * should then render no Shop link, cart or account icon: those routes
+   * 404 on a site without a shop. Optional; absent means true.
+   */
+  hasShop?: boolean;
   cartItemCount: number;
   /** Locale-swapped version of the current URL, query string preserved. */
   alternateHref: string;
@@ -85,6 +91,8 @@ export type SiteHeaderProps = {
 export type SiteFooterProps = {
   locale: string;
   footerNav: readonly ChromeNavItem[];
+  /** The site's name for the copyright line (v5.1, optional). */
+  siteName?: string;
 };
 
 /**
@@ -106,6 +114,11 @@ export type HomePageProps = {
      * `null` when it threw. Typed `unknown` — a deployment narrows it.
      */
     deployment?: unknown;
+    /**
+     * v5.1: collections, newest products and latest articles for the
+     * default home (see `$lib/server/home-featured`). Optional.
+     */
+    featured?: import("$lib/server/home-featured").HomeFeatured;
     /** The load may return more (seo etc.); a home component ignores extras. */
     [key: string]: unknown;
   };

@@ -58,7 +58,7 @@ BETTER_AUTH_SECRET=dev-local-only-not-a-real-secret
 
 ## CI deploy pipeline
 
-`.github/workflows/deploy.yml` runs four sequential jobs: **gate → resolve-env → deploy → smoke-test**.
+`.github/workflows/deploy.yml` runs four sequential jobs: **gate → resolve-env → deploy → smoke-test**. A small **Pick runner** job before the gate decides where the gate runs (see [Self-hosted runner](#self-hosted-runner-optional)).
 
 | Trigger                      | Target env   | Notes                                      |
 | ---------------------------- | ------------ | ------------------------------------------ |
@@ -68,12 +68,12 @@ BETTER_AUTH_SECRET=dev-local-only-not-a-real-secret
 
 **Jobs:**
 
-1. **gate** — install, Paraglide compile, `svelte-check`, `eslint`, `prettier`, `vite build`. If any fail, nothing deploys. Same checks as `ci.yml` so PRs and deploys never disagree.
+1. **gate** — install, Paraglide compile, `svelte-check`, `eslint`, `prettier`, `vite build`, then uploads `.svelte-kit` as the `worker-build` artifact. If any fail, nothing deploys. Same checks as `ci.yml` so PRs and deploys never disagree.
 2. **resolve-env** — emits `environment` (`staging` / `production`) and `public_url` (from repo Variables) as step outputs.
-3. **deploy** — attaches to a GitHub Environment (same name), applies pending D1 migrations via `wrangler d1 migrations apply --env <target>`, then `wrangler deploy --env <target>`. Add required-reviewer protection on the `production` environment in repo Settings → Environments to gate prod behind an approval.
+3. **deploy** — attaches to a GitHub Environment (same name), downloads the gate's `worker-build` artifact (it does not build again), applies pending D1 migrations via `wrangler d1 migrations apply --env <target>`, then `wrangler deploy --env <target>`. Add required-reviewer protection on the `production` environment in repo Settings → Environments to gate prod behind an approval.
 4. **smoke-test** — curls the public URL up to 6× with 10s backoff. `2xx`, `3xx`, and `503` all count as "Worker responded" (503 = Khao Pad's config-guard page, which still means the Worker itself is live). `000`/`5xx-other` fails the run. It then checks out the repo and runs `scripts/head-guard.mjs` against the same URL; the job's result is the guard's exit code.
 
-**Hardening.** Both workflows set `permissions: contents: read` and pin every action to a full commit SHA (with the version in a comment; `.github/dependabot.yml` keeps them current). `CLOUDFLARE_API_TOKEN` is passed only to the wrangler steps of the deploy job, and that job installs with `pnpm install --ignore-scripts`, so no dependency lifecycle script runs in a job that later holds the token.
+**Hardening.** Both workflows set `permissions: contents: read` and pin every action to a full commit SHA (with the version in a comment; `.github/dependabot.yml` keeps them current). `CLOUDFLARE_API_TOKEN` is passed only to the wrangler steps of the deploy job. That job installs with `pnpm install --ignore-scripts` and ships the gate's build instead of building, so neither a dependency lifecycle script nor build code (Vite plugins, the Svelte compiler) runs in a job that holds the token. The deploy job always runs on a GitHub-hosted runner.
 
 ### Pre-reqs
 
@@ -88,6 +88,55 @@ BETTER_AUTH_SECRET=dev-local-only-not-a-real-secret
 - `PRODUCTION_PUBLIC_URL` (e.g. `https://www.example.com`)
 
 Without these, smoke-test emits a warning and exits 0 (so the pipeline still goes green on fresh forks before DNS is wired).
+
+### Self-hosted runner (optional)
+
+By default every job runs on GitHub-hosted `ubuntu-latest`. A private site repository can move its heavy jobs to its own self-hosted runner, for example a Mac on the team's network:
+
+| Job                                                         | Runner                            |
+| ----------------------------------------------------------- | --------------------------------- |
+| `ci.yml` → check                                            | picked                            |
+| `deploy.yml` → gate                                         | picked                            |
+| `khaopad-update.yml` → verify                               | picked                            |
+| deploy, merge-update, push, staging (hold secrets)          | always GitHub-hosted              |
+| Pick runner, resolve-ref, resolve-env, smoke-test, validate | always GitHub-hosted (small jobs) |
+
+"Picked" means the result of `.github/workflows/pick-runner.yml`, which reads:
+
+- **Variable `CI_RUNS_ON`** (repo or org → Settings → Secrets and variables → Actions → Variables): the `runs-on` labels as JSON, e.g. `["self-hosted","mac"]`. Unset means GitHub-hosted. A repo variable overrides an org one.
+- **Secret `RUNNER_STATUS_TOKEN`** (optional, repo or org): a fine-grained personal access token whose resource owner is the organization, with **Organization permissions → Self-hosted runners: Read-only** (for runners registered on one repo instead: **Repository permissions → Administration: Read-only** on that repo). The built-in `GITHUB_TOKEN` cannot list runners. With it, Pick runner checks that a runner with all of those labels is online and falls back to `ubuntu-latest` if none is. Without it, jobs go to the labels unchecked and wait if the runner is off. If the token expires, Pick runner warns and uses GitHub-hosted. It is only passed to the Pick runner job.
+
+Pick runner always chooses `ubuntu-latest`, whatever `CI_RUNS_ON` says, when the repository is **public** or the run is a **pull request from a fork**. Anyone can open a pull request on a public repository, and code on a self-hosted runner can leave things behind for later jobs.
+
+What changes on a self-hosted runner, and how the workflows handle it:
+
+- The machine and its workspace persist between jobs, and between repositories that share the runner. A dependency install script could leave a file, a modified tool or a background process behind. So no job that holds `CLOUDFLARE_API_TOKEN`, `RUNNER_STATUS_TOKEN` or a write-scoped `GITHUB_TOKEN` runs there: they stay on fresh GitHub-hosted VMs.
+- Picked jobs check out with `persist-credentials: false` (no token left in `.git/config`), have no secrets in their environment, and finish with `git clean -ffdx`, which removes `node_modules` and build output. `actions/checkout` cleans the workspace again at the start of the next job.
+- The self-hosted runner builds the code that the deploy job ships. Treat it as part of production: dedicated user without admin rights, no personal credentials in its home directory, and only private repositories of your organization allowed in its runner group.
+- The setup-node pnpm cache is keyed by OS, so a GitHub-hosted job never restores a cache that a macOS runner saved.
+
+The runner needs Node 22 and pnpm (the workflows install both with `actions/setup-node` and `pnpm/action-setup`), git, and bash. The scripts the picked jobs run are portable to macOS (`/bin/bash` 3.2, BSD tools). The build step sets `NODE_OPTIONS=--max-old-space-size=6144`, so give the runner at least 16 GB of RAM. If a picked runner goes offline after Pick runner chose it, that run waits in the queue: cancel it and use **Re-run all jobs** so Pick runner checks again.
+
+### Updater push App (optional)
+
+One-click update ([UPDATING.md](UPDATING.md)) pushes the update branch and merges its pull request with the workflow's `GITHUB_TOKEN`, which GitHub never allows to change `.github/workflows/`. So by default a release that changes a workflow file stops with "Needs a developer". An organisation can create one GitHub App that lets those releases through; full steps and the trigger table are in [UPDATING.md, step 6](UPDATING.md#6-optional-the-push-app-for-releases-that-change-workflow-files).
+
+1. Organisation → Settings → Developer settings → GitHub Apps → **New GitHub App**. Webhook: untick **Active**. Installable: **Only on this account**.
+2. Repository permissions: **Contents: Read and write**, **Pull requests: Read and write**, **Workflows: Read and write**, **Metadata: Read-only**. Nothing else; no organisation or account permissions; no events.
+3. Generate a private key. **Install App** on **Only select repositories**: the site repositories.
+4. Organisation → Settings → Secrets and variables → Actions:
+   - variable `KHAOPAD_UPDATER_PUSH_APP_ID` = the App ID (or Client ID);
+   - secret `KHAOPAD_UPDATER_PUSH_APP_PRIVATE_KEY` = the `.pem` content.
+
+   Limit both to the site repositories. A repository-level variable or secret of the same name overrides the organisation one.
+
+5. Delete the downloaded `.pem`.
+
+With both set, the `push` job of `khaopad-update.yml` and the `merge-update` job of `deploy.yml` mint an installation token with `actions/create-github-app-token`, scoped to the current repository and to contents, pull-requests and workflows write. With either missing, they use `GITHUB_TOKEN` as before.
+
+Security: the key is organisation-wide (it can mint tokens for every repository the App is installed on, and workflow files run with that repository's secrets), so keep the installation and the secret's repository access to the site repositories only. It is read only by those two jobs, which always run on fresh GitHub-hosted VMs, never on a self-hosted runner, and run no dependency code. Tokens expire within an hour and are revoked when the job ends.
+
+Triggers: unlike `GITHUB_TOKEN`, an App-token push starts workflows. The update branch push runs `ci.yml` once on the pull request; the merge into `main` carries `[skip ci]` so nothing redeploys the build that Publish just shipped. `khaopad-update.yml` and `deploy.yml` are dispatch-only, so nothing loops.
 
 ### Promotion flow
 
@@ -120,6 +169,16 @@ Shown in the README but worth repeating:
 - [ ] Every `[env.*]` block you deploy has its own `[[env.<name>.unsafe.bindings]]` entry for `AUTH_RATE_LIMITER` — `unsafe` bindings are not inherited from the top level. Check with `npx wrangler deploy --dry-run --env <name>` (look for `ratelimit: AUTH_RATE_LIMITER`)
 
 After first deploy: visit `https://your-domain.com/admin` → see the "No admin exists yet" banner → `/admin/signup` → bootstrap the first super_admin. Do this right away: until a super_admin exists, the bootstrap page is open to anyone. Everyone else joins through an invitation from `/admin/users`; there is no public sign-up.
+
+## Admin language (optional)
+
+The admin's language is separate from the storefront's. One optional plain var (`wrangler.toml` `[vars]`) sets it for people who have not chosen one:
+
+| Var                    | Default | Effect                                                                                                                                                                 |
+| ---------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ADMIN_DEFAULT_LOCALE` | `th`    | Admin language when the user has no saved preference (Admin → Profile), no `KP_ADMIN_LOCALE` cookie, and a browser language the admin does not offer. Example: `"en"`. |
+
+The admin offers only locales whose admin strings are at least 98% translated, so a value outside that set is ignored and `DEFAULT_LOCALE` applies. The full order is in [I18N.md](./I18N.md#locale-resolution-priority). Migration `0074_admin_locale` adds the `users.admin_locale` column that stores each user's choice; apply it with the usual `db:migrate:remote:*` step.
 
 ## Media on a shared CDN bucket (optional)
 
@@ -195,7 +254,7 @@ On an order still awaiting payment, **Copy pay link** (admin) copies the custome
 
 ## Monitoring
 
-- **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails.
+- **Health probe:** `GET /api/health` reports D1, R2 and KV reachability as JSON and always answers 200 (a broken binding shows as `ok: false` in the body). Point uptime monitors that only read the status code at `/api/health?strict=1`, which answers 503 when any binding check fails. The body also names the site type for fleet monitoring: `plugins` lists the optional plugins switched on in Settings → Features (slugs only, e.g. `["shop"]`) and `features.shop` is `true` on a site whose storefront shop is on. Both are additive; existing fields are unchanged.
 - **Logs:** `wrangler.toml` enables Workers Logs (`[observability]`), so request logs and `console` output are searchable in the Cloudflare dashboard under Workers → Logs. Lower `head_sampling_rate` to keep a fraction of requests on busy sites.
 
 ## Environments (prod/staging/dev)

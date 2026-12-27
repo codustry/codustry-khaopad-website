@@ -1,6 +1,9 @@
 import { fail } from "@sveltejs/kit";
 import { requireAuthor } from "$lib/server/auth/require";
-import { canDeleteArticle } from "$lib/server/auth/permissions";
+import {
+  articleListScope,
+  canDeleteArticle,
+} from "$lib/server/auth/permissions";
 import { byString, parseSort, sortRows } from "$lib/server/admin/sort";
 import { pageCount, parsePage } from "$lib/pagination";
 import type { ArticleFilter, ArticleRecord } from "$lib/server/content/types";
@@ -26,7 +29,9 @@ const COMPARATORS = {
 export const load: PageServerLoad = async ({ locals, url }) => {
   const statusParam = url.searchParams.get("status");
   const page = parsePage(url.searchParams.get("page"));
-  const filter: ArticleFilter = { page, limit: PAGE_SIZE };
+  // Authors see their own articles only (the rest would open a 403).
+  const scope = articleListScope(locals.user);
+  const filter: ArticleFilter = { ...scope, page, limit: PAGE_SIZE };
   if (
     statusParam &&
     STATUSES.includes(statusParam as ArticleRecord["status"])
@@ -45,7 +50,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   // reads, run in parallel with the page itself.
   const countFor = (status?: ArticleRecord["status"]) =>
     locals.content
-      .listArticles({ ...(status ? { status } : {}), page: 1, limit: 1 })
+      .listArticles({
+        ...scope,
+        ...(status ? { status } : {}),
+        page: 1,
+        limit: 1,
+      })
       .then((r) => r.total)
       .catch(() => undefined);
 

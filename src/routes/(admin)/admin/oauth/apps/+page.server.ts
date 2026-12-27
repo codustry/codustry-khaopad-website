@@ -10,6 +10,7 @@ import { users } from "$lib/server/content/schema";
 import { logAudit } from "$lib/server/audit";
 import { OAuthStore } from "$lib/server/mcp/oauth";
 import type { Actions, PageServerLoad } from "./$types";
+import * as m from "$lib/paraglide/messages";
 
 export const load: PageServerLoad = async ({ platform, locals, url }) => {
   const env = platform?.env;
@@ -47,7 +48,7 @@ export const actions: Actions = {
       id,
       hasRole(locals.user, "admin") ? undefined : locals.user.id,
     );
-    if (!ok) return fail(404, { error: "Not found" });
+    if (!ok) return fail(404, { error: m.admin_err_not_found() });
     await logAudit(env.DB, locals.user.id, "mcp.disconnect", id, {});
     return { revoked: id };
   },

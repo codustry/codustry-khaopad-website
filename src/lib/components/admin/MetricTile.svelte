@@ -83,44 +83,37 @@
 	this={href ? 'a' : 'div'}
 	href={href || undefined}
 	class={cn(
-		'flex flex-col gap-1 rounded-lg border bg-card p-3',
+		'flex flex-col gap-1 rounded-[var(--admin-radius-card)] border bg-card p-[var(--admin-space-card)] shadow-[var(--admin-shadow-card)]',
 		lead ? 'border-primary/40' : 'border-border',
 		href &&
 			'transition-colors hover:border-primary hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
 		className
 	)}
 >
-	<span class="text-xs font-medium text-muted-foreground">{label}</span>
+	<span class="type-help type-medium ink-subdued">{label}</span>
 
 	{#if isUnknown}
 		<span class="flex items-baseline gap-1.5">
 			<span
-				class={cn(
-					'font-semibold leading-tight text-muted-foreground',
-					lead ? 'text-3xl' : 'text-2xl'
-				)}>—</span
+				class="type-display ink-subdued">—</span
 			>
-			<span class="text-xs text-muted-foreground">
+			<span class="type-caption ink-subdued">
 				{unknownLabel ?? m.cms_metric_no_data()}
 			</span>
 		</span>
 	{:else}
 		<span class="flex items-baseline gap-1">
 			<span
-				class={cn(
-					'font-semibold leading-tight tracking-tight tabular-nums',
-					TONES[tone],
-					lead ? 'text-3xl' : 'text-2xl'
-				)}>{value}</span
+				class={cn('type-display', TONES[tone])}>{value}</span
 			>
 			{#if unit}
-				<span class="text-xs text-muted-foreground">{unit}</span>
+				<span class="type-caption ink-subdued">{unit}</span>
 			{/if}
 		</span>
 	{/if}
 
 	{#if hint}
-		<span class="text-xs leading-snug text-muted-foreground">{hint}</span>
+		<span class="type-caption ink-subdued">{hint}</span>
 	{/if}
 	{#if children}
 		{@render children()}

@@ -11,6 +11,8 @@ import { GET as robotsGET } from "../../../routes/robots.txt/+server";
 import { GET as agentsGET } from "../../../routes/agents.md/+server";
 import { GET as llmsGET } from "../../../routes/llms.txt/+server";
 import { GET as rssGET } from "../../../routes/feed-[locale].xml/+server";
+import { GET as merchantGET } from "../../../routes/feeds/google-merchant.xml/+server";
+import { GET as feedGET } from "../../../routes/feeds/[feed]/+server";
 
 let sqlite: Database.Database;
 let d1: D1Database;
@@ -20,6 +22,13 @@ beforeEach(() => {
   sqlite = migratedDatabase();
   d1 = d1Shim(sqlite);
   provider = new D1ContentProvider(d1);
+  // The shop plugin is opt-in (off by default); these tests are about
+  // a store, so switch it on.
+  sqlite
+    .prepare(
+      `INSERT INTO site_settings (key, value, updated_at) VALUES ('enabledPlugins', '["shop"]', 'n')`,
+    )
+    .run();
   sqlite
     .prepare(
       `INSERT INTO users (id, email, name, role, created_at, updated_at)
@@ -138,6 +147,24 @@ describe("/agents.md and /llms.txt", () => {
     expect(text).not.toContain("draft-page");
     // No published articles: no blog links.
     expect(text).not.toContain("/blog");
+  });
+
+  it("shop plugin off: advertises no products, collections, feed or API", async () => {
+    await provider.updateSettings({ enabledPlugins: [] });
+    const { text } = await call(agentsGET, "/agents.md");
+    expect(text.startsWith("# Demo Store")).toBe(true);
+    expect(text).toContain("https://shop.example/th/privacy");
+    expect(text).not.toContain("/products");
+    expect(text).not.toContain("/collections");
+    expect(text).not.toContain("/feeds/");
+    expect(text).not.toContain("/api/public/shop");
+    // And the product feed itself is gone.
+    await expect(
+      call(merchantGET, "/feeds/google-merchant.xml"),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      call(feedGET, "/feeds/meta.xml", {}, { feed: "meta.xml" }),
+    ).rejects.toMatchObject({ status: 404 });
   });
 
   it("llms.txt mirrors agents.md, and an override replaces both", async () => {

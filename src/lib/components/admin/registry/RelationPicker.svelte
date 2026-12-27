@@ -18,6 +18,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { X } from '@lucide/svelte';
+	import * as m from '$lib/paraglide/messages';
 
 	let {
 		name,
@@ -148,7 +149,7 @@
 	<input type="hidden" {name} value={selected.join(',')} />
 
 	{#if selected.length > 0}
-		<ul class="flex flex-wrap gap-1.5" aria-label="Selected">
+		<ul class="flex flex-wrap gap-1.5" aria-label={m.admin_reg_selected()}>
 			{#each selected as id (id)}
 				<li
 					class="flex items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-xs"
@@ -157,7 +158,7 @@
 					<button
 						type="button"
 						onclick={() => remove(id)}
-						aria-label="Remove {labelById[id] ?? id}"
+						aria-label={m.admin_reg_remove_item({ name: labelById[id] ?? id })}
 						class="grid h-4 w-4 place-items-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					>
 						<X class="h-3 w-3" aria-hidden="true" />
@@ -167,7 +168,7 @@
 		</ul>
 	{:else}
 		<p class="text-xs text-muted-foreground">
-			{multiple ? 'Nothing linked yet.' : 'None'}
+			{multiple ? m.admin_reg_nothing_linked() : m.admin_reg_none_linked()}
 		</p>
 	{/if}
 
@@ -184,8 +185,8 @@
 				: undefined}
 			autocomplete="off"
 			placeholder={choices.length === 0 && total === 0
-				? 'No entries available to link yet'
-				: 'Type to search…'}
+				? m.admin_reg_no_link_entries()
+				: m.admin_reg_type_to_search()}
 			disabled={choices.length === 0 && total === 0 && !query}
 			value={query}
 			oninput={onInput}
@@ -201,7 +202,7 @@
 			<ul
 				id={listboxId}
 				role="listbox"
-				aria-label="Matching entries"
+				aria-label={m.admin_reg_matching()}
 				onmousedown={(e) => e.preventDefault()}
 				class="absolute z-10 mt-1 max-h-56 w-full overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg"
 			>
@@ -227,11 +228,11 @@
 			<ul
 				id={listboxId}
 				role="listbox"
-				aria-label="Matching entries"
+				aria-label={m.admin_reg_matching()}
 				class="absolute z-10 mt-1 w-full rounded-md border border-border bg-popover p-1 shadow-lg"
 			>
 				<li class="px-2 py-1.5 text-sm text-muted-foreground" role="none">
-					No matches.
+					{m.admin_reg_no_matches()}
 				</li>
 			</ul>
 		{/if}
@@ -239,11 +240,11 @@
 
 	<p class="text-xs text-muted-foreground">
 		{#if truncated}
-			Showing {choices.length} of {total} — type to search all entries.
+			{m.admin_reg_showing_of({ shown: choices.length, total })}
 		{:else if multiple}
-			Pick several; selection order is preserved.
+			{m.admin_reg_pick_several()}
 		{:else}
-			Pick one, or remove the chip for none.
+			{m.admin_reg_pick_one()}
 		{/if}
 	</p>
 </div>

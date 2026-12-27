@@ -21,3 +21,13 @@ describe("discountErrorMessage", () => {
     }
   });
 });
+
+describe("discountErrorMessage (v5.1 SF-17)", () => {
+  it("tells expired, not-yet-started and switched-off codes apart", () => {
+    const expired = discountErrorMessage("EXPIRED");
+    const notStarted = discountErrorMessage("NOT_STARTED");
+    const inactive = discountErrorMessage("INACTIVE");
+    expect(new Set([expired, notStarted, inactive]).size).toBe(3);
+    expect(discountErrorMessage("CODE_EXPIRED")).toBe(expired);
+  });
+});

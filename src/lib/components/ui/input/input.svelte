@@ -12,6 +12,7 @@
 
 <input
 	bind:value
+	data-slot="input"
 	class={cn(
 		// Mobile: 44px tall and 16px text.
 		//   - h-11 (44px) meets the Apple/Google minimum tap target; h-9 (36px)

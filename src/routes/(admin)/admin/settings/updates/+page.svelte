@@ -2,11 +2,12 @@
   import { enhance } from "$app/forms";
   import { invalidateAll } from "$app/navigation";
   import { resolve } from "$app/paths";
-  import { CloudDownload, ExternalLink } from "@lucide/svelte";
+  import { ExternalLink } from "@lucide/svelte";
   import * as m from "$lib/paraglide/messages";
+  import { adminBrand } from "$lib/components/admin/admin-title";
   import { getLocale } from "$lib/paraglide/runtime";
   import { Button } from "$lib/components/ui";
-  import { PageShell, PageHeader, StatusBadge } from "$lib/components/admin";
+  import { Page, StatusBadge } from "$lib/components/admin";
   import type { StatusTone } from "$lib/components/admin/StatusBadge.svelte";
   import type { ActionData, PageData } from "./$types";
 
@@ -65,7 +66,7 @@
   };
 </script>
 
-<svelte:head><title>{m.admin_updates_title()} — {m.cms_app_name()}</title></svelte:head>
+<svelte:head><title>{m.admin_updates_title()} — {adminBrand()}</title></svelte:head>
 
 {#snippet runDetails(run: Run | null)}
   {#if run}
@@ -95,6 +96,14 @@
           </div>
         {/if}
       {/if}
+      {#if run.workflowReview.length}
+        <div>
+          <p class="font-medium">{m.admin_updates_workflow_review()}</p>
+          <ul class="type-caption mt-1 list-inside list-disc break-all font-mono">
+            {#each run.workflowReview as file (file)}<li>{file}</li>{/each}
+          </ul>
+        </div>
+      {/if}
       <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external GitHub / staging URL, not an app route -->
       <a href={run.url}
         target="_blank"
@@ -108,16 +117,13 @@
   {/if}
 {/snippet}
 
-<PageShell width="form">
-  <PageHeader
-    title={m.admin_updates_title()}
-    description={m.admin_updates_help()}
-    icon={CloudDownload}
-    breadcrumbs={[
-      { label: m.cms_settings(), href: resolve("/(admin)/admin/settings") },
-      { label: m.admin_updates_title() },
-    ]}
-  />
+<Page
+  width="narrow"
+  title={m.admin_updates_title()}
+  description={m.admin_updates_help()}
+  backHref={resolve("/(admin)/admin/settings")}
+  backLabel={m.cms_settings()}
+>
 
   {#if form?.error}
     <div
@@ -336,4 +342,4 @@
       </div>
     </section>
   {/if}
-</PageShell>
+</Page>

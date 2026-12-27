@@ -16,9 +16,11 @@
 		isSettingsHubGroup,
 		listNavGroups,
 		settingsHubSection,
-		type NavItem,
 		type SettingsHubSection
 	} from './sidebar-nav';
+	import Card from './Card.svelte';
+	import List from './kit/List.svelte';
+	import ListRow from './kit/ListRow.svelte';
 
 	let { role, enabledPlugins = [] }: { role: string; enabledPlugins?: ReadonlyArray<string> } =
 		$props();
@@ -62,41 +64,36 @@
 	);
 </script>
 
-{#snippet card(item: NavItem)}
-	{@const Icon = item.icon}
-	{@const describe = DESCRIPTIONS[item.href]}
-	<a
-		href={resolve(item.href)}
-		class="flex min-h-14 items-center gap-3 rounded-[var(--admin-radius-card)] border border-border bg-card p-3 shadow-[var(--admin-shadow-card)] transition-colors hover:border-ring/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-	>
-		<span class="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-			<Icon class="h-4 w-4" aria-hidden="true" />
-		</span>
-		<span class="min-w-0 flex-1">
-			<span class="block truncate text-sm font-medium">{item.label()}</span>
-			{#if describe}
-				<span class="block text-xs text-muted-foreground">{describe()}</span>
-			{/if}
-		</span>
-		<ChevronRight class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-	</a>
-{/snippet}
-
 {#if sections.length > 0}
+	<!--
+		One card per section with a divided list of rows (admin kit Card +
+		ListRow), as in Shopify's settings index. It used to be one bordered
+		card per item, 20-odd cards stacked on a phone.
+	-->
 	<section class="mb-8" aria-labelledby="settings-hub-title">
-		<h2 id="settings-hub-title" class="mb-3 text-base font-semibold">
+		<h2 id="settings-hub-title" class="type-heading mb-3">
 			{m.admin_settings_hub_title()}
 		</h2>
-		<div class="space-y-5">
+		<!-- One column: the settings screens are a centred narrow page (CS-13). -->
+		<div class="grid items-start gap-[var(--admin-space-section)] [&>*]:min-w-0">
 			{#each sections as section (section.key)}
-				<div>
-					<h3 class="mb-2 text-xs font-medium text-muted-foreground">{section.title()}</h3>
-					<ul class="grid gap-2 sm:grid-cols-2">
+				<Card title={section.title()} flush>
+					<List>
 						{#each section.items as item (item.href)}
-							<li>{@render card(item)}</li>
+							{@const Icon = item.icon}
+							<ListRow href={resolve(item.href)} title={item.label()} meta={DESCRIPTIONS[item.href]?.()} wrapMeta>
+								{#snippet leading()}
+									<span class="grid h-8 w-8 place-items-center rounded-md bg-muted text-muted-foreground">
+										<Icon class="h-4 w-4" aria-hidden="true" />
+									</span>
+								{/snippet}
+								{#snippet trailing()}
+									<ChevronRight class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+								{/snippet}
+							</ListRow>
 						{/each}
-					</ul>
-				</div>
+					</List>
+				</Card>
 			{/each}
 		</div>
 	</section>

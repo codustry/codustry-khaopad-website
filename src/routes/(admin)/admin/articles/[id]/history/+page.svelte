@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
-	import { History } from '@lucide/svelte';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Avatar, Badge, Button } from '$lib/components/ui';
-	import { PageShell, PageHeader, DataTable, type Column } from '$lib/components/admin';
+	import { Page, DataTable, type Column } from '$lib/components/admin';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -65,23 +65,22 @@
 {/snippet}
 
 <svelte:head>
-	<title>{m.cms_history_title()} — {m.cms_app_name()}</title>
+	<title>{m.cms_history_title()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader
-		title={m.cms_history_title()}
-		description={m.cms_history_help()}
-		icon={History}
-		breadcrumbs={[
-			{ label: 'Articles', href: resolve('/(admin)/admin/articles') },
-			{
-				label: articleTitle,
-				href: resolve('/(admin)/admin/articles/[id]', { id: data.article.id }),
-			},
-			{ label: m.cms_history_title() },
-		]}
-	/>
+<Page
+	width="wide"
+	title={m.cms_history_title()}
+	description={m.cms_history_help()}
+	breadcrumbs={[
+		{ label: m.cms_articles(), href: resolve('/(admin)/admin/articles') },
+		{
+			label: articleTitle,
+			href: resolve('/(admin)/admin/articles/[id]', { id: data.article.id }),
+		},
+		{ label: m.cms_history_title() },
+	]}
+>
 
 	<DataTable
 		columns={columns}
@@ -93,4 +92,4 @@
 			<p class="text-sm text-muted-foreground">{m.cms_history_empty()}</p>
 		{/snippet}
 	</DataTable>
-</PageShell>
+</Page>

@@ -12,6 +12,7 @@
 </script>
 
 <label
+	data-slot="label"
 	class={cn(
 		'text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70',
 		className,

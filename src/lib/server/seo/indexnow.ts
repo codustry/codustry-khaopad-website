@@ -94,6 +94,8 @@ export async function runIndexNowSweep(opts: {
   origin: string;
   key: string | undefined;
   locales: readonly string[];
+  /** Submit product and collection URLs (default true); false while the shop plugin is off. */
+  shop?: boolean;
   fetchImpl?: typeof fetch;
   now?: Date;
 }): Promise<SweepResult> {
@@ -110,6 +112,7 @@ export async function runIndexNowSweep(opts: {
     now: nowIso,
     locales: opts.locales,
     limit: INDEXNOW_MAX_URLS,
+    shop: opts.shop,
   });
   if (paths.length === 0) {
     await writeCursor(opts.d1, nowIso);

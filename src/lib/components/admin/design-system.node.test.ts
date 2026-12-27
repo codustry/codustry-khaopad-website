@@ -61,37 +61,38 @@ describe("admin design system", () => {
     expect(shelled.length).toBeGreaterThan(30);
   });
 
-  it("keeps `form` a fixed reading measure, and lets layout widths scale (#195)", () => {
-    // A downstream measured 384px (23%) dead space at 1920px on `wide`
-    // pages and 640px (38%) on `default`; 19 data-table pages scrolled
-    // horizontally inside a container short of the window. The two
-    // LAYOUT widths must therefore not be fixed pixel caps.
+  it("caps and centres the three page widths (layout audit, supersedes #195)", () => {
+    // The kit width system: narrow / default / wide, each a fixed cap
+    // from the --admin-page-* tokens, centred beside the sidebar. #195
+    // made `default`/`wide` fluid and left-anchored; a sweep of every
+    // admin screen then measured a dozen content widths and two anchors,
+    // so the same admin felt different from page to page. The table
+    // still gets 1400px (about 85% of the space beside the sidebar at
+    // 1920px). See PageShell.svelte.
     const shell = readFileSync(
       join(process.cwd(), "src/lib/components/admin/PageShell.svelte"),
       "utf8",
     );
-    expect(shell).toMatch(/form:\s*"max-w-2xl"|form:\s*'max-w-2xl'/);
-    expect(shell).not.toMatch(/wide:\s*['"]max-w-7xl['"]/);
-    expect(shell).not.toMatch(/default:\s*['"]max-w-5xl['"]/);
-    // …and the left-anchor decision this fix must NOT undo: centering
-    // put a ~500px gap between sidebar and content (see the file's own
-    // comment). The container's class list must stay un-centered — the
-    // prose above legitimately mentions mx-auto, so assert on the cn()
-    // call rather than the whole file.
-    const container = shell.slice(shell.indexOf("<div class={cn("));
-    expect(container).not.toMatch(/mx-auto/);
+    expect(shell).toMatch(/narrow:\s*'max-w-\[var\(--admin-page-narrow\)\]'/);
+    expect(shell).toMatch(/default:\s*'max-w-\[var\(--admin-page-default\)\]'/);
+    expect(shell).toMatch(/wide:\s*'max-w-\[var\(--admin-page-wide\)\]'/);
+    expect(shell).not.toMatch(/max-w-none/);
+    const column = shell.slice(shell.indexOf("data-admin-page"));
+    expect(column).toMatch(/mx-auto/);
+    const css = readFileSync(join(process.cwd(), "src/app.css"), "utf8");
+    expect(css).toMatch(/--admin-page-narrow:\s*42rem/);
+    expect(css).toMatch(/--admin-page-default:\s*62\.5rem/);
+    expect(css).toMatch(/--admin-page-wide:\s*87\.5rem/);
   });
 
-  it("routes every page through PageShell (directly or via <Page>)", () => {
-    // `Page` renders PageShell + PageHeader itself (admin redesign PR1);
-    // `TaxonomyIndex` renders `Page` for categories and tags (PR2);
-    // `ProductForm` renders it for the new and edit product pages.
+  it("routes every page through the kit <Page>", () => {
+    // `Page` renders PageShell + PageHeader itself; `TaxonomyIndex`
+    // renders it for categories and tags, `ProductForm` for the product
+    // pages. The stricter root/width rules live in page-layout.node.test.ts.
     const missing = shelled
       .filter(
         (p) =>
-          !/PageShell|<Page[\s>]|<TaxonomyIndex[\s>]|<ProductForm[\s>]/.test(
-            read(p),
-          ),
+          !/<Page[\s>]|<TaxonomyIndex[\s>]|<ProductForm[\s>]/.test(read(p)),
       )
       .map(rel);
     expect(missing).toEqual([]);
@@ -237,11 +238,8 @@ const RAW_STATUS_ALLOWED = new Set([
   "/admin/comments/+page.svelte",
   "/admin/content/[collection]/[id]/+page.svelte",
   "/admin/content/[collection]/+page.svelte",
-  "/admin/forms/[id]/+page.svelte",
-  "/admin/forms/+page.svelte",
   "/admin/settings/connections/+page.svelte",
   "/admin/settings/secrets/+page.svelte",
-  "/admin/subscribers/+page.svelte",
   "/admin/webhooks/+page.svelte",
 ]);
 
@@ -267,16 +265,8 @@ describe("status labels", () => {
  * per-screen PRs move each onto confirmAction() / ConfirmDialog.
  */
 const CONFIRM_ALLOWED = new Set([
-  "/admin/api-keys/+page.svelte",
   "/admin/articles/[id]/history/[versionId]/+page.svelte",
-  "/admin/blocks/+page.svelte",
-  "/admin/comments/+page.svelte",
-  "/admin/forms/[id]/+page.svelte",
-  "/admin/navigation/+page.svelte",
   "/admin/shop/collections/[id]/+page.svelte",
-  "/admin/subscribers/+page.svelte",
-  "/admin/users/+page.svelte",
-  "/admin/webhooks/+page.svelte",
 ]);
 
 describe("confirmations", () => {

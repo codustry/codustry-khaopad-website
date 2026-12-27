@@ -88,14 +88,14 @@
 	}
 
 	const chipBase =
-		'inline-flex h-11 items-center gap-1 rounded-full border px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8';
+		'type-body inline-flex h-11 items-center gap-1 rounded-full border px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8';
 </script>
 
 {#snippet options(f: Filter, idPrefix: string)}
 	{@const current = valueOf(f)}
 	<fieldset class="space-y-1">
-		<legend class="mb-1 text-xs font-medium text-muted-foreground">{f.label}</legend>
-		<label class="flex min-h-10 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted sm:min-h-8">
+		<legend class="type-help type-medium mb-1 text-muted-foreground">{f.label}</legend>
+		<label class="flex min-h-11 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted md:min-h-8">
 			<input
 				type="radio"
 				name="{idPrefix}-{f.param}"
@@ -108,7 +108,7 @@
 		</label>
 		{#each f.options as opt (opt.value)}
 			<label
-				class="flex min-h-10 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted sm:min-h-8"
+				class="flex min-h-11 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted md:min-h-8"
 			>
 				<input
 					type="radio"
@@ -130,22 +130,22 @@
 				applyRange(f);
 			}}
 		>
-			<p class="text-xs font-medium text-muted-foreground">{m.admin_filter_custom_range()}</p>
+			<p class="type-help type-medium text-muted-foreground">{m.admin_filter_custom_range()}</p>
 			<div class="grid grid-cols-2 gap-2">
-				<label class="space-y-1 text-xs">
+				<label class="type-caption space-y-1">
 					<span class="text-muted-foreground">{m.admin_filter_from()}</span>
 					<input
 						type="date"
 						bind:value={rangeFrom[f.param]}
-						class="h-11 w-full rounded-md border border-input bg-background px-2 text-base sm:h-9 sm:text-sm"
+						class="type-control h-11 w-full rounded-md border border-input bg-background px-2 md:h-9"
 					/>
 				</label>
-				<label class="space-y-1 text-xs">
+				<label class="type-caption space-y-1">
 					<span class="text-muted-foreground">{m.admin_filter_to()}</span>
 					<input
 						type="date"
 						bind:value={rangeTo[f.param]}
-						class="h-11 w-full rounded-md border border-input bg-background px-2 text-base sm:h-9 sm:text-sm"
+						class="type-control h-11 w-full rounded-md border border-input bg-background px-2 md:h-9"
 					/>
 				</label>
 			</div>
@@ -166,7 +166,7 @@
 	>
 		<Sheet.Trigger
 			class={cn(
-				'inline-flex h-11 items-center gap-2 rounded-md border border-input bg-background px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+				'type-body type-medium inline-flex h-11 items-center gap-2 rounded-md border border-input bg-background px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
 				activeCount > 0 && 'border-foreground/40'
 			)}
 		>
@@ -186,7 +186,7 @@
 				{#if activeCount > 0}
 					<Button variant="ghost" onclick={onClearAll}>{m.admin_filter_clear_all()}</Button>
 				{/if}
-				<Sheet.Close class="inline-flex h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+				<Sheet.Close class="type-body type-medium inline-flex h-11 items-center justify-center rounded-md bg-primary px-4 text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
 					{m.admin_done()}
 				</Sheet.Close>
 			</Sheet.Footer>
@@ -241,7 +241,7 @@
 	{#if hidden.length > 0}
 		<Popover.Root bind:open={addOpen}>
 			<Popover.Trigger
-				class="inline-flex h-11 items-center gap-1 rounded-full px-2 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8"
+				class="type-body inline-flex h-11 items-center gap-1 rounded-full px-2 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8"
 			>
 				<Plus class="h-3.5 w-3.5" aria-hidden="true" />
 				{m.admin_filter_add()}
@@ -253,7 +253,7 @@
 							<button
 								type="button"
 								onclick={() => addFilter(f)}
-								class="flex min-h-9 w-full items-center rounded px-3 text-left text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+								class="type-body flex min-h-11 w-full items-center rounded px-3 md:min-h-9 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							>
 								{f.label}
 							</button>
@@ -268,7 +268,7 @@
 		<button
 			type="button"
 			onclick={onClearAll}
-			class="h-8 rounded px-2 text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			class="type-body type-medium h-11 rounded px-2 underline-offset-4 md:h-8 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 		>
 			{m.admin_filter_clear_all()}
 		</button>

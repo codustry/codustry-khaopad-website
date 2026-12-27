@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { Download, FileJson } from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { Badge, Button, Input } from '$lib/components/ui';
 	import {
@@ -131,7 +132,7 @@
 {/snippet}
 
 <svelte:head>
-	<title>{m.cms_privacy()} — {m.cms_app_name()}</title>
+	<title>{m.cms_privacy()} — {adminBrand()}</title>
 </svelte:head>
 
 <Page
@@ -140,7 +141,7 @@
 	description={m.admin_privacy_help()}
 	secondaryActions={[{ label: m.admin_privacy_export_csv(), href: csvHref, icon: Download }]}
 >
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		<IndexTable
 			caption={m.admin_privacy_records()}
 			{columns}
@@ -157,7 +158,7 @@
 			{/snippet}
 		</IndexTable>
 
-		<div class="grid gap-6 lg:grid-cols-2">
+		<div class="grid gap-[var(--admin-space-section)] lg:grid-cols-2">
 			<Card title={m.admin_privacy_settings()} id="privacy-settings-card">
 				<form method="POST" action="?/settings" use:enhance class="space-y-4">
 					{#if form?.settingsSaved}

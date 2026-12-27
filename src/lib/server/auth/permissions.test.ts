@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  articleListScope,
   canAssignRole,
   canDeleteArticle,
   canEditArticle,
@@ -135,5 +136,23 @@ describe("canManageUpdates", () => {
 
   it("denies an unauthenticated user", () => {
     expect(canManageUpdates(null)).toBe(false);
+  });
+});
+
+describe("articleListScope", () => {
+  it("limits an author to their own articles", () => {
+    expect(articleListScope(user("author"))).toEqual({ authorId: "u1" });
+  });
+
+  it("leaves editors and up unscoped", () => {
+    for (const role of ["editor", "admin", "super_admin"] as const) {
+      expect(articleListScope(user(role))).toEqual({});
+    }
+  });
+
+  it("agrees with canEditArticle: every scoped row is editable", () => {
+    const author = user("author");
+    const { authorId } = articleListScope(author);
+    expect(canEditArticle(author, authorId!)).toBe(true);
   });
 });

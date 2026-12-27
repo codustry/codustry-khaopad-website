@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import { ArrowLeft, MailCheck } from '@lucide/svelte';
 
@@ -14,7 +15,7 @@
 </script>
 
 <svelte:head>
-	<title>{m.cms_forgot_password_title()} — {m.cms_app_name()}</title>
+	<title>{m.cms_forgot_password_title()} — {adminBrand()}</title>
 </svelte:head>
 
 <div class="flex min-h-screen flex-col justify-center px-6 py-12 sm:px-12">
@@ -25,7 +26,7 @@
 			>
 				ข
 			</span>
-			<span class="text-base font-semibold tracking-tight">Khao Pad</span>
+			<span class="text-base font-semibold tracking-tight">{adminBrand()}</span>
 		</div>
 
 		{#if form?.sent}
@@ -93,7 +94,7 @@
 						bind:value={email}
 						required
 						autocomplete="email"
-						placeholder="admin@example.com"
+						placeholder={m.admin_ph_admin_email()}
 					/>
 				</div>
 

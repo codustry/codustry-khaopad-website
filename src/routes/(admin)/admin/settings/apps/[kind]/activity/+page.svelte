@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { Button } from '$lib/components/ui';
 	import { Page, Card, StatusBadge, EmptyState, enhanceWithToast } from '$lib/components/admin';
@@ -52,17 +53,17 @@
 </script>
 
 <svelte:head>
-	<title>{m.admin_apps_activity()} — {data.name} — {m.cms_app_name()}</title>
+	<title>{m.admin_apps_activity()} — {data.name} — {adminBrand()}</title>
 </svelte:head>
 
 <Page
-	width="wide"
+	width="narrow"
 	title={`${m.admin_apps_activity()}: ${data.name}`}
 	description={m.admin_apps_activity_help()}
 	backHref={resolve('/(admin)/admin/settings/apps/[kind]', { kind: data.kind })}
 	backLabel={data.name}
 >
-	<div class="space-y-5">
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if data.connected}
 			<Card title={m.admin_apps_inbox_title()} description={m.admin_apps_inbox_help()}>
 				{#if data.inbox.length === 0}

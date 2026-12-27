@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import ProductForm, { type ProductFormState } from '../ProductForm.svelte';
 	import type { PageData } from './$types';
 
@@ -7,7 +8,7 @@
 </script>
 
 <svelte:head>
-	<title>{m.shop_admin_new_product()} — {m.cms_app_name()}</title>
+	<title>{m.shop_admin_new_product()} — {adminBrand()}</title>
 </svelte:head>
 
 <!--

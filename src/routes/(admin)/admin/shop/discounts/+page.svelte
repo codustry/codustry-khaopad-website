@@ -1,15 +1,40 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
-	import { Ticket, Plus } from '@lucide/svelte';
-	import { Button, Input, Label } from '$lib/components/ui';
-	import { PageShell, PageHeader, DataTable, StatusBadge, type Column } from '$lib/components/admin';
+	import { Plus } from '@lucide/svelte';
+	import { Button } from '$lib/components/ui';
+	import {
+		Badge,
+		Banner,
+		Card,
+		CheckboxRow,
+		DataTable,
+		FormField,
+		List,
+		Page,
+		Section,
+		Select,
+		Stack,
+		Textarea,
+		TextInput,
+		type Column
+	} from '$lib/components/admin/kit';
 	import { getLocale } from '$lib/paraglide/runtime';
-	import { formatMoney } from '$lib/i18n/format';
+	import { discountValueText } from '$lib/shop/discount-value';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+	const locale = getLocale();
+
+	// The list comes first; the create form opens on demand (and stays
+	// open after a failed submit so the error sits next to the fields).
+	let createOpen = $state(false);
+	$effect(() => {
+		if (form?.error) createOpen = true;
+	});
+
 	let kind = $state<'fixed_satang' | 'percent' | 'free_shipping'>('percent');
 	let method = $state<'code' | 'automatic'>('code');
 	let submitting = $state(false);
@@ -32,8 +57,6 @@
 		free_shipping: m.promo_type_free_shipping,
 		spend_tiers: m.promo_type_spend_tiers
 	};
-	const selectClass =
-		'w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2';
 
 	type Code = PageData['codes'][number];
 
@@ -43,478 +66,492 @@
 		free_shipping: m.shop_discount_type_free_shipping
 	};
 
+	const typeLabel = (c: Code) =>
+		c.engineVersion === 2 && c.type
+			? (TYPE_LABELS[c.type]?.() ?? c.type)
+			: (KIND_LABELS[c.kind]?.() ?? c.kind);
+	const methodLabel = (c: Code) =>
+		c.method === 'automatic' ? m.shop_admin_method_automatic() : m.shop_admin_method_code();
+	/** The row's name: a promotion's title, a typed code, or an automatic discount's note. */
+	const nameOf = (c: Code) =>
+		c.engineVersion === 2
+			? (c.title ?? '—')
+			: c.method === 'automatic'
+				? (c.description ?? m.shop_admin_method_automatic())
+				: c.code;
+	/** Kind-aware: a v2 tier / BXGY / gift promotion has no single value and shows a dash. */
+	const valueText = (c: Code): string => discountValueText(c, locale);
+	const usedText = (c: Code) =>
+		c.maxRedemptions ? `${c.redemptions} / ${c.maxRedemptions}` : String(c.redemptions);
+	/** v2 rows open the promotion; v1 rows open their edit page (the same URL redirects). */
+	const detailHref = (c: Code) => resolve('/(admin)/admin/shop/discounts/[id]', { id: c.id });
+
+	const createdText = $derived(
+		form?.success && 'created' in form
+			? form.created
+				? m.shop_discount_created_code({ code: form.created })
+				: m.shop_discount_created_automatic()
+			: null
+	);
+
 	const columns: Column<Code>[] = [
 		{ key: 'code', header: m.shop_admin_col_code(), cell: codeCell },
-		{ key: 'method', header: m.shop_admin_col_method(), cell: methodCell },
 		{ key: 'kind', header: m.shop_admin_col_type(), cell: kindCell },
 		{ key: 'value', header: m.shop_admin_col_value(), align: 'right', numeric: true, cell: valueCell },
 		{ key: 'used', header: m.shop_admin_col_used(), align: 'right', numeric: true, cell: usedCell },
 		{ key: 'status', header: m.cms_filter_status(), cell: statusCell },
-		{ key: 'actions', header: '', align: 'right', class: 'w-24', cell: actionsCell }
+		{ key: 'actions', header: '', align: 'right', cell: actionsCell }
 	];
 </script>
 
 {#snippet codeCell(c: Code)}
-	{#if c.engineVersion === 2}
-		<a class="font-medium underline-offset-2 hover:underline" href={resolve('/(admin)/admin/shop/discounts/[id]', { id: c.id })}>{c.title ?? '—'}</a>
-		<div class="mt-0.5 text-xs text-muted-foreground">
+	<a
+		class="font-medium underline-offset-2 hover:underline {c.engineVersion !== 2 && c.method === 'code'
+			? 'font-mono'
+			: ''}"
+		href={detailHref(c)}>{nameOf(c)}</a
+	>
+	<div class="type-help ink-subdued">
+		{#if c.engineVersion === 2}
 			{c.source?.startsWith('connector:') ? m.promo_source_connector() : m.promo_source_admin()}
 			{#if c.method === 'code'}· {c.codeSetKind === 'unique' ? m.promo_codes_personal() : m.promo_codes_shared()}{/if}
-		</div>
-	{:else if c.method === 'automatic'}
-		<!-- The AUTO-* sentinel is an implementation detail, not a code
-		     anyone can type — show the description (or a dash) instead. -->
-		<span class="text-sm">{c.description ?? '—'}</span>
-	{:else}
-		<code class="font-mono font-medium">{c.code}</code>
-		{#if c.description}
-			<div class="mt-0.5 text-xs text-muted-foreground">{c.description}</div>
+		{:else}
+			{methodLabel(c)}{#if c.method === 'code' && c.description}
+				· {c.description}{/if}
 		{/if}
-	{/if}
-{/snippet}
-
-{#snippet methodCell(c: Code)}
-	<span class="text-xs text-muted-foreground">
-		{c.method === 'automatic' ? m.shop_admin_method_automatic() : m.shop_admin_method_code()}
-	</span>
+	</div>
 {/snippet}
 
 {#snippet kindCell(c: Code)}
-	<span class="text-xs text-muted-foreground"
-		>{c.engineVersion === 2 && c.type ? (TYPE_LABELS[c.type]?.() ?? c.type) : (KIND_LABELS[c.kind]?.() ?? c.kind)}</span
-	>
+	<span class="type-help ink-subdued">{typeLabel(c)}</span>
 {/snippet}
 
 {#snippet valueCell(c: Code)}
-	{#if c.engineVersion === 2}
-		<a class="text-sm underline underline-offset-2" href={resolve('/(admin)/admin/shop/discounts/[id]', { id: c.id })}>{m.promo_view()}</a>
-	{:else if c.kind === 'percent'}
-		{c.valuePercent}%
-	{:else if c.kind === 'fixed_satang' && c.valueSatang != null}
-		{formatMoney(c.valueSatang, getLocale())}
-	{:else}
-		—
-	{/if}
+	{valueText(c)}
 {/snippet}
 
 {#snippet usedCell(c: Code)}
-	{c.redemptions}{#if c.maxRedemptions}<span class="text-muted-foreground">
-			/ {c.maxRedemptions}</span
-		>{/if}
+	{usedText(c)}
 {/snippet}
 
 {#snippet statusCell(c: Code)}
 	{#if c.pausedLocally}
-		<StatusBadge status="paused" label={m.promo_paused_here()} tone="warning" />
+		<Badge status="paused" label={m.promo_paused_here()} tone="warning" />
 	{:else}
-		<StatusBadge domain="discount" status={c.active ? 'active' : 'disabled'} />
+		<Badge domain="discount" status={c.active ? 'active' : 'disabled'} />
 	{/if}
 {/snippet}
 
-{#snippet actionsCell(c: Code)}
-	{#if c.engineVersion === 2}
-		<a class="text-sm underline underline-offset-2" href={resolve('/(admin)/admin/shop/discounts/[id]', { id: c.id })}>{m.promo_manage()}</a>
-	{:else}
+{#snippet toggleForm(c: Code)}
 	<form method="POST" action="?/toggle" use:enhance>
 		<input type="hidden" name="id" value={c.id} />
-		<Button type="submit" variant="ghost" size="sm">
+		<Button type="submit" variant="outline" size="sm">
 			{c.active ? m.shop_admin_disable() : m.shop_admin_enable()}
 		</Button>
 	</form>
-	{/if}
+{/snippet}
+
+{#snippet actionsCell(c: Code)}
+	<div class="flex items-center justify-end gap-2">
+		{#if c.engineVersion !== 2}
+			{@render toggleForm(c)}
+		{/if}
+		<Button href={detailHref(c)} variant="ghost" size="sm">{m.promo_manage()}</Button>
+	</div>
 {/snippet}
 
 {#snippet targetFields(prefix: string, scope: 'all' | 'variants' | 'collections', setScope: (v: 'all' | 'variants' | 'collections') => void, label: string)}
-	<div class="space-y-2 rounded-md border border-border p-3">
-		<Label for="{prefix}_scope" class="text-xs">{label}</Label>
-		<select id="{prefix}_scope" name="{prefix}_scope" class={selectClass} value={scope} onchange={(e) => setScope((e.currentTarget as HTMLSelectElement).value as 'all' | 'variants' | 'collections')}>
-			<option value="all">{m.promo_target_all()}</option>
-			<option value="variants">{m.promo_target_skus()}</option>
-			<option value="collections">{m.promo_target_collection()}</option>
-		</select>
+	<Stack gap="tight">
+		<FormField {label} id="{prefix}_scope">
+			{#snippet control(a)}
+				<Select
+					id={a.id}
+					name="{prefix}_scope"
+					value={scope}
+					onchange={(e) =>
+						setScope((e.currentTarget as HTMLSelectElement).value as 'all' | 'variants' | 'collections')}
+				>
+					<option value="all">{m.promo_target_all()}</option>
+					<option value="variants">{m.promo_target_skus()}</option>
+					<option value="collections">{m.promo_target_collection()}</option>
+				</Select>
+			{/snippet}
+		</FormField>
 		{#if scope === 'variants'}
-			<textarea name="{prefix}_skus" rows="2" aria-label={m.promo_target_skus_help()} placeholder="TEE-M-BLK, TEE-L-BLK" class="w-full rounded-md border border-input bg-background px-3 py-1.5 font-mono text-sm"></textarea>
-			<p class="text-xs text-muted-foreground">{m.promo_target_skus_help()}</p>
+			<FormField label={m.promo_target_skus()} help={m.promo_target_skus_help()} labelHidden>
+				{#snippet control(a)}
+					<Textarea
+						id={a.id}
+						aria-describedby={a.describedBy}
+						name="{prefix}_skus"
+						rows={2}
+						placeholder="TEE-M-01, TEE-L-01"
+						class="font-mono"
+					/>
+				{/snippet}
+			</FormField>
 		{:else if scope === 'collections'}
-			<select name="{prefix}_collection" class={selectClass} aria-label={m.promo_target_collection()}>
+			<Select name="{prefix}_collection" aria-label={m.promo_target_collection()}>
 				{#each data.collections as c (c.slug)}
 					<option value={c.slug}>{c.title}</option>
 				{/each}
-			</select>
+			</Select>
 		{/if}
+	</Stack>
+{/snippet}
+
+{#snippet numberField(id: string, name: string, label: string, attrs: Record<string, string | number | boolean> = {})}
+	<FormField {label} {id} optional={!attrs.required}>
+		{#snippet control(a)}
+			<TextInput id={a.id} {name} type="number" width="short" {...attrs} />
+		{/snippet}
+	</FormField>
+{/snippet}
+
+{#snippet bahtField(id: string, name: string, label: string, required = false)}
+	<FormField {label} {id} {required} optional={!required}>
+		{#snippet control(a)}
+			<TextInput
+				id={a.id}
+				{name}
+				inputmode="decimal"
+				pattern={'[0-9]+(\\.[0-9]{1,2})?'}
+				prefix="฿"
+				width="short"
+				{required}
+			/>
+		{/snippet}
+	</FormField>
+{/snippet}
+
+{#snippet scheduleFields()}
+	<div class="grid gap-[var(--admin-space-stack)] sm:grid-cols-2">
+		<FormField label={m.promo_starts()} id="{mode}_starts_at" optional>
+			{#snippet control(a)}
+				<TextInput id={a.id} name="starts_at" type="datetime-local" />
+			{/snippet}
+		</FormField>
+		<FormField label={m.promo_ends()} id="{mode}_ends_at" optional>
+			{#snippet control(a)}
+				<TextInput id={a.id} name="ends_at" type="datetime-local" />
+			{/snippet}
+		</FormField>
 	</div>
 {/snippet}
 
 <svelte:head>
-	<title>{m.shop_admin_discounts()} — {m.cms_app_name()}</title>
+	<title>{m.shop_admin_discounts()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader title={m.shop_admin_discounts()} icon={Ticket} />
+<Page
+	title={m.shop_admin_discounts()}
+	width="wide"
+	primaryAction={createOpen
+		? undefined
+		: { label: m.shop_discount_new(), icon: Plus, onSelect: () => (createOpen = true) }}
+>
+	<Stack gap="section">
+		{#if form?.error}
+			<Banner tone="critical">{form.error}</Banner>
+		{/if}
+		{#if createdText}
+			<Banner tone="success">{createdText}</Banner>
+		{/if}
 
-	<div class="space-y-6">
-	{#if form?.error}
-		<div role="alert" class="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-			{form.error}
-		</div>
-	{/if}
-	{#if form?.success && form.message}
-		<div
-			class="rounded-md border border-green-600/50 bg-green-100 p-3 text-sm text-green-800 dark:bg-green-500/15 dark:text-green-300"
-		>
-			{form.message}
-		</div>
-	{/if}
+		{#if createOpen}
+			<Card title={m.shop_discount_new()} flush>
+				<div class="flex flex-wrap gap-2 px-[var(--admin-space-card)] pt-[var(--admin-space-card)]" role="tablist" aria-label={m.shop_admin_new_code()}>
+					<Button type="button" role="tab" aria-selected={mode === 'simple'} variant={mode === 'simple' ? 'default' : 'outline'} size="sm" onclick={() => (mode = 'simple')}>{m.promo_mode_simple()}</Button>
+					<Button type="button" role="tab" aria-selected={mode === 'promotion'} variant={mode === 'promotion' ? 'default' : 'outline'} size="sm" onclick={() => (mode = 'promotion')}>{m.promo_mode_promotion()}</Button>
+				</div>
 
-	<div class="flex gap-2" role="tablist" aria-label={m.shop_admin_new_code()}>
-		<Button type="button" role="tab" aria-selected={mode === 'simple'} variant={mode === 'simple' ? 'default' : 'outline'} size="sm" onclick={() => (mode = 'simple')}>{m.promo_mode_simple()}</Button>
-		<Button type="button" role="tab" aria-selected={mode === 'promotion'} variant={mode === 'promotion' ? 'default' : 'outline'} size="sm" onclick={() => (mode = 'promotion')}>{m.promo_mode_promotion()}</Button>
-	</div>
-
-	{#if mode === 'promotion'}
-	<section class="space-y-4 rounded-lg border border-border p-4">
-		<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">{m.promo_new()}</h2>
-		<form method="POST" action="?/createPromotion" use:enhance={() => { submitting = true; return async ({ update }) => { await update(); submitting = false; }; }} class="space-y-3">
-			<div class="grid gap-3 sm:grid-cols-2">
-				<div class="space-y-1">
-					<Label for="p_type" class="text-xs">{m.shop_admin_col_type()}</Label>
-					<select id="p_type" name="type" bind:value={pType} class={selectClass}>
-						{#each Object.keys(TYPE_LABELS) as t (t)}
-							<option value={t}>{TYPE_LABELS[t]()}</option>
-						{/each}
-					</select>
-				</div>
-				<div class="space-y-1">
-					<Label for="p_method" class="text-xs">{m.shop_admin_method_label()}</Label>
-					<select id="p_method" name="method" bind:value={pMethod} class={selectClass}>
-						<option value="automatic">{m.shop_admin_method_automatic()}</option>
-						<option value="code">{m.shop_admin_method_code()}</option>
-					</select>
-				</div>
-				<div class="space-y-1">
-					<Label for="p_title" class="text-xs">{m.promo_title_en()}</Label>
-					<Input id="p_title" name="title" required maxlength={120} />
-				</div>
-				<div class="space-y-1">
-					<Label for="p_title_th" class="text-xs">{m.promo_title_th()}</Label>
-					<Input id="p_title_th" name="title_th" maxlength={120} />
-				</div>
-			</div>
-
-			{#if pMethod === 'code'}
-				<div class="grid gap-3 sm:grid-cols-2">
-					<div class="space-y-1">
-						<Label for="p_code_kind" class="text-xs">{m.promo_code_kind()}</Label>
-						<select id="p_code_kind" name="code_kind" bind:value={codeKind} class={selectClass}>
-							<option value="shared">{m.promo_codes_shared()}</option>
-							<option value="unique">{m.promo_codes_personal()}</option>
-						</select>
-					</div>
-					{#if codeKind === 'shared'}
-						<div class="space-y-1">
-							<Label for="p_shared" class="text-xs">{m.shop_admin_code_label()}</Label>
-							<Input id="p_shared" name="shared_code" required maxlength={32} placeholder="NEWYEAR" />
-						</div>
-					{:else}
-						<div class="grid grid-cols-3 gap-2">
-							<div class="space-y-1">
-								<Label for="p_cmu" class="text-xs">{m.promo_code_max_uses()}</Label>
-								<Input id="p_cmu" name="code_max_uses" type="number" min="1" value="1" />
+				{#if mode === 'promotion'}
+					<form method="POST" action="?/createPromotion" use:enhance={() => { submitting = true; return async ({ update }) => { await update(); submitting = false; }; }}>
+						<Section>
+							<div class="grid gap-[var(--admin-space-stack)] sm:grid-cols-2">
+								<FormField label={m.shop_admin_col_type()} id="p_type">
+									{#snippet control(a)}
+										<Select id={a.id} name="type" bind:value={pType}>
+											{#each Object.keys(TYPE_LABELS) as t (t)}
+												<option value={t}>{TYPE_LABELS[t]()}</option>
+											{/each}
+										</Select>
+									{/snippet}
+								</FormField>
+								<FormField label={m.shop_admin_method_label()} id="p_method">
+									{#snippet control(a)}
+										<Select id={a.id} name="method" bind:value={pMethod}>
+											<option value="automatic">{m.shop_admin_method_automatic()}</option>
+											<option value="code">{m.shop_admin_method_code()}</option>
+										</Select>
+									{/snippet}
+								</FormField>
+								<FormField label={m.promo_title_th()} id="p_title_th" help={m.shop_discount_title_either()}>
+									{#snippet control(a)}
+										<TextInput id={a.id} aria-describedby={a.describedBy} name="title_th" maxlength={120} />
+									{/snippet}
+								</FormField>
+								<FormField label={m.promo_title_en()} id="p_title">
+									{#snippet control(a)}
+										<TextInput id={a.id} name="title" maxlength={120} />
+									{/snippet}
+								</FormField>
 							</div>
-							<div class="space-y-1">
-								<Label for="p_ced" class="text-xs">{m.promo_code_expiry_days()}</Label>
-								<Input id="p_ced" name="code_expiry_days" type="number" min="1" placeholder="7" />
-							</div>
-							<div class="space-y-1">
-								<Label for="p_cb" class="text-xs">{m.promo_code_bind()}</Label>
-								<select id="p_cb" name="code_bind" class={selectClass}>
-									<option value="none">{m.promo_code_bind_none()}</option>
-									<option value="email">{m.promo_code_bind_email()}</option>
-								</select>
-							</div>
-						</div>
-					{/if}
-				</div>
-			{/if}
 
-			{#if pType === 'amount_off_products' || pType === 'amount_off_order'}
-				<div class="grid gap-3 sm:grid-cols-3">
-					<div class="space-y-1">
-						<Label for="p_vk" class="text-xs">{m.shop_admin_kind()}</Label>
-						<select id="p_vk" name="value_kind" bind:value={valueKind} class={selectClass}>
-							<option value="percent">{m.shop_admin_kind_percent()}</option>
-							<option value="fixed">{m.shop_admin_kind_fixed()}</option>
-						</select>
-					</div>
-					{#if valueKind === 'percent'}
-						<div class="space-y-1">
-							<Label for="p_vp" class="text-xs">{m.shop_admin_percent_label()}</Label>
-							<Input id="p_vp" name="value_percent" type="number" min="0.01" max="100" step="0.01" required />
-						</div>
-						<div class="space-y-1">
-							<Label for="p_cap" class="text-xs">{m.promo_max_discount()}</Label>
-							<Input id="p_cap" name="max_discount_baht" inputmode="decimal" />
-						</div>
-					{:else}
-						<div class="space-y-1">
-							<Label for="p_vb" class="text-xs">{m.shop_admin_amount_off()}</Label>
-							<Input id="p_vb" name="value_baht" inputmode="decimal" required />
-						</div>
-						{#if pType === 'amount_off_products'}
-							<label class="flex items-center gap-2 self-end pb-2 text-sm">
-								<input type="checkbox" name="each_item" class="size-4" />{m.promo_each_item()}
-							</label>
-						{/if}
-					{/if}
-				</div>
-			{/if}
+							{#if pMethod === 'code'}
+								<div class="grid gap-[var(--admin-space-stack)] sm:grid-cols-2">
+									<FormField label={m.promo_code_kind()} id="p_code_kind">
+										{#snippet control(a)}
+											<Select id={a.id} name="code_kind" bind:value={codeKind}>
+												<option value="shared">{m.promo_codes_shared()}</option>
+												<option value="unique">{m.promo_codes_personal()}</option>
+											</Select>
+										{/snippet}
+									</FormField>
+									{#if codeKind === 'shared'}
+										<FormField label={m.shop_admin_code_label()} id="p_shared" required>
+											{#snippet control(a)}
+												<TextInput id={a.id} name="shared_code" required maxlength={32} placeholder={m.shop_admin_code_placeholder()} class="font-mono uppercase" />
+											{/snippet}
+										</FormField>
+									{:else}
+										{@render numberField('p_cmu', 'code_max_uses', m.promo_code_max_uses(), { min: 1, value: 1 })}
+										{@render numberField('p_ced', 'code_expiry_days', m.promo_code_expiry_days(), { min: 1, placeholder: '7' })}
+										<FormField label={m.promo_code_bind()} id="p_cb">
+											{#snippet control(a)}
+												<Select id={a.id} name="code_bind">
+													<option value="none">{m.promo_code_bind_none()}</option>
+													<option value="email">{m.promo_code_bind_email()}</option>
+												</Select>
+											{/snippet}
+										</FormField>
+									{/if}
+								</div>
+							{/if}
 
-			{#if pType === 'amount_off_products'}
-				{@render targetFields('target', targetScope, (v) => (targetScope = v), m.promo_applies_to())}
-				<label class="flex items-center gap-2 text-sm">
-					<input type="checkbox" name="exclude_on_sale" class="size-4" />{m.promo_exclude_on_sale()}
-				</label>
-			{/if}
+							{#if pType === 'amount_off_products' || pType === 'amount_off_order'}
+								<div class="grid gap-[var(--admin-space-stack)] sm:grid-cols-2">
+									<FormField label={m.shop_admin_kind()} id="p_vk">
+										{#snippet control(a)}
+											<Select id={a.id} name="value_kind" bind:value={valueKind}>
+												<option value="percent">{m.shop_admin_kind_percent()}</option>
+												<option value="fixed">{m.shop_admin_kind_fixed()}</option>
+											</Select>
+										{/snippet}
+									</FormField>
+									{#if valueKind === 'percent'}
+										{@render numberField('p_vp', 'value_percent', m.shop_admin_percent_label(), { min: '0.01', max: 100, step: '0.01', required: true })}
+										{@render bahtField('p_cap', 'max_discount_baht', m.promo_max_discount())}
+									{:else}
+										{@render bahtField('p_vb', 'value_baht', m.shop_admin_amount_off(), true)}
+										{#if pType === 'amount_off_products'}
+											<CheckboxRow name="each_item" label={m.promo_each_item()} class="self-end" />
+										{/if}
+									{/if}
+								</div>
+							{/if}
 
-			{#if pType === 'buy_x_get_y'}
-				<div class="grid gap-3 sm:grid-cols-2">
-					<div class="space-y-2">
-						<Label for="p_bq" class="text-xs">{m.promo_buy_quantity()}</Label>
-						<Input id="p_bq" name="buy_quantity" type="number" min="1" required value="2" />
-						{@render targetFields('buy', buyScope, (v) => (buyScope = v), m.promo_buy_items())}
-					</div>
-					<div class="space-y-2">
-						<div class="grid grid-cols-2 gap-2">
-							<div class="space-y-1">
-								<Label for="p_gq" class="text-xs">{m.promo_get_quantity()}</Label>
-								<Input id="p_gq" name="get_quantity" type="number" min="1" required value="1" />
+							{#if pType === 'amount_off_products'}
+								{@render targetFields('target', targetScope, (v) => (targetScope = v), m.promo_applies_to())}
+								<CheckboxRow name="exclude_on_sale" label={m.promo_exclude_on_sale()} />
+							{/if}
+
+							{#if pType === 'buy_x_get_y'}
+								<div class="grid gap-[var(--admin-space-stack)] sm:grid-cols-2">
+									<Stack>
+										{@render numberField('p_bq', 'buy_quantity', m.promo_buy_quantity(), { min: 1, required: true, value: 2 })}
+										{@render targetFields('buy', buyScope, (v) => (buyScope = v), m.promo_buy_items())}
+									</Stack>
+									<Stack>
+										{@render numberField('p_gq', 'get_quantity', m.promo_get_quantity(), { min: 1, required: true, value: 1 })}
+										{@render numberField('p_gp', 'get_percent', m.promo_get_percent(), { min: 1, max: 100, value: 100 })}
+										{@render targetFields('get', getScope, (v) => (getScope = v), m.promo_get_items())}
+									</Stack>
+								</div>
+								{@render numberField('p_upo', 'uses_per_order', m.promo_uses_per_order(), { min: 1 })}
+							{/if}
+
+							{#if pType === 'gift_with_purchase' || pType === 'free_gift'}
+								<div class="grid gap-[var(--admin-space-stack)] sm:grid-cols-2">
+									<FormField label={m.promo_gift_sku()} help={m.promo_gift_help()} id="p_gs" required>
+										{#snippet control(a)}
+											<TextInput id={a.id} aria-describedby={a.describedBy} name="gift_sku" required class="font-mono" placeholder="MINI-5ML" />
+										{/snippet}
+									</FormField>
+									{@render numberField('p_gqq', 'gift_quantity', m.promo_gift_quantity(), { min: 1, value: 1 })}
+								</div>
+								{#if pType === 'gift_with_purchase'}
+									{@render targetFields('buy', buyScope, (v) => (buyScope = v), m.promo_gift_when_buying())}
+								{/if}
+							{/if}
+
+							{#if pType === 'free_shipping'}
+								{@render bahtField('p_msb', 'max_shipping_baht', m.promo_max_shipping())}
+							{/if}
+
+							{#if pType === 'spend_tiers'}
+								<Stack gap="tight">
+									{#each [1, 2, 3] as i (i)}
+										<div class="grid grid-cols-2 gap-2">
+											<TextInput name="tier{i}_min_baht" inputmode="decimal" aria-label={m.promo_tier_min({ n: String(i) })} placeholder={m.promo_tier_min({ n: String(i) })} />
+											<TextInput name="tier{i}_off_baht" inputmode="decimal" aria-label={m.promo_tier_off({ n: String(i) })} placeholder={m.promo_tier_off({ n: String(i) })} />
+										</div>
+									{/each}
+								</Stack>
+							{/if}
+
+							{#if pType !== 'spend_tiers'}
+								<div class="grid gap-[var(--admin-space-stack)] sm:grid-cols-2">
+									{@render bahtField('p_mins', 'min_subtotal_baht', m.shop_admin_min_order())}
+									{@render numberField('p_minq', 'min_quantity', m.promo_min_quantity(), { min: 1 })}
+								</div>
+							{/if}
+						</Section>
+
+						<Section title={m.promo_combines()} description={m.promo_combines_help()}>
+							<div class="px-2">
+								<CheckboxRow name="combines_product" label={m.promo_class_product()} />
+								<CheckboxRow name="combines_order" label={m.promo_class_order()} />
+								<CheckboxRow name="combines_shipping" label={m.promo_class_shipping()} />
 							</div>
-							<div class="space-y-1">
-								<Label for="p_gp" class="text-xs">{m.promo_get_percent()}</Label>
-								<Input id="p_gp" name="get_percent" type="number" min="1" max="100" value="100" />
-							</div>
-						</div>
-						{@render targetFields('get', getScope, (v) => (getScope = v), m.promo_get_items())}
-					</div>
-				</div>
-				<div class="space-y-1 sm:w-1/3">
-					<Label for="p_upo" class="text-xs">{m.promo_uses_per_order()}</Label>
-					<Input id="p_upo" name="uses_per_order" type="number" min="1" />
-				</div>
-			{/if}
+						</Section>
 
-			{#if pType === 'gift_with_purchase' || pType === 'free_gift'}
-				<div class="grid gap-3 sm:grid-cols-2">
-					<div class="space-y-1">
-						<Label for="p_gs" class="text-xs">{m.promo_gift_sku()}</Label>
-						<Input id="p_gs" name="gift_sku" required class="font-mono" placeholder="MINI-5ML" />
-						<p class="text-xs text-muted-foreground">{m.promo_gift_help()}</p>
-					</div>
-					<div class="space-y-1">
-						<Label for="p_gqq" class="text-xs">{m.promo_gift_quantity()}</Label>
-						<Input id="p_gqq" name="gift_quantity" type="number" min="1" value="1" />
-					</div>
-				</div>
-				{#if pType === 'gift_with_purchase'}
-					{@render targetFields('buy', buyScope, (v) => (buyScope = v), m.promo_gift_when_buying())}
+						<Section>
+							<div class="grid gap-[var(--admin-space-stack)] sm:grid-cols-2">
+								{@render numberField('p_mr', 'max_redemptions', m.shop_admin_max_redemptions(), { min: 1 })}
+								{@render numberField('p_mpc', 'max_per_customer', m.shop_admin_max_per_customer(), { min: 1 })}
+							</div>
+							{@render scheduleFields()}
+							<div class="flex flex-wrap justify-end gap-2">
+								<Button type="button" variant="outline" onclick={() => (createOpen = false)}>{m.shop_admin_cancel()}</Button>
+								<Button type="submit" disabled={submitting}>
+									{submitting ? m.shop_admin_creating() : m.promo_create()}
+								</Button>
+							</div>
+						</Section>
+					</form>
+				{:else}
+					<form
+						method="POST"
+						action="?/create"
+						use:enhance={() => {
+							submitting = true;
+							return async ({ update, result }) => {
+								await update({ reset: true });
+								submitting = false;
+								if (result.type === 'success') createOpen = false;
+							};
+						}}
+					>
+						<Section>
+							<div class="grid gap-[var(--admin-space-stack)] sm:grid-cols-2">
+								<FormField
+									label={m.shop_admin_method_label()}
+									id="method"
+									help={method === 'automatic' ? m.shop_admin_automatic_hint() : undefined}
+								>
+									{#snippet control(a)}
+										<Select id={a.id} aria-describedby={a.describedBy} name="method" bind:value={method}>
+											<option value="code">{m.shop_admin_method_code()}</option>
+											<option value="automatic">{m.shop_admin_method_automatic()}</option>
+										</Select>
+									{/snippet}
+								</FormField>
+								<FormField label={m.shop_admin_kind()} id="kind">
+									{#snippet control(a)}
+										<Select id={a.id} name="kind" bind:value={kind}>
+											<option value="percent">{m.shop_admin_kind_percent()}</option>
+											<option value="fixed_satang">{m.shop_admin_kind_fixed()}</option>
+											<!-- Enabled since v3.13's server-priced shipping (#158). -->
+											<option value="free_shipping">{m.shop_admin_kind_free_shipping()}</option>
+										</Select>
+									{/snippet}
+								</FormField>
+							</div>
+
+							{#if method === 'code'}
+								<FormField label={m.shop_admin_code_label()} id="code" required>
+									{#snippet control(a)}
+										<TextInput id={a.id} name="code" required maxlength={32} placeholder={m.shop_admin_code_placeholder()} width="medium" class="font-mono uppercase" />
+									{/snippet}
+								</FormField>
+							{/if}
+
+							{#if kind === 'percent'}
+								{@render numberField('value_percent', 'value_percent', m.shop_admin_percent_label(), { min: '0.01', max: 100, step: '0.01', required: true })}
+							{:else if kind === 'fixed_satang'}
+								{@render bahtField('value_baht', 'value_baht', m.shop_admin_amount_off(), true)}
+							{/if}
+
+							{@render scheduleFields()}
+
+							<!-- One column on phones so a long Thai label never pushes
+							     its field out of line with the others. -->
+							<div class="grid gap-[var(--admin-space-stack)] sm:grid-cols-3">
+								{@render numberField('max_redemptions', 'max_redemptions', m.shop_admin_max_redemptions(), { min: 0 })}
+								{@render numberField('max_per_customer', 'max_per_customer', m.shop_admin_max_per_customer(), { min: 0 })}
+								{@render bahtField('min_order_baht', 'min_order_baht', m.shop_admin_min_order())}
+							</div>
+
+							<FormField label={m.shop_admin_description_internal()} id="description" optional>
+								{#snippet control(a)}
+									<TextInput id={a.id} name="description" maxlength={200} />
+								{/snippet}
+							</FormField>
+
+							<div class="flex flex-wrap justify-end gap-2">
+								<Button type="button" variant="outline" onclick={() => (createOpen = false)}>{m.shop_admin_cancel()}</Button>
+								<Button type="submit" disabled={submitting}>
+									{submitting ? m.shop_admin_creating() : m.shop_admin_create_code()}
+								</Button>
+							</div>
+						</Section>
+					</form>
 				{/if}
-			{/if}
+			</Card>
+		{/if}
 
-			{#if pType === 'free_shipping'}
-				<div class="space-y-1 sm:w-1/3">
-					<Label for="p_msb" class="text-xs">{m.promo_max_shipping()}</Label>
-					<Input id="p_msb" name="max_shipping_baht" inputmode="decimal" />
+		<Card title={m.shop_admin_existing_codes({ count: String(data.codes.length) })} flush>
+			{#if data.codes.length === 0}
+				<p class="type-body ink-subdued px-[var(--admin-space-card)] pb-[var(--admin-space-card)]">
+					{m.shop_admin_no_codes()}
+				</p>
+			{:else}
+				<div class="hidden md:block">
+					<DataTable {columns} rows={data.codes} getKey={(c) => c.id} bare />
 				</div>
-			{/if}
-
-			{#if pType === 'spend_tiers'}
-				<div class="space-y-2">
-					{#each [1, 2, 3] as i (i)}
-						<div class="grid grid-cols-2 gap-2">
-							<Input name="tier{i}_min_baht" inputmode="decimal" aria-label={m.promo_tier_min({ n: String(i) })} placeholder={m.promo_tier_min({ n: String(i) })} />
-							<Input name="tier{i}_off_baht" inputmode="decimal" aria-label={m.promo_tier_off({ n: String(i) })} placeholder={m.promo_tier_off({ n: String(i) })} />
-						</div>
-					{/each}
-				</div>
-			{/if}
-
-			{#if pType !== 'spend_tiers'}
-				<div class="grid gap-3 sm:grid-cols-2">
-					<div class="space-y-1">
-						<Label for="p_mins" class="text-xs">{m.shop_admin_min_order()}</Label>
-						<Input id="p_mins" name="min_subtotal_baht" inputmode="decimal" />
-					</div>
-					<div class="space-y-1">
-						<Label for="p_minq" class="text-xs">{m.promo_min_quantity()}</Label>
-						<Input id="p_minq" name="min_quantity" type="number" min="1" />
-					</div>
-				</div>
-			{/if}
-
-			<fieldset class="space-y-1">
-				<legend class="text-xs font-medium">{m.promo_combines()}</legend>
-				<div class="flex flex-wrap gap-4 text-sm">
-					<label class="flex items-center gap-2"><input type="checkbox" name="combines_product" class="size-4" />{m.promo_class_product()}</label>
-					<label class="flex items-center gap-2"><input type="checkbox" name="combines_order" class="size-4" />{m.promo_class_order()}</label>
-					<label class="flex items-center gap-2"><input type="checkbox" name="combines_shipping" class="size-4" />{m.promo_class_shipping()}</label>
-				</div>
-				<p class="text-xs text-muted-foreground">{m.promo_combines_help()}</p>
-			</fieldset>
-
-			<div class="grid gap-3 sm:grid-cols-4">
-				<div class="space-y-1">
-					<Label for="p_mr" class="text-xs">{m.shop_admin_max_redemptions()}</Label>
-					<Input id="p_mr" name="max_redemptions" type="number" min="1" />
-				</div>
-				<div class="space-y-1">
-					<Label for="p_mpc" class="text-xs">{m.shop_admin_max_per_customer()}</Label>
-					<Input id="p_mpc" name="max_per_customer" type="number" min="1" />
-				</div>
-				<div class="space-y-1">
-					<Label for="p_sa" class="text-xs">{m.promo_starts()}</Label>
-					<Input id="p_sa" name="starts_at" type="datetime-local" />
-				</div>
-				<div class="space-y-1">
-					<Label for="p_ea" class="text-xs">{m.promo_ends()}</Label>
-					<Input id="p_ea" name="ends_at" type="datetime-local" />
-				</div>
-			</div>
-
-			<div class="flex justify-end">
-				<Button type="submit" disabled={submitting}>
-					<Plus class="mr-2 h-4 w-4" />
-					{submitting ? m.shop_admin_creating() : m.promo_create()}
-				</Button>
-			</div>
-		</form>
-	</section>
-	{:else}
-	<section class="space-y-4 rounded-lg border border-border p-4">
-		<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-			{m.shop_admin_new_code()}
-		</h2>
-		<form
-			method="POST"
-			action="?/create"
-			use:enhance={() => {
-				submitting = true;
-				return async ({ update }) => {
-					await update({ reset: true });
-					submitting = false;
-				};
-			}}
-			class="space-y-3"
-		>
-			<div class="grid grid-cols-2 gap-3">
-				<div class="space-y-1">
-					<Label for="method" class="text-xs">{m.shop_admin_method_label()}</Label>
-					<select
-						id="method"
-						name="method"
-						bind:value={method}
-						class="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-					>
-						<option value="code">{m.shop_admin_method_code()}</option>
-						<option value="automatic">{m.shop_admin_method_automatic()}</option>
-					</select>
-					{#if method === 'automatic'}
-						<p class="text-xs text-muted-foreground">{m.shop_admin_automatic_hint()}</p>
-					{/if}
-				</div>
-				<div class="space-y-1">
-					<Label for="kind" class="text-xs">{m.shop_admin_kind()}</Label>
-					<select
-						id="kind"
-						name="kind"
-						bind:value={kind}
-						class="w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-					>
-						<option value="percent">{m.shop_admin_kind_percent()}</option>
-						<option value="fixed_satang">{m.shop_admin_kind_fixed()}</option>
-						<!-- Enabled since v3.13's server-priced shipping (#158) — the
-						     v3.5 "no shipping yet" block is gone. -->
-						<option value="free_shipping">{m.shop_admin_kind_free_shipping()}</option>
-					</select>
-				</div>
-			</div>
-
-			{#if method === 'code'}
-				<div class="space-y-1">
-					<Label for="code" class="text-xs">{m.shop_admin_code_label()}</Label>
-					<Input id="code" name="code" required maxlength={32} placeholder="SAVE10" />
+				<!-- Phones: one stacked row per discount, value and status on
+				     the first line and the on/off action under it, all inside
+				     the screen instead of past the edge of a wide table. -->
+				<div class="md:hidden">
+					<List label={m.shop_admin_discounts()}>
+						{#each data.codes as c (c.id)}
+							<li class="px-[var(--admin-space-card)] py-2">
+								<div class="flex items-start gap-3">
+									<a
+										href={detailHref(c)}
+										class="flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+									>
+										<span class="type-label break-words {c.engineVersion !== 2 && c.method === 'code' ? 'font-mono' : ''}">{nameOf(c)}</span>
+										<span class="type-help ink-subdued">
+											{typeLabel(c)} · {methodLabel(c)} · {m.shop_admin_col_used()} {usedText(c)}
+										</span>
+									</a>
+									<div class="flex shrink-0 flex-col items-end gap-1 pt-2.5">
+										<span class="type-label tabular-nums">{valueText(c)}</span>
+										{@render statusCell(c)}
+									</div>
+								</div>
+								{#if c.engineVersion !== 2}
+									<div class="mt-1 flex justify-end gap-2">
+										{@render toggleForm(c)}
+									</div>
+								{/if}
+							</li>
+						{/each}
+					</List>
 				</div>
 			{/if}
-
-			{#if kind === 'percent'}
-				<div class="space-y-1">
-					<Label for="value_percent" class="text-xs">{m.shop_admin_percent_label()}</Label>
-					<Input
-						id="value_percent"
-						name="value_percent"
-						type="number"
-						min="0.01"
-						max="100"
-						step="0.01"
-						required
-					/>
-				</div>
-			{:else if kind === 'fixed_satang'}
-				<div class="space-y-1">
-					<Label for="value_baht" class="text-xs">{m.shop_admin_amount_off()}</Label>
-					<Input
-						id="value_baht"
-						name="value_baht"
-						inputmode="decimal"
-						pattern={'[0-9]+(\\.[0-9]{1,2})?'}
-						required
-					/>
-				</div>
-			{/if}
-
-			<div class="grid grid-cols-3 gap-3">
-				<div class="space-y-1">
-					<Label for="max_redemptions" class="text-xs">{m.shop_admin_max_redemptions()}</Label>
-					<Input id="max_redemptions" name="max_redemptions" type="number" min="0" />
-				</div>
-				<div class="space-y-1">
-					<Label for="max_per_customer" class="text-xs">{m.shop_admin_max_per_customer()}</Label>
-					<Input id="max_per_customer" name="max_per_customer" type="number" min="0" />
-				</div>
-				<div class="space-y-1">
-					<Label for="min_order_baht" class="text-xs">{m.shop_admin_min_order()}</Label>
-					<Input
-						id="min_order_baht"
-						name="min_order_baht"
-						inputmode="decimal"
-						pattern={'[0-9]+(\\.[0-9]{1,2})?'}
-					/>
-				</div>
-			</div>
-
-			<div class="space-y-1">
-				<Label for="description" class="text-xs">{m.shop_admin_description_internal()}</Label>
-				<Input id="description" name="description" maxlength={200} />
-			</div>
-
-			<div class="flex justify-end">
-				<Button type="submit" disabled={submitting}>
-					<Plus class="mr-2 h-4 w-4" />
-					{submitting ? m.shop_admin_creating() : m.shop_admin_create_code()}
-				</Button>
-			</div>
-		</form>
-	</section>
-	{/if}
-
-	<section>
-		<h2 class="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-			{m.shop_admin_existing_codes({ count: String(data.codes.length) })}
-		</h2>
-		<DataTable {columns} rows={data.codes} getKey={(c) => c.id}>
-			{#snippet empty()}
-				<p class="text-sm text-muted-foreground">{m.shop_admin_no_codes()}</p>
-			{/snippet}
-		</DataTable>
-	</section>
-	</div>
-</PageShell>
+		</Card>
+	</Stack>
+</Page>

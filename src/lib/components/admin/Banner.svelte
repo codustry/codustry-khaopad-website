@@ -44,7 +44,7 @@
 <div
 	role={tone === 'critical' ? 'alert' : 'status'}
 	class={cn(
-		'flex items-start gap-3 rounded-[var(--admin-radius-card)] border px-4 py-3 text-sm',
+		'type-body flex items-start gap-3 rounded-[var(--admin-radius-card)] border px-4 py-3',
 		STYLES[tone],
 		className
 	)}

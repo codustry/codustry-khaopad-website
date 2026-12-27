@@ -66,6 +66,7 @@ import {
 import type { PaymentEventOutcome } from "$plugins/shop/schema-cart";
 import { findOrderForWebhook } from "./lookup";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const POST: RequestHandler = async ({
   request,
@@ -73,6 +74,7 @@ export const POST: RequestHandler = async ({
   url,
   locals,
 }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) return json({ ok: false, code: "NO_PLATFORM" }, { status: 503 });
 

@@ -14,6 +14,7 @@
 	 * hear `aria-required` from the control instead).
 	 */
 	import { cn } from '$lib/utils';
+	import * as m from '$lib/paraglide/messages';
 	import type { Snippet } from 'svelte';
 
 	export type FieldControlAttrs = {
@@ -28,6 +29,7 @@
 		help,
 		error,
 		required = false,
+		optional = false,
 		id,
 		labelHidden = false,
 		class: className = '',
@@ -37,6 +39,9 @@
 		help?: string;
 		error?: string | null;
 		required?: boolean;
+		/** Shows "(optional)" after the label. Use on the few optional
+		 *  fields of a mostly required form, never with `required`. */
+		optional?: boolean;
 		/** Control id; generated when omitted. */
 		id?: string;
 		/** Keep the label for screen readers only. */
@@ -54,16 +59,17 @@
 	);
 </script>
 
-<div class={cn('space-y-1.5', className)}>
-	<label for={controlId} class={cn('block text-sm font-medium', labelHidden && 'sr-only')}>
+<div class={cn('flex min-w-0 flex-col gap-[var(--admin-space-field)]', className)}>
+	<label for={controlId} class={cn('type-label block text-foreground', labelHidden && 'sr-only')}>
 		{label}
-		{#if required}<span class="text-destructive" aria-hidden="true">*</span>{/if}
+		{#if required}<span class="ink-critical" aria-hidden="true">*</span>{/if}
+		{#if optional && !required}<span class="type-regular ink-subdued ml-1">{m.admin_kit_optional()}</span>{/if}
 	</label>
 	{@render control({ id: controlId, describedBy, invalid: Boolean(error), required })}
 	{#if error}
-		<p id={errorId} class="text-[13px] leading-[18px] text-destructive">{error}</p>
+		<p id={errorId} class="type-help ink-critical">{error}</p>
 	{/if}
 	{#if help}
-		<p id={helpId} class="text-[13px] leading-[18px] text-muted-foreground">{help}</p>
+		<p id={helpId} class="type-help ink-subdued">{help}</p>
 	{/if}
 </div>

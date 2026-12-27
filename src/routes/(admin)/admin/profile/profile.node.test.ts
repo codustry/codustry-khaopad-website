@@ -53,6 +53,7 @@ const changePasswordAction = (() => {
 /** The body of the `updateProfile` action. */
 const updateProfileAction = server.slice(
   server.indexOf("updateProfile: async"),
+  server.indexOf("updateLanguage: async"),
 );
 
 describe("profile page — password change", () => {

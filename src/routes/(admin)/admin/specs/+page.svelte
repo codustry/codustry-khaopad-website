@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { Ruler, Plus, Boxes } from '@lucide/svelte';
+	import { Plus, Boxes } from '@lucide/svelte';
 	import { Badge, Button, Input, Label } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
-	import { PageShell, PageHeader, DataTable } from '$lib/components/admin';
+	import { adminBrand } from '$lib/components/admin/admin-title';
+	import { Page, DataTable } from '$lib/components/admin';
 	import type { Column } from '$lib/components/admin';
 	import type { PageData, ActionData } from './$types';
 
@@ -104,15 +105,14 @@
 {/snippet}
 
 <svelte:head>
-	<title>{m.admin_nav_specs()} — {m.cms_app_name()}</title>
+	<title>{m.admin_nav_specs()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader
-		title={m.admin_nav_specs()}
-		description={m.admin_specs_help()}
-		icon={Ruler}
-	/>
+<Page
+	width="wide"
+	title={m.admin_nav_specs()}
+	description={m.admin_specs_help()}
+>
 
 	{#if form?.error}
 		<div role="alert"
@@ -130,7 +130,7 @@
 	{/if}
 
 	{#if data.canManage}
-		<section class="mb-6 space-y-4 rounded-lg border border-border p-4">
+		<section class="mb-[var(--admin-space-section)] space-y-4 rounded-lg border border-border p-4">
 			<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
 				{m.admin_specs_new_attribute()}
 			</h2>
@@ -385,4 +385,4 @@
 			</div>
 		{/each}
 	</section>
-</PageShell>
+</Page>

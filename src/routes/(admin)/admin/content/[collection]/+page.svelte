@@ -1,16 +1,20 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { Plus, Star } from '@lucide/svelte';
 	import { Badge, Button, Input, Label } from '$lib/components/ui';
 	import {
-		PageShell,
-		PageHeader,
+		Page,
 		DataTable,
 		StatusBadge,
 	} from '$lib/components/admin';
 	import type { Column } from '$lib/components/admin';
+	import {
+		collectionKindLabel,
+		fieldTypeLabel,
+	} from '$lib/components/admin/field-type-labels';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -42,9 +46,9 @@
 	type Entry = PageData['entries'][number];
 
 	const fieldColumns: Column<Field>[] = $derived([
-		{ key: 'apiId', header: 'API id', cell: fieldApiIdCell },
-		{ key: 'type', header: 'Type', cell: fieldTypeCell },
-		{ key: 'flags', header: 'Flags', cell: fieldFlagsCell },
+		{ key: 'apiId', header: m.admin_content_col_api_id(), cell: fieldApiIdCell },
+		{ key: 'type', header: m.admin_reg_type(), cell: fieldTypeCell },
+		{ key: 'flags', header: m.admin_content_col_flags(), cell: fieldFlagsCell },
 		...(data.canEditSchema
 			? [
 					{
@@ -59,9 +63,9 @@
 	]);
 
 	const entryColumns: Column<Entry>[] = $derived([
-		{ key: 'slug', header: 'Slug', cell: entrySlugCell },
-		{ key: 'status', header: 'Status', cell: entryStatusCell },
-		{ key: 'updatedAt', header: 'Updated', cell: entryUpdatedCell },
+		{ key: 'slug', header: m.cms_slug(), cell: entrySlugCell },
+		{ key: 'status', header: m.admin_reg_status(), cell: entryStatusCell },
+		{ key: 'updatedAt', header: m.admin_reg_updated(), cell: entryUpdatedCell },
 		{
 			key: 'actions',
 			header: '',
@@ -77,17 +81,17 @@
 {/snippet}
 
 {#snippet fieldTypeCell(f: Field)}
-	<span class="text-xs text-muted-foreground">{f.type}</span>
+	<span class="text-xs text-muted-foreground">{fieldTypeLabel(f.type)}</span>
 {/snippet}
 
 {#snippet fieldFlagsCell(f: Field)}
 	<div class="flex flex-wrap gap-1">
-		{#if f.required}<Badge variant="outline">required</Badge>{/if}
-		{#if f.localized}<Badge variant="outline">i18n</Badge>{/if}
-		{#if f.unique}<Badge variant="outline">unique</Badge>{/if}
+		{#if f.required}<Badge variant="outline">{m.admin_reg_flag_required()}</Badge>{/if}
+		{#if f.localized}<Badge variant="outline">{m.admin_reg_flag_localized()}</Badge>{/if}
+		{#if f.unique}<Badge variant="outline">{m.admin_reg_flag_unique()}</Badge>{/if}
 		{#if f.promoted}
-			<Badge title="Indexed generated column">
-				<Star class="mr-1 h-3 w-3" />indexed
+			<Badge title={m.admin_reg_indexed_title()}>
+				<Star class="mr-1 h-3 w-3" />{m.admin_reg_flag_indexed()}
 			</Badge>
 		{/if}
 	</div>
@@ -97,7 +101,7 @@
 	<form method="POST" action="?/removeField" use:enhance>
 		<input type="hidden" name="apiId" value={f.apiId} />
 		<Button type="submit" variant="ghost" size="sm" class="text-destructive">
-			Remove
+			{m.admin_reg_remove()}
 		</Button>
 	</form>
 {/snippet}
@@ -126,35 +130,34 @@
 			variant="ghost"
 			size="sm"
 		>
-			Edit
+			{m.cms_edit()}
 		</Button>
 		<form method="POST" action="?/deleteEntry" use:enhance>
 			<input type="hidden" name="id" value={e.id} />
 			<Button type="submit" variant="ghost" size="sm" class="text-destructive">
-				Delete
+				{m.cms_delete()}
 			</Button>
 		</form>
 	</div>
 {/snippet}
 
 <svelte:head>
-	<title>{c.apiId} — {m.cms_app_name()}</title>
+	<title>{c.apiId} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader
-		title={c.apiId}
-		breadcrumbs={[
-			{ label: 'Content types', href: resolve('/(admin)/admin/content') },
-			{ label: c.apiId },
-		]}
-		class="[&_h1]:font-mono"
-	>
-		{#snippet actions()}
-			<Badge variant="outline">{c.kind}</Badge>
-			{#if c.localized}<Badge variant="outline">i18n</Badge>{/if}
-		{/snippet}
-	</PageHeader>
+{#snippet kindMeta()}
+	<Badge variant="outline">{collectionKindLabel(c.kind)}</Badge>
+	{#if c.localized}<Badge variant="outline">{m.admin_reg_flag_localized()}</Badge>{/if}
+{/snippet}
+
+<Page
+	width="wide"
+	title={c.apiId}
+	backHref={resolve('/(admin)/admin/content')}
+	backLabel={m.admin_reg_content_types()}
+	titleMeta={kindMeta}
+	class="[&_h1]:font-mono"
+>
 
 	{#if form?.error}
 		<div role="alert"
@@ -172,11 +175,11 @@
 	{/if}
 
 	<!-- ── Fields ───────────────────────────────────────────── -->
-	<section class="mb-6 space-y-3">
+	<section class="mb-[var(--admin-space-section)] space-y-3">
 		<h2
 			class="text-sm font-semibold uppercase tracking-wider text-muted-foreground"
 		>
-			Fields ({c.fields.length})
+			{m.admin_content_col_fields()} ({c.fields.length})
 		</h2>
 
 		{#if c.fields.length > 0}
@@ -184,17 +187,17 @@
 				columns={fieldColumns}
 				rows={c.fields}
 				getKey={(f) => f.id}
-				caption="Fields"
+				caption={m.admin_content_col_fields()}
 			/>
 		{:else}
 			<p class="text-sm text-muted-foreground">
-				No fields yet — add one below before creating entries.
+				{m.admin_reg_no_fields()}
 			</p>
 		{/if}
 
 		{#if data.canEditSchema}
 			<details class="rounded-lg border border-border p-4">
-				<summary class="cursor-pointer text-sm font-medium">Add a field</summary>
+				<summary class="cursor-pointer text-sm font-medium">{m.admin_reg_add_a_field()}</summary>
 				<form
 					method="POST"
 					action="?/addField"
@@ -209,11 +212,11 @@
 				>
 					<div class="grid grid-cols-3 gap-3">
 						<div class="space-y-1">
-							<Label for="apiId" class="text-xs">API id</Label>
+							<Label for="apiId" class="text-xs">{m.admin_content_col_api_id()}</Label>
 							<Input id="apiId" name="apiId" required maxlength={63} />
 						</div>
 						<div class="space-y-1">
-							<Label for="type" class="text-xs">Type</Label>
+							<Label for="type" class="text-xs">{m.admin_reg_type()}</Label>
 							<select
 								id="type"
 								name="type"
@@ -221,12 +224,12 @@
 								class="w-full rounded-md border border-input bg-transparent px-3 py-1.5 text-sm"
 							>
 								{#each data.fieldTypes as t (t)}
-									<option value={t}>{t}</option>
+									<option value={t}>{fieldTypeLabel(t)}</option>
 								{/each}
 							</select>
 						</div>
 						<div class="space-y-1">
-							<Label for="position" class="text-xs">Position</Label>
+							<Label for="position" class="text-xs">{m.admin_reg_position()}</Label>
 							<Input id="position" name="position" type="number" value="0" />
 						</div>
 					</div>
@@ -234,20 +237,20 @@
 					{#if needsOptions}
 						<div class="space-y-1">
 							<Label for="options" class="text-xs">
-								Options (comma-separated)
+								{m.admin_reg_options_csv()}
 							</Label>
 							<Input
 								id="options"
 								name="options"
 								required
-								placeholder="draft, review, live"
+								placeholder={m.admin_reg_options_placeholder()}
 							/>
 						</div>
 					{/if}
 
 					{#if needsTarget}
 						<div class="space-y-1">
-							<Label for="target" class="text-xs">Target content type</Label>
+							<Label for="target" class="text-xs">{m.admin_reg_target_type()}</Label>
 							<select
 								id="target"
 								name="target"
@@ -264,31 +267,31 @@
 					{#if needsAllowed}
 						<div class="space-y-1">
 							<Label for="allowed" class="text-xs">
-								Allowed components (comma-separated)
+								{m.admin_reg_allowed_components()}
 							</Label>
 							<Input
 								id="allowed"
 								name="allowed"
 								required
 								placeholder={componentTargets.map((t) => t.apiId).join(', ') ||
-									'create a component type first'}
+									m.admin_reg_create_component_first()}
 							/>
 							<p class="text-xs text-muted-foreground">
-								Must be component-kind types. Several makes it a dynamic zone.
+								{m.admin_reg_allowed_components_help()}
 							</p>
 						</div>
 					{/if}
 
 					{#if needsCardinality}
 						<div class="space-y-1">
-							<Label for="cardinality" class="text-xs">Cardinality</Label>
+							<Label for="cardinality" class="text-xs">{m.admin_reg_cardinality()}</Label>
 							<select
 								id="cardinality"
 								name="cardinality"
 								class="w-full rounded-md border border-input bg-transparent px-3 py-1.5 text-sm"
 							>
-								<option value="one">one</option>
-								<option value="many">many (ordered)</option>
+								<option value="one">{m.admin_reg_cardinality_one()}</option>
+								<option value="many">{m.admin_reg_cardinality_many()}</option>
 							</select>
 						</div>
 					{/if}
@@ -302,7 +305,7 @@
 								value="true"
 								class="h-4 w-4 rounded border-input"
 							/>
-							Required
+							{m.admin_reg_required()}
 						</label>
 						{#if c.localized}
 							<label class="flex items-center gap-2">
@@ -313,7 +316,7 @@
 									value="true"
 									class="h-4 w-4 rounded border-input"
 								/>
-								Per-locale
+								{m.admin_reg_per_locale()}
 							</label>
 						{/if}
 						<label class="flex items-center gap-2">
@@ -324,7 +327,7 @@
 								value="true"
 								class="h-4 w-4 rounded border-input"
 							/>
-							Unique
+							{m.admin_reg_unique()}
 						</label>
 						{#if canPromote}
 							<label class="flex items-center gap-2">
@@ -335,10 +338,9 @@
 									value="true"
 									class="h-4 w-4 rounded border-input"
 								/>
-								Indexed
+								{m.admin_reg_indexed()}
 								<span class="text-xs text-muted-foreground">
-									(needed to filter/sort by it — spends part of D1's
-									100-column budget)
+									{m.admin_reg_indexed_help()}
 								</span>
 							</label>
 						{/if}
@@ -347,7 +349,7 @@
 					<div class="flex justify-end">
 						<Button type="submit" disabled={submitting}>
 							<Plus class="mr-2 h-4 w-4" />
-							{submitting ? 'Adding…' : 'Add field'}
+							{submitting ? m.admin_reg_adding() : m.admin_reg_add_field()}
 						</Button>
 					</div>
 				</form>
@@ -361,7 +363,7 @@
 			<h2
 				class="text-sm font-semibold uppercase tracking-wider text-muted-foreground"
 			>
-				Entries
+				{m.admin_content_col_entries()}
 			</h2>
 			{#if c.fields.length > 0}
 				<Button
@@ -371,7 +373,7 @@
 					})}
 					size="sm"
 				>
-					<Plus class="mr-2 h-4 w-4" /> New entry
+					<Plus class="mr-2 h-4 w-4" /> {m.admin_reg_new_entry()}
 				</Button>
 			{/if}
 		</div>
@@ -380,21 +382,20 @@
 			columns={entryColumns}
 			rows={data.entries}
 			getKey={(e) => e.id}
-			caption="Entries"
+			caption={m.admin_content_col_entries()}
 		>
 			{#snippet empty()}
 				<p class="text-sm text-muted-foreground">
 					{c.fields.length === 0
-						? 'Add a field first, then create entries.'
-						: 'No entries yet.'}
+						? m.admin_reg_add_field_first()
+						: m.admin_reg_no_entries()}
 				</p>
 			{/snippet}
 		</DataTable>
 		{#if data.entries.length > 0 && data.entries.length === data.entryPageSize}
 			<p class="text-xs text-muted-foreground">
-				Showing the {data.entryPageSize} most recently updated. Paging lands
-				with the list-view work.
+				{m.admin_reg_showing_recent({ count: data.entryPageSize })}
 			</p>
 		{/if}
 	</section>
-</PageShell>
+</Page>

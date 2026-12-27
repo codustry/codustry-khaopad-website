@@ -10,8 +10,10 @@ import {
   safeRedirectPath,
 } from "$lib/server/shop/discount-link";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
-export const GET: RequestHandler = ({ cookies, url, params }) => {
+export const GET: RequestHandler = async ({ cookies, url, params, locals }) => {
+  await requireShopEnabled(locals);
   const locale = toLocale(cookies.get(cookieName) ?? DEFAULT_LOCALE);
   const location = safeRedirectPath(
     url.searchParams.get("redirect"),

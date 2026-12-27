@@ -121,7 +121,7 @@
 -->
 <span
 	class={cn(
-		'inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium leading-4',
+		'type-caption type-medium inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-full px-2 py-px',
 		TONE_CLASSES[resolvedTone],
 		className
 	)}

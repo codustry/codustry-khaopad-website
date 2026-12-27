@@ -54,14 +54,14 @@
 	} = $props();
 </script>
 
-<header class={cn('mb-5 lg:mb-6', className)}>
+<header class={cn('mb-[var(--admin-space-header)]', className)}>
 	{#if breadcrumbs?.length}
 		<!--
 			`aria-label` distinguishes this nav from the sidebar nav; without
 			it a screen reader announces two unlabelled "navigation" regions.
 		-->
-		<nav aria-label="Breadcrumb" class="mb-2">
-			<ol class="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
+		<nav aria-label={m.admin_breadcrumb()} class="mb-2">
+			<ol class="type-body ink-subdued flex flex-wrap items-center gap-1">
 				{#each breadcrumbs as crumb, i (crumb.label + i)}
 					<li class="flex items-center gap-1">
 						{#if i > 0}
@@ -95,7 +95,7 @@
 			{#if backHref}
 				<a
 					href={backHref}
-					class="-ml-1 mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:mt-0"
+					class="-my-1.5 -ml-3 grid h-11 w-11 shrink-0 place-items-center rounded-md md:my-0 md:-ml-1 md:mt-0.5 md:h-8 md:w-8 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:mt-0"
 					aria-label={backLabel ? m.admin_back_to({ label: backLabel }) : m.admin_back()}
 					title={backLabel ? m.admin_back_to({ label: backLabel }) : m.admin_back()}
 				>
@@ -108,13 +108,16 @@
 			{/if}
 			<div class="min-w-0 flex-1">
 				<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-					<h1 class="min-w-0 truncate text-xl font-semibold tracking-tight lg:text-2xl">{title}</h1>
+					<!-- Three lines at most on a phone, so a very long product name does
+					     not push the first field off the screen; the full name is the
+					     tooltip and sits in the form below. -->
+					<h1 class="type-title line-clamp-3 min-w-0 break-words md:line-clamp-none" title={title}>{title}</h1>
 					{#if titleMeta}
 						<div class="flex flex-wrap items-center gap-1.5">{@render titleMeta()}</div>
 					{/if}
 				</div>
 				{#if description}
-					<p class="mt-1 text-sm text-muted-foreground">{description}</p>
+					<p class="type-body ink-subdued mt-1">{description}</p>
 				{/if}
 			</div>
 		</div>

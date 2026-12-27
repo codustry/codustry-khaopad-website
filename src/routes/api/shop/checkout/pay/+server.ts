@@ -42,6 +42,7 @@ import { dbErrorMessage } from "$lib/db-error";
 import { error, json } from "@sveltejs/kit";
 import { OrderService } from "$plugins/shop/order-service";
 import {
+  PUBLIC_PROVIDER_UNAVAILABLE_MESSAGE,
   diagnoseProviderConfig,
   providerConfigMessage,
   resolveProviderForMethod,
@@ -73,6 +74,7 @@ import {
   codRef,
 } from "$plugins/shop/cod";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 /** How long a created charge stays payable (Beam: QR 30 min, link 60). */
 const QR_HOLD_MS = 30 * 60 * 1000;
@@ -85,6 +87,7 @@ export const POST: RequestHandler = async ({
   cookies,
   locals,
 }) => {
+  await requireShopEnabled(locals);
   // Checkout creates orders and initiates charges — the highest-value
   // state change in the app, and it had no provenance check at all
   // while the lower-stakes cart routes did.
@@ -220,14 +223,15 @@ export const POST: RequestHandler = async ({
     // Key names only, never values.
     const diagnosis = await diagnoseProviderConfig(env, attempted);
     const message = providerConfigMessage(attempted, body.method, diagnosis);
+    // The detail (key names, the admin path) goes to the operator's log
+    // only. This endpoint answers shoppers: the response carries a
+    // neutral message and the code, which the storefront localizes.
     console.error(`[shop.pay] ${order.orderNumber}: ${message}`);
     return json(
       {
         ok: false,
         code: "PAYMENT_PROVIDER_NOT_CONFIGURED",
-        message,
-        missing: diagnosis.missing,
-        undecryptable: diagnosis.undecryptable,
+        message: PUBLIC_PROVIDER_UNAVAILABLE_MESSAGE,
       },
       { status: 503 },
     );

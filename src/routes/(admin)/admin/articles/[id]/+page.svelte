@@ -2,6 +2,9 @@
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { localizedTitle } from '$lib/i18n/localized-title';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import ArticleForm from '../ArticleForm.svelte';
 	import Sparkline from '$lib/components/analytics/Sparkline.svelte';
 	import RelatedProductsEditor from '$lib/components/admin/RelatedProductsEditor.svelte';
@@ -45,7 +48,9 @@
 			? 'scheduled'
 			: status
 	);
-	const title = $derived(data.article.localizations.en?.title || data.article.slug);
+	const title = $derived(
+		localizedTitle(data.article.localizations, getLocale(), data.article.slug)
+	);
 
 	let saving = $state(false);
 	let toggleForm = $state<HTMLFormElement | null>(null);
@@ -93,7 +98,7 @@
 </script>
 
 <svelte:head>
-	<title>{m.cms_edit_article()} — {m.cms_app_name()}</title>
+	<title>{m.cms_edit_article()} — {adminBrand()}</title>
 </svelte:head>
 
 <!--
@@ -117,6 +122,7 @@
 <form bind:this={deleteForm} method="POST" action="?/delete" class="hidden" use:enhance></form>
 
 <Page
+	width="default"
 	{title}
 	backHref={resolve('/(admin)/admin/articles')}
 	backLabel={m.cms_articles()}

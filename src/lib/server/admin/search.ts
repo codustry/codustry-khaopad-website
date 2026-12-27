@@ -42,6 +42,10 @@ function escapeLike(s: string): string {
  * reading off a support request — "KHP-2026-…" or the start of an
  * address — and prefix LIKE stays index-friendly on the unique
  * order_number column.
+ *
+ * The one exception: a query of 3+ digits also matches anywhere in the
+ * order number, because that is how an owner reads a number back on
+ * the phone ("90013", not "KHP-2026-90013").
  */
 export async function searchAdminOrders(
   db: SearchDb,
@@ -52,11 +56,13 @@ export async function searchAdminOrders(
   if (trimmed.length < MIN_QUERY_LENGTH) return [];
   const lim = Math.max(1, Math.min(limit, 20));
   const pattern = `${escapeLike(trimmed)}%`;
+  const digits = /^\d{3,}$/.test(trimmed) ? `%${trimmed}%` : null;
   const rows = (await db.all(sql`
     SELECT id, order_number, email, status
     FROM shop_orders
     WHERE order_number LIKE ${pattern} ESCAPE '\\'
        OR email LIKE ${pattern} ESCAPE '\\'
+       OR (${digits} IS NOT NULL AND order_number LIKE ${digits})
     ORDER BY created_at DESC
     LIMIT ${lim}
   `)) as Array<{
@@ -92,6 +98,8 @@ export async function searchAdminProducts(
   db: SearchDb,
   query: string,
   limit = 5,
+  /** Whose title to show: the admin's locale, then English, then any. */
+  locale = "en",
 ): Promise<AdminProductHit[]> {
   const trimmed = query.trim();
   if (trimmed.length < MIN_QUERY_LENGTH) return [];
@@ -116,7 +124,7 @@ export async function searchAdminProducts(
         p.id,
         p.slug,
         p.status,
-        COALESCE(en.title, (
+        COALESCE(own.title, en.title, (
           SELECT l.title FROM shop_product_localizations AS l
           WHERE l.product_id = p.id LIMIT 1
         )) AS title,
@@ -125,6 +133,8 @@ export async function searchAdminProducts(
       LEFT JOIN hit ON hit.product_id = p.id
       LEFT JOIN shop_product_localizations AS en
         ON en.product_id = p.id AND en.locale = 'en'
+      LEFT JOIN shop_product_localizations AS own
+        ON own.product_id = p.id AND own.locale = ${locale}
       WHERE hit.product_id IS NOT NULL
          OR p.slug LIKE ${pattern} ESCAPE '\\'
       GROUP BY p.id
@@ -137,11 +147,13 @@ export async function searchAdminProducts(
         p.id,
         p.slug,
         p.status,
-        COALESCE(en.title, MIN(l.title)) AS title
+        COALESCE(own.title, en.title, MIN(l.title)) AS title
       FROM shop_products AS p
       LEFT JOIN shop_product_localizations AS l ON l.product_id = p.id
       LEFT JOIN shop_product_localizations AS en
         ON en.product_id = p.id AND en.locale = 'en'
+      LEFT JOIN shop_product_localizations AS own
+        ON own.product_id = p.id AND own.locale = ${locale}
       WHERE l.title LIKE ${pattern} ESCAPE '\\'
          OR p.slug LIKE ${pattern} ESCAPE '\\'
       GROUP BY p.id

@@ -9,6 +9,7 @@
 	import { resolve } from '$app/paths';
 	import { Pencil, Trash2 } from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Button } from '$lib/components/ui';
 	import Page from '$lib/components/admin/Page.svelte';
 	import IndexTable from '$lib/components/admin/IndexTable.svelte';
@@ -99,7 +100,7 @@
 </script>
 
 <svelte:head>
-	<title>{m.admin_synonyms_title()} — {m.cms_app_name()}</title>
+	<title>{m.admin_synonyms_title()} — {adminBrand()}</title>
 </svelte:head>
 
 {#snippet termsCell(group: Group)}
@@ -142,7 +143,7 @@
 {/each}
 
 <Page
-	width="wide"
+	width="narrow"
 	title={m.admin_synonyms_title()}
 	description={m.admin_synonyms_help()}
 	backHref={resolve('/(admin)/admin/settings')}

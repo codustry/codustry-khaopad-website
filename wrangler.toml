@@ -63,6 +63,9 @@ id = "ed4b892b93d746de8fdcf000225a9306"
 WORKERS_ENV = "production"
 SUPPORTED_LOCALES = "en,th"
 DEFAULT_LOCALE = "en"
+# Khao Pad 5.1: the admin falls back to ADMIN_DEFAULT_LOCALE (engine default
+# "th"). Keep the 5.0 behaviour of an English admin on this English-first site.
+ADMIN_DEFAULT_LOCALE = "en"
 # www is canonical: the apex 301s to it via a Redirect Rule, and both
 # hostnames are attached to this Worker as Custom Domains.
 PUBLIC_SITE_URL = "https://www.codustry.com"
@@ -125,6 +128,9 @@ id = "8553ce1bda1f44b39e54d902d8db06ca"
 WORKERS_ENV = "staging"
 SUPPORTED_LOCALES = "en,th"
 DEFAULT_LOCALE = "en"
+# Khao Pad 5.1: the admin falls back to ADMIN_DEFAULT_LOCALE (engine default
+# "th"). Keep the 5.0 behaviour of an English admin on this English-first site.
+ADMIN_DEFAULT_LOCALE = "en"
 PUBLIC_SITE_URL = "https://test.codustry.com"
 RESEND_FROM = "no-reply@codustry.com"
 CMS_SITE_URL = "https://test.codustry.com"

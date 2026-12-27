@@ -5,6 +5,8 @@ import { CartService } from "$plugins/shop/cart-service";
 import { readCartSession } from "$plugins/shop/cart-cookie";
 import { resolveFeedUrl } from "$plugins/careers/service";
 import { publicSiteSettings } from "$lib/server/public-settings";
+import { requestSettings } from "$lib/server/plugins/enabled";
+import { isPluginEnabled } from "$lib/plugins/optional";
 import {
   CLOUDFLARE_WEB_ANALYTICS_CSP,
   mergeCspAdditions,
@@ -22,12 +24,22 @@ export const load: LayoutServerLoad = async ({
   depends("/api/shop/cart");
   // The independent reads run together: on an uncached render they were
   // three-plus sequential D1 round trips before the page could start.
-  const [siteSettings, privacyPage, nav, cartItemCount] = await Promise.all([
-    locals.content.getSettings().catch(() => null),
+  // `requestSettings` shares this read with the page load (the shop
+  // gate on engine shop routes reads the same promise).
+  const [siteSettings, privacyPage, nav, cartCount] = await Promise.all([
+    requestSettings(locals),
     locals.content.getPageBySlug("privacy-policy").catch(() => null),
     loadNavigation(locals.content, ["primary", "footer"]),
     loadCartItemCount(),
   ]);
+  // Optional shop plugin (off by default): while it is off the
+  // storefront has no shop at all, so no cart badge and no Shop / cart /
+  // account links in the default header. Read per request, so turning
+  // it on in Settings needs no redeploy. (The cart count only ever READS
+  // an existing cookie; it never mints one, so running it in parallel
+  // costs a shop-less site nothing.)
+  const hasShop = isPluginEnabled("shop", siteSettings?.enabledPlugins ?? []);
+  const cartItemCount = hasShop ? cartCount : 0;
   // Never read the consent cookie (or any other per-visitor value that
   // ends up in the page) here for rendering. Cookieless responses are
   // edge-cached by URL and served to everyone, so the SSR output must
@@ -113,13 +125,23 @@ export const load: LayoutServerLoad = async ({
   // would advertise a dead page on every install that doesn't recruit.
   const hasCareers = resolveFeedUrl(platform?.env) !== null;
 
+  // v5.1 SF-06: the site's own one-line description for meta tags and
+  // the home hero — the operator's hero subtitle (per locale, English
+  // fallback). Null falls back to a neutral message, never engine copy.
+  const heroSubtitle = siteSettings?.homepageHeroSubtitle as
+    Partial<Record<Locale, string>> | undefined;
+  const siteDescription =
+    heroSubtitle?.[locale]?.trim() || heroSubtitle?.en?.trim() || null;
+
   return {
     locale: locals.locale,
+    siteDescription,
     // Only the keys public components read; never secrets such as
     // newsletter.resendKey or operator contact details.
     siteSettings: publicSiteSettings(siteSettings),
     hasPrivacyPage,
     hasCareers,
+    hasShop,
     // Resized shop images need Cloudflare Image Transformations on the
     // zone; opt-in per deployment (see $lib/shop/image).
     imageTransforms: platform?.env?.IMAGE_TRANSFORMS === "true",

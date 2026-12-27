@@ -112,7 +112,7 @@
 				onclick={() => (active = loc.code)}
 				onkeydown={(e) => onKeydown(e, i)}
 				class={cn(
-					'inline-flex min-h-9 items-center gap-1.5 rounded-[calc(var(--admin-radius-control)-2px)] px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+					'inline-flex min-h-11 items-center gap-1.5 rounded-[calc(var(--admin-radius-control)-2px)] px-3 text-sm font-medium md:min-h-9 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
 					selected
 						? 'bg-card text-foreground shadow-sm'
 						: 'text-muted-foreground hover:text-foreground'

@@ -19,7 +19,25 @@
   // $lib/i18n doesn't re-export the (server-typed) Locale; derive it.
   type Locale = ReturnType<typeof toLocale>;
 
-  let { locale }: { locale: Locale } = $props();
+  let {
+    locale,
+    variant = "inline",
+    suggest = true,
+  }: {
+    locale: Locale;
+    /**
+     * Product suggestions as you type (/api/public/shop/search). Off
+     * while the shop plugin is off: that endpoint 404s then, and the
+     * form still submits to the full results page.
+     */
+    suggest?: boolean;
+    /**
+     * `inline` sits in the desktop header row; `block` fills the phone
+     * menu at 44px / 16px, so iOS does not zoom on focus (v5.1 SF-11).
+     */
+    variant?: "inline" | "block";
+  } = $props();
+  const uid = $props.id();
 
   type Hit = { slug: string; title: string; priceFromSatang: number | null };
 
@@ -31,14 +49,14 @@
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let requestSeq = 0;
 
-  const listboxId = "header-search-listbox";
-  const optionId = (i: number) => `header-search-option-${i}`;
+  const listboxId = `header-search-listbox-${uid}`;
+  const optionId = (i: number) => `header-search-option-${uid}-${i}`;
 
   function search(q: string) {
     clearTimeout(debounceTimer);
     // MIN_QUERY_LENGTH server-side is 2; mirror it here to skip
     // pointless round-trips.
-    if (q.length < 2) {
+    if (!suggest || q.length < 2) {
       results = [];
       return;
     }
@@ -97,7 +115,7 @@
   action={localePath(locale, "/search")}
   role="search"
   aria-label={m.search_landmark_site()}
-  class="relative"
+  class="relative {variant === 'block' ? 'w-full' : ''}"
 >
   <input
     type="search"
@@ -111,7 +129,7 @@
       ? optionId(activeIndex)
       : undefined}
     autocomplete="off"
-    placeholder={m.shop_search_placeholder()}
+    placeholder={suggest ? m.shop_search_placeholder() : m.blog_search_placeholder()}
     value={query}
     oninput={onInput}
     onkeydown={onKeydown}
@@ -119,7 +137,9 @@
       if (results.length > 0) open = true;
     }}
     onblur={() => (open = false)}
-    class="w-32 sm:w-44 px-2 py-1 border border-input rounded text-xs bg-background focus:w-44 sm:focus:w-56 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    class="{variant === 'block'
+      ? 'h-11 w-full text-base'
+      : 'h-9 w-44 text-sm focus:w-56'} rounded-md border border-input bg-background px-3 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
   />
 
   {#if open && results.length > 0}
@@ -130,7 +150,7 @@
       role="listbox"
       aria-label={m.shop_search_products_heading()}
       onmousedown={(e) => e.preventDefault()}
-      class="absolute right-0 z-20 mt-1 w-64 max-h-80 overflow-y-auto rounded-md border border-border bg-background p-1 shadow-lg text-left"
+      class="absolute right-0 z-20 mt-1 {variant === 'block' ? 'w-full' : 'w-64'} max-h-80 overflow-y-auto rounded-md border border-border bg-background p-1 shadow-lg text-left"
     >
       {#each results as hit, i (hit.slug)}
         <li role="none">
@@ -141,7 +161,7 @@
             href={localePath(locale, `/products/${hit.slug}`)}
             onclick={() => (open = false)}
             onmouseenter={() => (activeIndex = i)}
-            class="block truncate rounded px-2 py-1.5 text-sm {i === activeIndex
+            class="flex min-h-11 items-center truncate rounded px-2 text-sm {i === activeIndex
               ? 'bg-muted'
               : ''}"
           >
@@ -157,7 +177,7 @@
             query.trim(),
           )}"
           onclick={() => (open = false)}
-          class="block truncate rounded px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+          class="flex min-h-11 items-center truncate rounded px-2 text-xs text-muted-foreground hover:text-foreground"
         >
           {m.shop_search_view_all({ query: query.trim() })}
         </a>

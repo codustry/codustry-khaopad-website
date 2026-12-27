@@ -108,7 +108,7 @@ function paymentsEnv(overrides: Record<string, unknown> = {}) {
 /** ContentProvider stub — webhook fan-out and settings only. */
 const contentStub = {
   listWebhooksByEvent: async () => [],
-  getSettings: async () => null,
+  getSettings: async () => ({ enabledPlugins: ["shop"] }),
 } as unknown as import("$lib/server/content/types").ContentProvider;
 
 function seedOrder(

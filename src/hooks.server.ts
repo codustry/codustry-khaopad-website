@@ -34,6 +34,15 @@ import { analyticsPageViewHook } from "$lib/server/analytics/page-view-hook";
 import { trackingParamCacheHook } from "$lib/server/http/tracking-params";
 import { productCachePurgeHook } from "$lib/server/shop/cache-purge";
 import { installParaglideAsyncStorage } from "$lib/server/i18n/paraglide-storage";
+import {
+  ADMIN_LOCALE_COOKIE,
+  resolveAdminLocale,
+} from "$lib/i18n/admin-locale";
+import {
+  SERVER_ADMIN_LOCALES,
+  isAdminLocale,
+  setAdminLocaleCookie,
+} from "$lib/server/i18n/admin-locale";
 
 /**
  * Surface detection hook.
@@ -70,21 +79,26 @@ const bindingsHook: Handle = async ({ event, resolve }) => {
   //
   //   (www)   → URL segment. /en/blog vs /th/blog is SEO-visible and
   //             shareable, so the path is the source of truth.
-  //   (admin) → COOKIE. The CMS is intentionally locale-prefix-free: it
-  //             is a private surface with no SEO need, and prefixing
-  //             would turn /admin/articles into /th/admin/articles.
+  //   (admin) → its OWN locale, independent of the storefront. The CMS is
+  //             locale-prefix-free (prefixing would turn /admin/articles
+  //             into /th/admin/articles), so it reads the KP_ADMIN_LOCALE
+  //             cookie (path /admin), then Accept-Language, then
+  //             ADMIN_DEFAULT_LOCALE (default `th`), then DEFAULT_LOCALE.
+  //             The signed-in user's saved preference outranks all of
+  //             these; it is applied by `adminUserLocaleHook` once the
+  //             session is known.
   //
-  // The admin case was previously missing. `localeFromPathname` sees
-  // "admin" as the first segment, finds it isn't a supported locale, and
-  // falls back to DEFAULT_LOCALE — so the CMS was pinned to English no
-  // matter what. AdminLocaleToggle wrote PARAGLIDE_LOCALE and reloaded,
-  // but nothing ever read that cookie, so the toggle did nothing.
+  // The admin must never read the storefront's PARAGLIDE_LOCALE cookie:
+  // it did, and opening the public /en/ site switched the admin to
+  // English.
   if (event.locals.surface === "admin") {
-    const cookieLocale = event.cookies.get(paraglideRuntime.cookieName);
-    event.locals.locale =
-      cookieLocale && supportedLocales.includes(cookieLocale)
-        ? cookieLocale
-        : defaultLocale;
+    event.locals.locale = resolveAdminLocale({
+      cookieLocale: event.cookies.get(ADMIN_LOCALE_COOKIE),
+      acceptLanguage: event.request.headers.get("accept-language"),
+      adminDefaultLocale: env?.ADMIN_DEFAULT_LOCALE,
+      defaultLocale,
+      available: SERVER_ADMIN_LOCALES,
+    });
   } else {
     event.locals.locale = localeFromPathname(
       event.url.pathname,
@@ -293,6 +307,37 @@ const authHook: Handle = async ({ event, resolve }) => {
   }
 
   return resolve(event);
+};
+
+/**
+ * Admin locale, step 1 of the precedence: the signed-in user's saved
+ * preference (`users.admin_locale`, set in Admin → Profile or by the
+ * header language menu).
+ *
+ * Runs after `authHook` because it needs the session; `bindingsHook` has
+ * already resolved the cookie / Accept-Language / default steps. When the
+ * preference differs it re-enters Paraglide's AsyncLocalStorage with the
+ * new locale (a nested `run` shadows the outer frame), and it re-syncs
+ * the KP_ADMIN_LOCALE cookie so the client-side strategy agrees with the
+ * server render after hydration.
+ */
+const adminUserLocaleHook: Handle = async ({ event, resolve }) => {
+  if (event.locals.surface !== "admin") return resolve(event);
+  const preferred = event.locals.user?.adminLocale;
+  if (!isAdminLocale(preferred)) return resolve(event);
+  if (event.cookies.get(ADMIN_LOCALE_COOKIE) !== preferred) {
+    setAdminLocaleCookie(event.cookies, preferred);
+  }
+  if (preferred === event.locals.locale) return resolve(event);
+  event.locals.locale = preferred;
+  ensureParaglideAsyncStorage();
+  return paraglideRuntime.serverAsyncLocalStorage!.run(
+    {
+      locale: preferred as import("$lib/paraglide/runtime.js").Locale,
+      origin: event.url.origin,
+    },
+    () => resolve(event),
+  );
 };
 
 // ─── Route classification helpers ────────────────────────
@@ -528,6 +573,7 @@ export const handle = sequence(
   discountLinkHook,
   attributionHook,
   authHook,
+  adminUserLocaleHook,
   cacheHook,
   securityHeadersHook,
   adminWriteGuardHook,

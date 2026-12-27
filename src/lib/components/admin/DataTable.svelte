@@ -130,6 +130,36 @@
 		onSort(col.key, nextDir);
 	}
 
+	/**
+	 * Edge fades. On a phone a wide table scrolls sideways inside its card,
+	 * and a column cut at the card edge read as clipped, not scrollable
+	 * (the discounts table at 375px). A fade on the side that has more
+	 * content says "there is more this way" and goes once you reach it.
+	 */
+	let scroller = $state<HTMLElement | null>(null);
+	let fadeStart = $state(false);
+	let fadeEnd = $state(false);
+
+	function updateFades() {
+		if (!scroller) return;
+		const { scrollLeft, scrollWidth, clientWidth } = scroller;
+		const max = scrollWidth - clientWidth;
+		// scrollLeft is negative in RTL; compare magnitudes.
+		const pos = Math.abs(scrollLeft);
+		fadeStart = max > 1 && pos > 1;
+		fadeEnd = max > 1 && pos < max - 1;
+	}
+
+	$effect(() => {
+		if (!scroller) return;
+		updateFades();
+		const observer = new ResizeObserver(updateFades);
+		observer.observe(scroller);
+		const table = scroller.querySelector('table');
+		if (table) observer.observe(table);
+		return () => observer.disconnect();
+	});
+
 	const alignClass = (col: Column<T>) =>
 		col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left';
 </script>
@@ -144,8 +174,11 @@
 		tables on a phone instead of letting them scroll, which is the
 		exact defect fixed across 13 files in v3.8.0.
 	-->
+	<div class="relative">
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div
+		bind:this={scroller}
+		onscroll={updateFades}
 		role={scrollLabel ? 'region' : undefined}
 		aria-label={scrollLabel}
 		tabindex={scrollLabel ? 0 : undefined}
@@ -159,7 +192,7 @@
 			className
 		)}
 	>
-		<table class="w-full text-sm">
+		<table class="type-body w-full">
 			{#if caption}
 				<caption class="sr-only">{caption}</caption>
 			{/if}
@@ -185,7 +218,7 @@
 						<th
 							scope="col"
 							class={cn(
-								'px-4 py-2 text-xs font-medium text-muted-foreground',
+								'type-help type-medium px-4 py-2 text-muted-foreground',
 								alignClass(col),
 								col.class
 							)}
@@ -270,5 +303,25 @@
 				{/each}
 			</tbody>
 		</table>
+	</div>
+	<!-- Decorative: the scroll position is already in the scroll container. -->
+	<span
+		data-scroll-fade="start"
+		aria-hidden="true"
+		class={cn(
+			'pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-card to-transparent transition-opacity duration-150',
+			!bare && 'rounded-l-[var(--admin-radius-card)]',
+			fadeStart ? 'opacity-100' : 'opacity-0'
+		)}
+	></span>
+	<span
+		data-scroll-fade="end"
+		aria-hidden="true"
+		class={cn(
+			'pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-card to-transparent transition-opacity duration-150',
+			!bare && 'rounded-r-[var(--admin-radius-card)]',
+			fadeEnd ? 'opacity-100' : 'opacity-0'
+		)}
+	></span>
 	</div>
 {/if}

@@ -1,12 +1,13 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import TaxonomyIndex from '$lib/components/admin/TaxonomyIndex.svelte';
 
 	let { data, form } = $props();
 </script>
 
 <svelte:head>
-	<title>{m.cms_tags()} — {m.cms_app_name()}</title>
+	<title>{m.cms_tags()} — {adminBrand()}</title>
 </svelte:head>
 
 <TaxonomyIndex

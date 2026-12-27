@@ -14,6 +14,11 @@ export interface AuthUser {
   emailVerified: boolean;
   image: string | null;
   role: UserRole;
+  /**
+   * Admin UI language chosen in Admin → Profile or the header menu
+   * (`users.admin_locale`). Null: follow the cookie / browser / default.
+   */
+  adminLocale?: string | null;
   createdAt: string;
   updatedAt: string;
 }

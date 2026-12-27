@@ -30,6 +30,26 @@
 	const selectedVariant = $derived(
 		product.variants.find((v) => v.id === selectedId) ?? product.variants[0],
 	);
+	// v5.1 SF-08: a pre-order / made-to-order variant is buyable at zero
+	// stock; only a variant that is neither is sold out.
+	const buyable = (v: { available: number; sellsWithoutStock?: boolean }) =>
+		v.available > 0 || Boolean(v.sellsWithoutStock);
+	const selectedBuyable = $derived(selectedVariant ? buyable(selectedVariant) : false);
+
+	// v5.1 SF-15: on phones a bar with the price and Add to cart sticks
+	// to the bottom once the page's own button scrolls out of view.
+	let buyButton = $state<HTMLElement | null>(null);
+	let buyButtonVisible = $state(true);
+	$effect(() => {
+		const el = buyButton;
+		if (!el || typeof IntersectionObserver === 'undefined') return;
+		const io = new IntersectionObserver(([entry]) => {
+			buyButtonVisible = entry.isIntersecting || entry.boundingClientRect.top > window.innerHeight;
+		});
+		io.observe(el);
+		return () => io.disconnect();
+	});
+	const priceLocale = $derived(data.locale === 'th' ? 'th' : 'en');
 
 	function onSelectVariant(id: string) {
 		selectedId = id;
@@ -219,8 +239,12 @@
 	{@html '<script type="application/ld+json">' + data.jsonLd + '<' + '/script>'}
 </svelte:head>
 
-<article class="mx-auto max-w-3xl px-6 py-10">
-	<header class="mb-6 space-y-2">
+<article class="mx-auto max-w-6xl px-4 pt-8 pb-24 sm:px-6 sm:pt-10 lg:pb-10">
+	<!-- v5.1 SF-15: gallery left, buy box right from lg up, so Add to cart
+	     sits above the fold on a desktop screen. Phones keep one column:
+	     title, gallery, price, options, Add to cart, description. -->
+	<div class="lg:grid lg:grid-cols-2 lg:items-start lg:gap-x-12">
+	<header class="mb-6 space-y-2 lg:col-start-2 lg:row-start-1">
 		<h1 class="text-3xl font-semibold tracking-tight">
 			{localization.title}
 		</h1>
@@ -236,7 +260,7 @@
 	</header>
 
 	{#if heroImage}
-		<div class="mb-8 max-w-md space-y-3">
+		<div class="mb-8 max-w-md space-y-3 lg:sticky lg:top-6 lg:col-start-1 lg:row-span-6 lg:row-start-1 lg:max-w-none">
 			<!-- The LCP element: loaded eagerly with high fetch priority.
 			     Keyed so switching images swaps the element, not just src. -->
 			{#key heroImage.mediaId}
@@ -280,6 +304,7 @@
 		</div>
 	{/if}
 
+	<div class="lg:col-start-2">
 	<section class="mb-8 space-y-4">
 		<div class="flex items-baseline gap-3">
 			<span class="text-2xl font-semibold tabular-nums">
@@ -297,6 +322,10 @@
 				{selectedVariant.available > 10
 					? m.shop_in_stock()
 					: m.shop_only_n_left({ count: selectedVariant.available })}
+			</p>
+		{:else if selectedBuyable}
+			<p class="text-sm text-muted-foreground" data-testid="preorder-note">
+				{m.shop_preorder_note()}
 			</p>
 		{:else}
 			<p class="text-sm text-destructive">{m.shop_sold_out()}</p>
@@ -318,12 +347,12 @@
 								placeholder={m.shop_bis_email_placeholder()}
 								required
 								autocomplete="email"
-								class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+								class="h-11 w-full rounded-md border border-input bg-background px-3 text-base sm:h-9 sm:text-sm"
 							/>
 							<button
 								type="submit"
 								disabled={bisBusy}
-								class="h-9 shrink-0 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50"
+								class="h-11 shrink-0 rounded-md sm:h-9 bg-primary px-3 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50"
 							>
 								{m.shop_bis_submit()}
 							</button>
@@ -396,13 +425,13 @@
 						class="min-h-11 rounded-md border px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:min-h-0 {selectedId ===
 						variant.id
 							? 'border-primary bg-primary text-primary-foreground'
-							: 'border-input hover:bg-muted'} {variant.available === 0
+							: 'border-input hover:bg-muted'} {!buyable(variant)
 							? 'opacity-60 line-through'
 							: ''}"
 						aria-pressed={selectedId === variant.id}
 					>
 						{variant.titleCached || 'Default'}
-						{#if variant.available === 0}
+						{#if !buyable(variant)}
 							<span class="sr-only">{m.shop_variant_sold_out_sr()}</span>
 						{/if}
 					</button>
@@ -411,22 +440,22 @@
 		</section>
 	{/if}
 
-	{#if data.descriptionHtml}
-		<section class="prose prose-sm max-w-none dark:prose-invert">
-			<!-- eslint-disable-next-line svelte/no-at-html-tags -- admin-authored markdown rendered server-side by renderMarkdown ($lib/markdown), which reduces raw HTML to an allowlist. -->
-			{@html data.descriptionHtml}
-		</section>
-	{/if}
-
-	<footer class="mt-10 border-t border-border pt-6">
+	<div class="mb-8">
 		<div class="flex flex-wrap items-center gap-3">
 			<button
+				bind:this={buyButton}
 				type="button"
 				onclick={addToCart}
-				disabled={adding || !selectedVariant}
-				class="h-11 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground disabled:opacity-50 sm:h-10"
+				disabled={adding || !selectedVariant || !selectedBuyable}
+				class="h-11 w-full rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground disabled:opacity-50 sm:w-auto"
 			>
-				{adding ? m.shop_adding() : m.shop_add_to_cart()}
+				{adding
+					? m.shop_adding()
+					: !selectedBuyable
+						? m.shop_sold_out()
+						: selectedVariant.available > 0
+							? m.shop_add_to_cart()
+							: m.shop_preorder_add()}
 			</button>
 			{#if added}
 				<a href={localePath(data.locale, '/cart')} class="text-sm underline">
@@ -438,7 +467,41 @@
 		<p role="status" aria-live="polite" class="mt-3 text-sm {addError ? 'text-destructive' : 'sr-only'}">
 			{addError ?? (added ? m.shop_added_to_cart_sr() : '')}
 		</p>
-	</footer>
+	</div>
+	{#if data.descriptionHtml}
+		<section class="prose prose-sm max-w-none dark:prose-invert">
+			<!-- eslint-disable-next-line svelte/no-at-html-tags -- admin-authored markdown rendered server-side by renderMarkdown ($lib/markdown), which reduces raw HTML to an allowlist. -->
+			{@html data.descriptionHtml}
+		</section>
+	{/if}
+
+	</div>
+	</div>
+
+	<!-- Phones: sticky price + Add to cart once the button above is out of view. -->
+	{#if selectedVariant && selectedBuyable && !buyButtonVisible}
+		<div
+			class="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-background/95 px-4 py-3 backdrop-blur lg:hidden"
+			data-testid="sticky-add-to-cart"
+		>
+			<div class="mx-auto flex max-w-3xl items-center gap-3">
+				<div class="min-w-0 flex-1">
+					<div class="truncate text-sm font-medium">{localization.title}</div>
+					<div class="text-sm tabular-nums text-muted-foreground">
+						{formatSatang(selectedVariant.priceSatang as Satang, priceLocale)}
+					</div>
+				</div>
+				<button
+					type="button"
+					onclick={addToCart}
+					disabled={adding}
+					class="h-11 shrink-0 rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground disabled:opacity-50"
+				>
+					{adding ? m.shop_adding() : added ? m.shop_added_short() : m.shop_add_to_cart()}
+				</button>
+			</div>
+		</div>
+	{/if}
 
 	<!-- ─── You may also like (#160 A5) ─────────────────────────
 	     Server-ranked: order co-occurrence → same collection →
@@ -469,7 +532,7 @@
 									class="mb-2 aspect-square w-full rounded-md border border-border object-cover"
 								/>
 							{/if}
-							<div class="truncate text-sm font-medium">{item.title}</div>
+							<div class="line-clamp-2 text-sm font-medium">{item.title}</div>
 							{#if item.priceFromSatang != null}
 								<div class="mt-0.5 text-xs tabular-nums text-muted-foreground">
 									{formatSatang(item.priceFromSatang as Satang, data.locale === 'th' ? 'th' : 'en')}

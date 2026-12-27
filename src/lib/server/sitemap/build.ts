@@ -8,8 +8,13 @@
  * Page n carries products and articles n. The sitemap index lists as many
  * pages as the larger of the two needs, so a catalogue is no longer cut
  * off at a fixed cap.
+ *
+ * Products and collections are listed only while the optional shop
+ * plugin is switched on: with it off those routes 404. URLs a site
+ * registers itself (setSitemapSource) are listed either way.
  */
 import { runSitemapSource } from "$lib/server/sitemap-source";
+import { isShopEnabled } from "$lib/server/plugins/enabled";
 import type { Locale } from "$lib/server/content/types";
 import {
   countProducts,
@@ -69,6 +74,7 @@ async function articlePage(ctx: BuildContext, page: number) {
 /** How many child sitemap pages `locale` needs (at least 1). */
 export async function sitemapPageCount(ctx: BuildContext): Promise<number> {
   const d1 = ctx.platform?.env?.DB;
+  const shopD1 = (await isShopEnabled(ctx.locals)) ? d1 : undefined;
   const [articles, products] = await Promise.all([
     safe(
       async () =>
@@ -83,7 +89,7 @@ export async function sitemapPageCount(ctx: BuildContext): Promise<number> {
         ).total ?? 0,
       0,
     ),
-    d1 ? safe(() => countProducts(d1, ctx.locale), 0) : 0,
+    shopD1 ? safe(() => countProducts(shopD1, ctx.locale), 0) : 0,
   ]);
   return Math.max(
     1,
@@ -118,14 +124,16 @@ export async function buildLocaleSitemap(
 ): Promise<SitemapEntry[] | null> {
   const { locale, locales } = ctx;
   const d1 = ctx.platform?.env?.DB;
+  // Shop plugin off: no product or collection queries at all.
+  const shopD1 = (await isShopEnabled(ctx.locals)) ? d1 : undefined;
   const now = new Date().toISOString();
 
   const [articles, products] = await Promise.all([
     articlePage(ctx, page),
-    d1
+    shopD1
       ? safe(
           () =>
-            listProducts(d1, locale, {
+            listProducts(shopD1, locale, {
               limit: PAGE_SIZE,
               offset: (page - 1) * PAGE_SIZE,
             }),
@@ -156,10 +164,10 @@ export async function buildLocaleSitemap(
     products: null,
     collections: null,
   };
-  const [pages, collections, taxonomy, latest] = await Promise.all([
+  const [pages, collections, taxonomy, latestAll] = await Promise.all([
     ctx.locals.content.listPages({ status: "published", onlyPublished: true }),
-    d1
-      ? safe(() => listCollections(d1, locale), [])
+    shopD1
+      ? safe(() => listCollections(shopD1, locale), [])
       : Promise.resolve([] as SitemapItem[]),
     d1
       ? safe(() => listTaxonomy(d1, locale, now), { categories: [], tags: [] })
@@ -168,6 +176,10 @@ export async function buildLocaleSitemap(
       ? safe(() => latestUpdates(d1, locale, now), emptyLatest)
       : Promise.resolve(emptyLatest),
   ]);
+
+  const latest: Latest = shopD1
+    ? latestAll
+    : { ...latestAll, products: null, collections: null };
 
   // Without D1 (tests, a misconfigured binding) fall back to what this
   // page itself lists. Never "now": a lastmod that changes on every fetch

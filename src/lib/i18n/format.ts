@@ -212,3 +212,65 @@ function formatTime(d: Date, locale: FormatLocale, timeZone: string): string {
     hourCycle: "h23",
   }).format(d);
 }
+
+/**
+ * Midnight at the start of `now`'s calendar day in `timeZone` (the
+ * admin's Bangkok day by default), as a Date. "Orders today" counts from
+ * here: the UTC day would put a Thai shop's orders from 00:00 to 06:59
+ * on the previous day.
+ */
+export function startOfDayInZone(
+  now: Date,
+  timeZone: string = ADMIN_TIME_ZONE,
+): Date {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const get = (type: string) =>
+    Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const wall = Date.UTC(
+    get("year"),
+    get("month") - 1,
+    get("day"),
+    get("hour"),
+    get("minute"),
+    get("second"),
+  );
+  const offset = wall - Math.floor(now.getTime() / 1000) * 1000;
+  return new Date(Date.UTC(get("year"), get("month") - 1, get("day")) - offset);
+}
+
+/**
+ * "5 minutes ago" / "5 นาทีที่แล้ว", "in 2 hours" / "ในอีก 2 ชั่วโมง":
+ * Intl.RelativeTimeFormat in the admin locale, picking the largest unit
+ * that fits (seconds up to months).
+ */
+export function formatRelativeTime(
+  value: DateInput,
+  locale: FormatLocale,
+  now: Date = new Date(),
+): string {
+  const d = toDate(value);
+  if (!d) return "—";
+  const diffSec = Math.round((d.getTime() - now.getTime()) / 1000);
+  const abs = Math.abs(diffSec);
+  const rtf = new Intl.RelativeTimeFormat(locale === "th" ? "th-TH" : "en", {
+    numeric: "auto",
+    style: "short",
+  });
+  if (abs < 60) return rtf.format(diffSec, "second");
+  const min = Math.round(diffSec / 60);
+  if (Math.abs(min) < 60) return rtf.format(min, "minute");
+  const hr = Math.round(min / 60);
+  if (Math.abs(hr) < 24) return rtf.format(hr, "hour");
+  const day = Math.round(hr / 24);
+  if (Math.abs(day) < 30) return rtf.format(day, "day");
+  return rtf.format(Math.round(day / 30), "month");
+}

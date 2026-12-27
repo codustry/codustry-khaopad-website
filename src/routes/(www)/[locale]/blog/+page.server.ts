@@ -11,6 +11,8 @@ import type { Locale } from "$lib/server/content/types";
 import { pageCount, parsePage } from "$lib/pagination";
 import { storefrontQueryExpansions } from "$lib/server/search/synonyms";
 import { drizzle } from "drizzle-orm/d1";
+import * as m from "$lib/paraglide/messages";
+import { listingPageTitle } from "$lib/seo/title-template";
 import type { PageServerLoad } from "./$types";
 
 const PAGE_SIZE = 20;
@@ -132,14 +134,17 @@ export const load: PageServerLoad = async ({
     null;
 
   const seo: PageSeo = {
-    // "Blog — Codustry" reads as a section of the site; the reverse
-    // ("Codustry — Blog") reads like the site is named after its blog.
-    title: filterLabel
-      ? `${filterLabel} — ${settings?.siteName ?? "Codustry"}`
-      : `Blog — ${settings?.siteName ?? "Codustry"}`,
+    // v5.1 SF-14: localized, and through the site's title template.
+    title: listingPageTitle(filterLabel ?? m.nav_blog({}, { locale }), {
+      template: settings?.seoTitleTemplate,
+      siteName: settings?.siteName ?? "Codustry",
+    }),
     description: filterLabel
-      ? `Articles tagged ${filterLabel}.`
-      : "Latest articles.",
+      ? m.seo_blog_filtered_description({ label: filterLabel }, { locale })
+      : m.seo_blog_description(
+          { site: settings?.siteName ?? "Codustry" },
+          { locale },
+        ),
     canonical,
     locale,
     alternates,

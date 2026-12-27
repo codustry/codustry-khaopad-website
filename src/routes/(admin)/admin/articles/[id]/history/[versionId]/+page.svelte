@@ -2,9 +2,9 @@
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
-	import { Button, Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui';
-	import { History } from '@lucide/svelte';
-	import { PageShell, PageHeader } from '$lib/components/admin';
+	import { adminBrand } from '$lib/components/admin/admin-title';
+	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui';
+	import { Page } from '$lib/components/admin';
 	import type { PageData } from './$types';
 
 	let {
@@ -29,43 +29,41 @@
 </script>
 
 <svelte:head>
-	<title>v{data.version.version} {data.version.locale.toUpperCase()} — {m.cms_app_name()}</title>
+	<title>v{data.version.version} {data.version.locale.toUpperCase()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="default">
-	<PageHeader
-		title="v{data.version.version} · {data.version.locale.toUpperCase()}"
-		description={formatTimestamp(data.version.createdAt)}
-		icon={History}
-		breadcrumbs={[
-			{ label: 'Articles', href: resolve('/(admin)/admin/articles') },
-			{
-				label: articleTitle,
-				href: resolve('/(admin)/admin/articles/[id]', { id: data.article.id }),
-			},
-			{
-				label: m.cms_history_title(),
-				href: resolve('/(admin)/admin/articles/[id]/history', { id: data.article.id }),
-			},
-			{ label: `v${data.version.version}` },
-		]}
-	>
-		{#snippet actions()}
-			<form
-				method="POST"
-				action="?/restore"
-				use:enhance={({ cancel }) => {
-					if (!confirm(m.cms_history_restore_confirm())) {
-						cancel();
-						return;
-					}
-					return async ({ update }) => update();
-				}}
-			>
-				<Button type="submit">{m.cms_history_restore()}</Button>
-			</form>
-		{/snippet}
-	</PageHeader>
+<form
+	id="restore-version-form"
+	method="POST"
+	action="?/restore"
+	class="hidden"
+	use:enhance={({ cancel }) => {
+		if (!confirm(m.cms_history_restore_confirm())) {
+			cancel();
+			return;
+		}
+		return async ({ update }) => update();
+	}}
+></form>
+
+<Page
+	width="default"
+	primaryAction={{ label: m.cms_history_restore(), form: 'restore-version-form' }}
+	title="v{data.version.version} · {data.version.locale.toUpperCase()}"
+	description={formatTimestamp(data.version.createdAt)}
+	breadcrumbs={[
+		{ label: m.cms_articles(), href: resolve('/(admin)/admin/articles') },
+		{
+			label: articleTitle,
+			href: resolve('/(admin)/admin/articles/[id]', { id: data.article.id }),
+		},
+		{
+			label: m.cms_history_title(),
+			href: resolve('/(admin)/admin/articles/[id]/history', { id: data.article.id }),
+		},
+		{ label: `v${data.version.version}` },
+	]}
+>
 
 	{#if form?.error}
 		<div role="alert"
@@ -130,4 +128,4 @@
 			{/if}
 		</div>
 	{/if}
-</PageShell>
+</Page>
