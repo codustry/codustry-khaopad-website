@@ -25,8 +25,11 @@
 		Copy,
 		ExternalLink,
 		Link2,
+		Mail,
 		MapPin,
 		MessageCircle,
+		Phone,
+		ReceiptText,
 		RefreshCw,
 		Truck,
 		Undo2
@@ -45,7 +48,10 @@
 		type MenuAction
 	} from '$lib/components/admin';
 	import { statusLabel } from '$lib/components/admin/status-map';
+	import { LinkAction } from '$lib/components/admin/kit';
 	import * as m from '$lib/paraglide/messages';
+	import { lineTitle } from '$lib/shop/variant-label';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { formatAdminDate, formatDateTime, formatMoney } from '$lib/i18n/format';
 	import { CARRIERS, carrierLabel, trackingUrl } from '$plugins/shop/carriers';
@@ -54,6 +60,8 @@
 	import RecordPaymentForm from './RecordPaymentForm.svelte';
 	import PayLinkForm from './PayLinkForm.svelte';
 	import { payLinkHelpKind, primaryActionKind } from './order-actions';
+	import { providerLabel } from '$lib/shop/provider-label';
+	import { orderEventText } from '$lib/shop/order-event-text';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 	const locale = getLocale();
@@ -112,7 +120,17 @@
 		order.status === 'fulfilled' || (!!data.cod?.unpaid && order.fulfillmentStatus === 'fulfilled')
 	);
 	const canRefund = $derived(
-		order.paidAt !== null && data.refundableSatang > 0 && Boolean(order.providerChargeId)
+		order.paidAt !== null &&
+			data.refundableSatang > 0 &&
+			Boolean(order.providerChargeId) &&
+			data.refundProviderReady
+	);
+	/** Paid and refundable, but the provider is not set up here. */
+	const refundBlocked = $derived(
+		order.paidAt !== null &&
+			data.refundableSatang > 0 &&
+			Boolean(order.providerChargeId) &&
+			!data.refundProviderReady
 	);
 	const itemCount = $derived(order.items.reduce((n, i) => n + i.quantity, 0));
 
@@ -123,7 +141,7 @@
 				? m.shop_admin_channel_pos()
 				: c;
 
-	const providerName = $derived(order.providerName ?? '—');
+	const providerName = $derived(providerLabel(order.providerName));
 
 	// ── Navigation ──────────────────────────────────────────────────
 	const listHref = $derived(
@@ -266,7 +284,9 @@
 
 	// ── Refund form ─────────────────────────────────────────────────
 	let refundAmount = $state('');
-	let refundKind = $state<'refund_partial' | 'refund_full'>('refund_partial');
+	// Full by default: the common case, and the submit button never
+	// opens on "Refund ฿0.00".
+	let refundKind = $state<'refund_partial' | 'refund_full'>('refund_full');
 	const refundSatang = $derived.by(() => {
 		if (refundKind === 'refund_full') return data.refundableSatang;
 		const n = Number(refundAmount);
@@ -323,12 +343,19 @@
 	);
 
 	const selectClass =
-		'h-11 w-full rounded-md border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9 sm:text-sm';
+		'type-body h-11 w-full rounded-md border border-input bg-background px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9';
 	const rowClass = 'flex items-baseline justify-between gap-3';
+	/**
+	 * Contact links (email, phone, maps, the customer's orders) are the
+	 * actions an owner taps on a phone, so below md each is a full-width
+	 * 44px row with an icon instead of a 20px underlined line.
+	 */
+	const actionRow =
+		'type-body -mx-2 flex min-h-11 min-w-0 items-center gap-2 rounded-md px-2 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8';
 </script>
 
 <svelte:head>
-	<title>{order.orderNumber} — {m.shop_admin_orders()} — {m.cms_app_name()}</title>
+	<title>{order.orderNumber} — {m.shop_admin_orders()} — {adminBrand()}</title>
 </svelte:head>
 
 {#snippet badges()}
@@ -346,6 +373,7 @@
 
 
 <Page
+	width="default"
 	title={order.orderNumber}
 	titleMeta={badges}
 	description={m.shop_order_placed_meta({
@@ -373,7 +401,7 @@
 		{#snippet main()}
 			<!-- Phones: the numbers that matter before scrolling. -->
 			<Card class="lg:hidden" title={m.shop_order_summary()}>
-				<div class="{rowClass} text-base font-semibold">
+				<div class="{rowClass} type-heading">
 					<span>{m.shop_order_total()}</span>
 					<span class="tabular-nums">{money(order.totalSatang)}</span>
 				</div>
@@ -384,7 +412,7 @@
 				<ul class="divide-y divide-border border-t border-border">
 					{#each order.items as item (item.id)}
 						{@const linked = data.productByItemId[item.id]}
-						<li class="flex gap-3 px-4 py-3 text-sm sm:px-5">
+						<li class="type-body flex gap-3 px-4 py-3 sm:px-5">
 							<Thumbnail src={linked?.mediaId ? `/api/media/${linked.mediaId}` : null} />
 							<div class="min-w-0 flex-1">
 								<!--
@@ -399,15 +427,15 @@
 											: undefined}
 										class="rounded-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 									>
-										{item.titleSnapshot}
+										{lineTitle(item.titleSnapshot)}
 									</a>
 								{:else}
-									<span class="font-medium">{item.titleSnapshot}</span>
+									<span class="font-medium">{lineTitle(item.titleSnapshot)}</span>
 								{/if}
 								{#if item.skuSnapshot}
-									<p class="text-xs text-muted-foreground">{m.shop_order_sku({ sku: item.skuSnapshot })}</p>
+									<p class="type-help text-muted-foreground">{m.shop_order_sku({ sku: item.skuSnapshot })}</p>
 								{/if}
-								<p class="text-xs text-muted-foreground tabular-nums">
+								<p class="type-help text-muted-foreground tabular-nums">
 									{m.shop_order_price_qty({
 										price: money(item.priceSnapshotSatang),
 										qty: String(item.quantity)
@@ -420,7 +448,7 @@
 				</ul>
 				{#if fulfillment || canFulfil || canDeliver || isPending}
 				<!-- On phones the Fulfil / Deliver button lives in the sticky bar. -->
-				<div class="space-y-3 border-t border-border px-4 py-3 text-sm sm:px-5 {fulfillment || isPending ? '' : 'hidden sm:block'}">
+				<div class="space-y-3 border-t border-border type-body px-[var(--admin-space-card)] py-3 {fulfillment || isPending ? '' : 'hidden sm:block'}">
 					{#if fulfillment}
 						<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
 							<Truck class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
@@ -434,29 +462,22 @@
 								<span class="text-muted-foreground">{m.shop_order_tracking()}</span>
 								{#if fulfillmentTrackingUrl}
 									<!-- External carrier tracking URL, not an app route. -->
-									<!-- eslint-disable svelte/no-navigation-without-resolve -->
-									<a
-										href={fulfillmentTrackingUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										class="inline-flex items-center gap-1 underline underline-offset-2 tabular-nums"
-									>
+									<LinkAction href={fulfillmentTrackingUrl} external class="gap-1 tabular-nums underline">
 										{fulfillment.trackingNumber}<ExternalLink class="h-3 w-3" aria-hidden="true" />
-									</a>
-									<!-- eslint-enable svelte/no-navigation-without-resolve -->
+									</LinkAction>
 								{:else}
 									<span class="tabular-nums">{fulfillment.trackingNumber}</span>
 								{/if}
 							{/if}
 							{#if fulfillment.notifiedAt}
-								<span class="text-xs text-muted-foreground">· {m.shop_order_customer_notified()}</span>
+								<span class="type-help text-muted-foreground">· {m.shop_order_customer_notified()}</span>
 							{/if}
 						</div>
 					{/if}
 					{#if canFulfil || canDeliver}
 						<div class="hidden justify-end sm:flex">
 							{#if canFulfil}
-								<Button onclick={() => (fulfilOpen = true)}>
+								<Button variant="outline" onclick={() => (fulfilOpen = true)}>
 									<Truck aria-hidden="true" />{m.shop_order_fulfil_items()}
 								</Button>
 							{:else}
@@ -477,11 +498,11 @@
 			</Card>
 
 			<Card title={m.shop_order_payment()}>
-				<div class="space-y-1.5 text-sm">
+				<div class="type-body space-y-1.5">
 					<div class={rowClass}>
 						<span class="text-muted-foreground">
 							{m.shop_order_subtotal()}
-							<span class="text-xs">· {m.shop_admin_items_count({ count: String(itemCount) })}</span>
+							<span class="type-caption">· {m.shop_admin_items_count({ count: String(itemCount) })}</span>
 						</span>
 						<span class="tabular-nums">{money(order.subtotalSatang)}</span>
 					</div>
@@ -489,7 +510,7 @@
 						<div class={rowClass}>
 							<span class="text-muted-foreground">
 								{m.shop_order_discount()}
-								{#if order.discountCodeSnapshot}<span class="text-xs">· {order.discountCodeSnapshot}</span>{/if}
+								{#if order.discountCodeSnapshot}<span class="type-caption">· {order.discountCodeSnapshot}</span>{/if}
 							</span>
 							<span class="tabular-nums">−{money(order.discountSatang)}</span>
 						</div>
@@ -517,15 +538,15 @@
 					<div class={rowClass}>
 						<span class="text-muted-foreground">
 							{m.shop_order_paid_by_customer()}
-							{#if order.providerName && order.paidAt}<span class="text-xs">· {m.shop_order_via({ provider: order.providerName })}</span>{/if}
+							{#if order.providerName && order.paidAt}<span class="type-caption">· {m.shop_order_via({ provider: providerName })}</span>{/if}
 						</span>
 						<span class="tabular-nums">{money(order.paidAt ? order.totalSatang : 0)}</span>
 					</div>
 					{#each order.adjustments as adj (adj.id)}
-						<div class="{rowClass} text-[13px]">
+						<div class="{rowClass} type-help">
 							<span class="text-muted-foreground">
 								{adjustmentLabel(adj.kind)}{adj.reason ? ` — ${adj.reason}` : ''}
-								<span class="text-xs">· {formatAdminDate(adj.createdAt, locale)}</span>
+								<span class="type-caption">· {formatAdminDate(adj.createdAt, locale)}</span>
 							</span>
 							<span class="shrink-0 tabular-nums">{money(adj.amountSatang)}</span>
 						</div>
@@ -557,7 +578,7 @@
 								<MessageCircle aria-hidden="true" />{m.shop_order_share_line()}
 							</Button>
 						{/if}
-						<p class="text-xs text-muted-foreground">
+						<p class="type-help text-muted-foreground">
 							{payLinkHelpKind(order.providerName) === 'slip'
 								? m.shop_order_pay_link_help_slip()
 								: m.shop_order_pay_link_help()}
@@ -569,6 +590,10 @@
 							<RefreshCw aria-hidden="true" />{m.shop_order_refund()}
 						</Button>
 					</div>
+				{:else if refundBlocked}
+					<p class="type-help border-t border-border pt-3 text-muted-foreground">
+						{m.shop_order_refund_unavailable({ provider: providerName })}
+					</p>
 				{/if}
 			</Card>
 
@@ -577,8 +602,8 @@
 					{#if data.cod?.unpaid}
 						<!-- PR 7: cash on delivery ships first; the cash is recorded when
 						     the courier brings it back (Payments card, or the Admin API). -->
-						<div class="space-y-2 text-sm" role="note">
-							<p class="text-xs text-muted-foreground">
+						<div class="type-body space-y-2" role="note">
+							<p class="type-help text-muted-foreground">
 								{m.shop_cod_admin_note({ amount: money(order.totalSatang) })}
 								{#if data.cod.feeSatang > 0}
 									{m.shop_cod_admin_fee({ fee: money(data.cod.feeSatang) })}
@@ -586,24 +611,24 @@
 							</p>
 							<details>
 								<summary
-									class="inline-flex min-h-9 cursor-pointer list-none items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden"
+									class="type-caption type-medium inline-flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 md:min-h-9 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden"
 								>
 									{m.shop_cod_cancel_open()}
 								</summary>
 								<form method="POST" action="?/cancelCod" use:enhance class="mt-2 space-y-2">
-									<Label for="codCancelReason" class="text-xs">{m.shop_cod_cancel_label()}</Label>
+									<Label for="codCancelReason" class="type-label ">{m.shop_cod_cancel_label()}</Label>
 									<Input id="codCancelReason" name="reason" maxlength={300} required />
-									<p class="text-xs text-muted-foreground">{m.shop_cod_cancel_help()}</p>
+									<p class="type-help text-muted-foreground">{m.shop_cod_cancel_help()}</p>
 									<Button type="submit" size="sm" variant="outline">{m.shop_cod_cancel_submit()}</Button>
 								</form>
 							</details>
 							{#if form && 'codError' in form && form.codError}
-								<p role="alert" class="text-xs text-[color:var(--admin-critical-text)]">{form.codError}</p>
+								<p role="alert" class="type-caption text-[color:var(--admin-critical-text)]">{form.codError}</p>
 							{/if}
 						</div>
 					{/if}
 					{#if form && 'codCancelled' in form && form.codCancelled}
-						<p role="status" class="text-sm text-muted-foreground">{m.shop_cod_cancel_done()}</p>
+						<p role="status" class="type-body text-muted-foreground">{m.shop_cod_cancel_done()}</p>
 					{/if}
 				</Card>
 			{/if}
@@ -616,7 +641,7 @@
 				error={form && 'paymentError' in form ? (form.paymentError as string) : null}
 			>
 				{#if form && 'paymentRecorded' in form && form.paymentRecorded}
-					<p role="status" class="text-xs text-muted-foreground">{m.shop_record_done()}</p>
+					<p role="status" class="type-help text-muted-foreground">{m.shop_record_done()}</p>
 				{/if}
 				{#if order.financialStatus === 'pending' && order.status === 'pending'}
 					<RecordPaymentForm
@@ -638,13 +663,13 @@
 				<Card title={m.shop_order_returns()}>
 					<ul class="space-y-3">
 						{#each data.returns as ret (ret.id)}
-							<li class="space-y-2 rounded-md border border-border p-3 text-sm">
+							<li class="type-body space-y-2 rounded-md border border-border p-3">
 								<div class="flex items-center justify-between gap-2">
 									<div class="flex items-center gap-2">
 										<Undo2 class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
 										<StatusBadge domain="return" status={ret.state} />
 									</div>
-									<span class="text-xs text-muted-foreground">{formatDateTime(ret.createdAt, locale)}</span>
+									<span class="type-help text-muted-foreground">{formatDateTime(ret.createdAt, locale)}</span>
 								</div>
 								{#if ret.reasonText}
 									<p class="text-muted-foreground">“{ret.reasonText}”</p>
@@ -667,7 +692,7 @@
 										</form>
 									</div>
 								{:else if ret.state === 'received'}
-									<p class="text-xs text-muted-foreground">{m.shop_order_return_refund_hint()}</p>
+									<p class="type-help text-muted-foreground">{m.shop_order_return_refund_hint()}</p>
 								{/if}
 							</li>
 						{/each}
@@ -694,23 +719,23 @@
 					<Button type="submit" variant="outline" disabled={busy}>{m.shop_order_post()}</Button>
 				</form>
 				{#if data.events.length === 0}
-					<p class="text-sm text-muted-foreground">{m.shop_order_no_events()}</p>
+					<p class="type-body text-muted-foreground">{m.shop_order_no_events()}</p>
 				{:else}
 					<ol class="relative space-y-4 border-l border-border pl-5">
 						{#each data.events as event (event.id)}
-							<li class="relative text-sm">
+							<li class="type-body relative">
 								<span
 									class="absolute -left-[1.6rem] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-card {event.kind === 'note' ? 'bg-foreground' : 'bg-muted-foreground'}"
 									aria-hidden="true"
 								></span>
 								<div class="flex flex-wrap items-baseline gap-x-2">
 									<span class="font-medium">{eventLabel(event.kind)}</span>
-									<span class="text-xs text-muted-foreground">
+									<span class="type-help text-muted-foreground">
 										{formatAdminDate(event.createdAt, locale)}{event.actorEmail ? ` · ${event.actorEmail}` : ''}
 									</span>
 								</div>
 								{#if event.message}
-									<p class="mt-0.5 whitespace-pre-line text-muted-foreground">{event.message}</p>
+									<p class="mt-0.5 whitespace-pre-line text-muted-foreground">{orderEventText(event.message, locale)}</p>
 								{/if}
 							</li>
 						{/each}
@@ -722,18 +747,16 @@
 		{#snippet aside()}
 			<Card title={m.shop_order_notes()}>
 				{#snippet action()}
-					<a href="#note-message" class="rounded px-1 text-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-						{m.shop_order_add_note()}
-					</a>
+					<LinkAction href="#note-message">{m.shop_order_add_note()}</LinkAction>
 				{/snippet}
 				{#if notes.length === 0}
-					<p class="text-sm text-muted-foreground">{m.shop_order_notes_empty()}</p>
+					<p class="type-body text-muted-foreground">{m.shop_order_notes_empty()}</p>
 				{:else}
-					<ul class="space-y-2 text-sm">
+					<ul class="type-body space-y-2">
 						{#each notes as note (note.id)}
 							<li>
 								<p class="whitespace-pre-line">{note.message}</p>
-								<p class="text-xs text-muted-foreground">{formatAdminDate(note.createdAt, locale)}</p>
+								<p class="type-help text-muted-foreground">{formatAdminDate(note.createdAt, locale)}</p>
 							</li>
 						{/each}
 					</ul>
@@ -741,26 +764,28 @@
 			</Card>
 
 			<Card title={m.shop_order_customer()}>
-				<div class="space-y-1 text-sm">
-					{#if shipping?.name}<p class="font-medium">{shipping.name}</p>{/if}
+				<div class="type-body space-y-1">
+					{#if shipping?.name}<p class="pb-1 font-medium">{shipping.name}</p>{/if}
 					<a
 						href="{resolve('/(admin)/admin/shop/orders')}?q={encodeURIComponent(order.email)}"
-						class="inline-block rounded-sm text-sm underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						class={actionRow}
 					>
-						{m.shop_order_customer_orders({ count: String(data.customerOrderCount) })}
+						<ReceiptText class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+						<span class="underline underline-offset-2">{m.shop_order_customer_orders({ count: String(data.customerOrderCount) })}</span>
 					</a>
-				</div>
-				<div class="space-y-1.5 text-sm">
 					<div class="flex items-center justify-between gap-2">
 						<!-- mailto: is not an app route. -->
 						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-						<a href="mailto:{order.email}" class="min-w-0 truncate underline underline-offset-2">{order.email}</a>
+						<a href="mailto:{order.email}" class="{actionRow} flex-1">
+							<Mail class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							<span class="min-w-0 truncate underline underline-offset-2">{order.email}</span>
+						</a>
 						<button
 							type="button"
 							onclick={() => copy(order.email, m.admin_copied())}
 							aria-label={m.shop_order_copy_email()}
 							title={m.shop_order_copy_email()}
-							class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8 sm:w-8"
+							class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-8 md:w-8"
 						>
 							<Copy class="h-4 w-4" aria-hidden="true" />
 						</button>
@@ -768,7 +793,10 @@
 					{#if shipping?.phone}
 						<!-- tel: is not an app route. -->
 						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-						<a href="tel:{shipping.phone}" class="block underline underline-offset-2 tabular-nums">{shipping.phone}</a>
+						<a href="tel:{shipping.phone}" class={actionRow}>
+							<Phone class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+							<span class="underline underline-offset-2 tabular-nums">{shipping.phone}</span>
+						</a>
 					{/if}
 				</div>
 			</Card>
@@ -781,14 +809,14 @@
 							onclick={() => copy(addressLines(shipping).join('\n'), m.admin_copied())}
 							aria-label={m.shop_order_copy_address()}
 							title={m.shop_order_copy_address()}
-							class="inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8 sm:w-8"
+							class="inline-flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-8 md:w-8"
 						>
 							<Copy class="h-4 w-4" aria-hidden="true" />
 						</button>
 					{/if}
 				{/snippet}
 				{#if shipping}
-					<address class="text-sm not-italic leading-6">
+					<address class="type-body not-italic">
 						{#each addressLines(shipping) as line, i (i)}<span class="block">{line}</span>{/each}
 					</address>
 					<!-- External maps URL, not an app route. -->
@@ -797,39 +825,40 @@
 						href="https://www.google.com/maps/search/?api=1&query={encodeURIComponent(addressLines(shipping).slice(1).join(', '))}"
 						target="_blank"
 						rel="noopener noreferrer"
-						class="inline-flex items-center gap-1 text-sm underline underline-offset-2"
+						class="{actionRow} mt-1"
 					>
-						<MapPin class="h-3.5 w-3.5" aria-hidden="true" />{m.shop_order_open_maps()}
+						<MapPin class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+						<span class="underline underline-offset-2">{m.shop_order_open_maps()}</span>
 					</a>
 				{:else}
-					<p class="text-sm text-muted-foreground">{m.shop_order_no_shipping()}</p>
+					<p class="type-body text-muted-foreground">{m.shop_order_no_shipping()}</p>
 				{/if}
 			</Card>
 
 			<Card title={m.shop_order_billing_address()}>
 				{#if billingSame || !billing}
-					<p class="text-sm text-muted-foreground">{m.shop_order_billing_same()}</p>
+					<p class="type-body text-muted-foreground">{m.shop_order_billing_same()}</p>
 				{:else}
-					<address class="text-sm not-italic leading-6">
+					<address class="type-body not-italic">
 						{#each addressLines(billing) as line, i (i)}<span class="block">{line}</span>{/each}
 					</address>
 				{/if}
 				{#if billing?.taxId}
-					<p class="text-sm">
+					<p class="type-body">
 						{m.shop_order_tax_id({ id: billing.taxId })}{billing.branchCode ? ` · ${m.shop_order_branch({ code: billing.branchCode })}` : ''}
 					</p>
 				{/if}
 			</Card>
 
 			<Card title={m.shop_order_channel()}>
-				<p class="text-sm">{channelLabel(order.channel)}</p>
+				<p class="type-body">{channelLabel(order.channel)}</p>
 				{#if order.discountCodeSnapshot}
-					<p class="text-sm text-muted-foreground">{m.shop_order_discount_code({ code: order.discountCodeSnapshot })}</p>
+					<p class="type-body text-muted-foreground">{m.shop_order_discount_code({ code: order.discountCodeSnapshot })}</p>
 				{/if}
 			</Card>
 
 			<Card title={m.shop_order_risk()}>
-				<p class="text-sm text-muted-foreground">{m.shop_order_risk_none()}</p>
+				<p class="type-body text-muted-foreground">{m.shop_order_risk_none()}</p>
 			</Card>
 		{/snippet}
 	</ResourceLayout>
@@ -851,9 +880,9 @@
 				<ul class="divide-y divide-border rounded-md border border-border">
 					{#each order.items as item (item.id)}
 						{@const linked = data.productByItemId[item.id]}
-						<li class="flex items-center gap-3 p-3 text-sm">
+						<li class="type-body flex items-center gap-3 p-3">
 							<Thumbnail src={linked?.mediaId ? `/api/media/${linked.mediaId}` : null} />
-							<span class="min-w-0 flex-1 truncate">{item.titleSnapshot}</span>
+							<span class="min-w-0 flex-1 truncate">{lineTitle(item.titleSnapshot)}</span>
 							<span class="tabular-nums text-muted-foreground">× {item.quantity}</span>
 						</li>
 					{/each}
@@ -878,7 +907,7 @@
 				</div>
 			</Dialog.Body>
 			<Dialog.Footer>
-				<Dialog.Close class="inline-flex h-11 items-center justify-center rounded-md border border-input px-4 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9">
+				<Dialog.Close class="type-body type-medium inline-flex h-11 items-center justify-center rounded-md border border-input px-4 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9">
 					{m.admin_cancel()}
 				</Dialog.Close>
 				<Button type="submit" disabled={busy}>
@@ -900,17 +929,17 @@
 				<!-- #110: dedupe key minted per render: a double submit replays one refund. -->
 				<input type="hidden" name="idempotencyKey" value={data.refundIdempotencyKey} />
 				{#if data.offlineRefund}
-					<p class="text-xs text-muted-foreground">{m.shop_refund_offline_note()}</p>
+					<p class="type-help text-muted-foreground">{m.shop_refund_offline_note()}</p>
 				{/if}
 				<fieldset class="space-y-2">
-					<legend class="mb-1 text-sm font-medium">{m.shop_order_refund_kind()}</legend>
-					<label class="flex min-h-10 items-center gap-2 text-sm">
-						<input type="radio" name="kind" value="refund_partial" bind:group={refundKind} class="h-4 w-4 accent-primary" />
-						{m.shop_order_refund_partial()}
-					</label>
-					<label class="flex min-h-10 items-center gap-2 text-sm">
-						<input type="radio" name="kind" value="refund_full" bind:group={refundKind} class="h-4 w-4 accent-primary" />
+					<legend class="type-body type-medium mb-1">{m.shop_order_refund_kind()}</legend>
+					<label class="type-body flex min-h-11 items-center gap-3 md:min-h-9">
+						<input type="radio" name="kind" value="refund_full" bind:group={refundKind} class="h-5 w-5 accent-primary md:h-4 md:w-4" />
 						{m.shop_order_refund_full()}
+					</label>
+					<label class="type-body flex min-h-11 items-center gap-3 md:min-h-9">
+						<input type="radio" name="kind" value="refund_partial" bind:group={refundKind} class="h-5 w-5 accent-primary md:h-4 md:w-4" />
+						{m.shop_order_refund_partial()}
 					</label>
 				</fieldset>
 				{#if refundKind === 'refund_partial'}
@@ -924,10 +953,9 @@
 							bind:value={refundAmount}
 							aria-describedby="amount-help"
 							aria-invalid={refundOverflow ? 'true' : undefined}
-							placeholder={(data.refundableSatang / 100).toFixed(2)}
 							class="tabular-nums"
 						/>
-						<p id="amount-help" class="text-xs {refundOverflow ? 'text-destructive' : 'text-muted-foreground'}">
+						<p id="amount-help" class="type-help {refundOverflow ? 'text-destructive' : 'text-muted-foreground'}">
 							{refundOverflow
 								? m.shop_order_refund_exceeds({ amount: money(data.refundableSatang) })
 								: m.shop_order_refund_up_to({ amount: money(data.refundableSatang) })}
@@ -938,12 +966,16 @@
 					<Label for="reason">{m.shop_order_refund_reason()}</Label>
 					<Input id="reason" name="reason" maxlength={200} placeholder={m.shop_order_refund_reason_placeholder()} />
 				</div>
-				<p class="rounded-md bg-muted px-3 py-2 text-[13px]">
-					{m.shop_order_refund_confirm_body({ provider: providerName })}
-				</p>
+				<!-- An offline refund sends no money (note above); only an
+				     online provider refunds automatically. -->
+				{#if !data.offlineRefund}
+					<p class="type-help rounded-md bg-muted px-3 py-2">
+						{m.shop_order_refund_confirm_body({ provider: providerName })}
+					</p>
+				{/if}
 			</Dialog.Body>
 			<Dialog.Footer>
-				<Dialog.Close class="inline-flex h-11 items-center justify-center rounded-md border border-input px-4 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9">
+				<Dialog.Close class="type-body type-medium inline-flex h-11 items-center justify-center rounded-md border border-input px-4 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9">
 					{m.admin_cancel()}
 				</Dialog.Close>
 				<Button type="submit" variant="destructive" disabled={busy || refundOverflow || refundSatang <= 0}>

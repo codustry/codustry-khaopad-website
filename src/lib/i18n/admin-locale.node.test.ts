@@ -13,6 +13,10 @@ import { readFileSync } from "node:fs";
  * reloaded — deliberately, because the admin is locale-prefix-free and
  * prefixing would turn /admin/articles into /th/admin/articles. But
  * nothing read that cookie, so the toggle was inert.
+ *
+ * Then the admin read PARAGLIDE_LOCALE, which the storefront also
+ * writes: opening the public /en/ site switched the admin to English.
+ * The admin now has its own cookie, KP_ADMIN_LOCALE (path /admin).
  */
 const HOOKS = new URL("../../hooks.server.ts", import.meta.url).pathname;
 const TOGGLE = new URL(
@@ -24,9 +28,23 @@ describe("admin locale resolution", () => {
   const hooks = readFileSync(HOOKS, "utf8");
   const toggle = readFileSync(TOGGLE, "utf8");
 
-  it("reads the locale cookie on the admin surface", () => {
+  it("reads the admin's own cookie on the admin surface", () => {
     expect(hooks).toMatch(/surface === "admin"/);
-    expect(hooks).toMatch(/cookies\.get\(paraglideRuntime\.cookieName\)/);
+    expect(hooks).toMatch(/cookies\.get\(ADMIN_LOCALE_COOKIE\)/);
+  });
+
+  it("never reads the storefront's PARAGLIDE_LOCALE cookie", () => {
+    expect(hooks).not.toMatch(/paraglideRuntime\.cookieName/);
+    expect(hooks).not.toMatch(/PARAGLIDE_LOCALE"/);
+  });
+
+  it("applies the user's preference after the session is known", () => {
+    const order = hooks.slice(hooks.indexOf("export const handle = sequence("));
+    expect(order.indexOf("authHook")).toBeGreaterThan(-1);
+    expect(order.indexOf("adminUserLocaleHook")).toBeGreaterThan(
+      order.indexOf("authHook"),
+    );
+    expect(hooks).toMatch(/event\.locals\.user\?\.adminLocale/);
   });
 
   it("still derives www locale from the URL", () => {
@@ -35,9 +53,10 @@ describe("admin locale resolution", () => {
     expect(hooks).toMatch(/localeFromPathname/);
   });
 
-  it("validates the cookie against supported locales", () => {
-    // A crafted cookie must not select an unsupported locale.
-    expect(hooks).toMatch(/supportedLocales\.includes\(cookieLocale\)/);
+  it("validates the cookie against admin-complete locales", () => {
+    // A crafted cookie must not select an unsupported locale; the
+    // resolver only accepts members of `available`.
+    expect(hooks).toMatch(/available: SERVER_ADMIN_LOCALES/);
   });
 
   it("resolves surface before locale", () => {
@@ -51,8 +70,14 @@ describe("admin locale resolution", () => {
 
   it("keeps the toggle writing the cookie the hook reads", () => {
     // Both halves must agree on the cookie name, or the toggle silently
-    // does nothing again.
-    expect(toggle).toMatch(/cookieName/);
-    expect(toggle).toMatch(/document\.cookie/);
+    // does nothing again; and the toggle must not write the storefront's.
+    expect(toggle).toMatch(/writeAdminLocaleCookie/);
+    expect(toggle).not.toMatch(/cookieName/);
+    expect(toggle).toMatch(/fetch\('\/admin\/locale'/);
+  });
+
+  it("lists only admin-complete locales in the menu", () => {
+    expect(toggle).toMatch(/ADMIN_LOCALES\.map/);
+    expect(toggle).not.toMatch(/\blocales\.map/);
   });
 });

@@ -11,6 +11,7 @@
 	} from '$lib/components/admin';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -68,7 +69,7 @@
 	);
 	const csvHref = $derived(`/admin/reports/marketing/csv?${query}`);
 
-	const money = (s: number) => formatSatang(s as Satang);
+	const money = (s: number) => formatSatang(s as Satang, 'th');
 	const share = (r: Row) =>
 		report.totals.revenueSatang > 0
 			? `${Math.round((r.revenueSatang / report.totals.revenueSatang) * 100)}%`
@@ -76,7 +77,7 @@
 </script>
 
 <svelte:head>
-	<title>{m.shop_mkt_title()} — {m.cms_app_name()}</title>
+	<title>{m.shop_mkt_title()} — {adminBrand()}</title>
 </svelte:head>
 
 {#snippet keyCell(r: Row)}
@@ -134,7 +135,7 @@
 	description={m.shop_mkt_description()}
 	secondaryActions={[{ label: m.shop_report_export_csv(), href: csvHref, icon: Download }]}
 >
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
 			<MetricTile lead label={m.shop_mkt_col_revenue()} value={money(report.totals.revenueSatang)} />
 			<MetricTile label={m.shop_report_col_orders()} value={report.totals.orders} />

@@ -36,7 +36,9 @@ export type StatusDomain =
   | "return"
   | "discount"
   | "moderation"
-  | "credential";
+  | "credential"
+  | "subscriber"
+  | "submission";
 
 export type StatusEntry = {
   /** Key in messages/*.json (checked against `label` by the test). */
@@ -199,6 +201,41 @@ export const STATUS_MAP: Record<StatusDomain, Record<string, StatusEntry>> = {
     disabled: {
       key: "status_disabled",
       label: m.status_disabled,
+      tone: "neutral",
+    },
+  },
+  subscriber: {
+    active: {
+      key: "status_subscribed",
+      label: m.status_subscribed,
+      tone: "success",
+    },
+    pending: {
+      key: "status_awaiting_confirmation",
+      label: m.status_awaiting_confirmation,
+      tone: "attention",
+    },
+    unsubscribed: {
+      key: "status_unsubscribed",
+      label: m.status_unsubscribed,
+      tone: "neutral",
+    },
+  },
+  submission: {
+    new: {
+      key: "admin_submission_status_new",
+      label: m.admin_submission_status_new,
+      tone: "info",
+    },
+    read: {
+      key: "admin_submission_status_read",
+      label: m.admin_submission_status_read,
+      tone: "neutral",
+    },
+    spam: { key: "status_spam", label: m.status_spam, tone: "critical" },
+    archived: {
+      key: "status_archived",
+      label: m.status_archived,
       tone: "neutral",
     },
   },

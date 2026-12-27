@@ -10,7 +10,10 @@ import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
 import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
 import type { Locale } from "$lib/server/content/types";
 import { loadActiveCollections } from "$lib/server/shop/browse";
+import * as m from "$lib/paraglide/messages";
+import { listingPageTitle } from "$lib/seo/title-template";
 import type { PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const load: PageServerLoad = async ({
   locals,
@@ -18,6 +21,7 @@ export const load: PageServerLoad = async ({
   url,
   platform,
 }) => {
+  await requireShopEnabled(locals);
   const locale = toLocale(params.locale);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
@@ -38,8 +42,12 @@ export const load: PageServerLoad = async ({
   }
   const siteName = settings?.siteName ?? "Khao Pad";
   const seo: PageSeo = {
-    title: `${siteName} — Collections`,
-    description: `Shop ${siteName} by collection.`,
+    // v5.1 SF-14: localized, and through the site's title template.
+    title: listingPageTitle(m.seo_collections_title({}, { locale }), {
+      template: settings?.seoTitleTemplate,
+      siteName,
+    }),
+    description: m.seo_collections_description({ site: siteName }, { locale }),
     canonical,
     locale,
     alternates,

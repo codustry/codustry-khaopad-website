@@ -632,5 +632,11 @@ export type ShopCartItemWithContext = ShopCartItem & {
   productTitle: string;
   currentPriceSatang: number; // for price-change detection at checkout
   availableStock: number;
+  /**
+   * The variant sells past zero stock: untracked, or "continue selling
+   * when out of stock" (pre-order / made-to-order). The cart then shows a
+   * pre-order note instead of "only 0 left" (v5.1 SF-08).
+   */
+  sellsWithoutStock: boolean;
   mediaId: string | null;
 };

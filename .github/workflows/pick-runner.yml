@@ -1,0 +1,118 @@
+name: Pick runner
+
+# Reusable job: decides where the heavy jobs of ci.yml, deploy.yml and
+# khaopad-update.yml run (install, check, test, build). It runs on
+# GitHub-hosted ubuntu-latest itself, takes a few seconds, and outputs a
+# JSON `runs-on` value for the caller to pass to fromJSON().
+#
+#   CI_RUNS_ON unset (the default)          → "ubuntu-latest"
+#   CI_RUNS_ON='["self-hosted","mac"]' and
+#     RUNNER_STATUS_TOKEN set               → those labels if a matching
+#                                             runner is online, else
+#                                             "ubuntu-latest"
+#     RUNNER_STATUS_TOKEN not set           → those labels, unchecked
+#                                             (jobs wait if it is off)
+#
+# Always "ubuntu-latest", whatever CI_RUNS_ON says, for:
+#   - a public repository: anyone can open a pull request against it, and
+#     GitHub advises never to attach a self-hosted runner to one;
+#   - a pull request from a fork: its code is not trusted.
+#
+# Jobs that receive deploy secrets or a write token never use this output;
+# they stay on GitHub-hosted runners. See docs/DEPLOYMENT.md, "Self-hosted
+# runner".
+#
+# RUNNER_STATUS_TOKEN: a fine-grained token with "Self-hosted runners:
+# Read-only" on the organization (or "Administration: Read-only" on the
+# repo, for repo-level runners). The built-in GITHUB_TOKEN cannot list
+# runners. It is only ever passed to this job.
+
+on:
+  workflow_call:
+    secrets:
+      RUNNER_STATUS_TOKEN:
+        required: false
+    outputs:
+      runs-on:
+        description: JSON for fromJSON() in the caller's runs-on.
+        value: ${{ jobs.pick.outputs.runs-on }}
+
+permissions: {}
+
+jobs:
+  pick:
+    name: Pick runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions: {}
+    outputs:
+      runs-on: ${{ steps.pick.outputs.runs-on }}
+    steps:
+      # Never fails: every path, errors included, picks a runner, so a
+      # problem here can only cost speed, never a red check.
+      - id: pick
+        env:
+          PREFERRED: ${{ vars.CI_RUNS_ON }}
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          REPO: ${{ github.repository }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_FORK: ${{ github.event.pull_request.head.repo.fork }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          hosted='"ubuntu-latest"'
+          choose() {
+            echo "runs-on=$1" >> "$GITHUB_OUTPUT"
+            echo "Runner: $1 ($2)"
+            echo "Runner: \`$1\` ($2)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+
+          if [[ -z "$PREFERRED" ]]; then
+            choose "$hosted" "CI_RUNS_ON is not set"
+          fi
+          # A JSON string or a non-empty array of strings, compacted.
+          if ! labels=$(jq -ce '
+              if type == "string" and length > 0 then .
+              elif type == "array" and length > 0 and all(.[]; type == "string") then .
+              else error("bad") end' <<<"$PREFERRED" 2>/dev/null); then
+            echo "::warning::CI_RUNS_ON is not a JSON string or array of strings; using GitHub-hosted."
+            choose "$hosted" "CI_RUNS_ON is invalid"
+          fi
+          if [[ "$REPO_PRIVATE" != "true" ]]; then
+            choose "$hosted" "public repository: self-hosted runners are never used"
+          fi
+          if [[ "$EVENT_NAME" == pull_request* ]]; then
+            if [[ "$PR_HEAD_FORK" == "true" || -z "$PR_HEAD_REPO" || "$PR_HEAD_REPO" != "$REPO" ]]; then
+              choose "$hosted" "pull request from a fork"
+            fi
+          fi
+          if [[ -z "$GH_TOKEN" ]]; then
+            choose "$labels" "no RUNNER_STATUS_TOKEN: preferred labels without an online check"
+          fi
+
+          runners='{"runners":[]}'
+          readable=0
+          for ep in "orgs/${REPO%%/*}/actions/runners?per_page=100" "repos/${REPO}/actions/runners?per_page=100"; do
+            if r=$(gh api "$ep" 2>/dev/null); then
+              runners=$(printf '%s\n%s\n' "$runners" "$r" | jq -cs '{runners: (map(.runners // []) | add)}')
+              readable=1
+            fi
+          done
+          if [[ "$readable" -eq 0 ]]; then
+            echo "::warning::RUNNER_STATUS_TOKEN cannot read the runner list (expired or missing permission); using GitHub-hosted."
+            choose "$hosted" "runner status unreadable"
+          fi
+          # Labels match case-insensitively, as GitHub matches them.
+          online=$(jq --argjson want "$labels" '
+            ([$want] | flatten | map(ascii_downcase)) as $w
+            | [.runners[] | select(.status == "online")
+               | [.labels[].name | ascii_downcase] as $have
+               | select(all($w[]; IN($have[])))] | length' <<<"$runners" 2>/dev/null || echo 0)
+          if [[ "${online:-0}" -gt 0 ]]; then
+            choose "$labels" "${online} matching runner(s) online"
+          fi
+          echo "::notice::No online runner matches ${labels}; using GitHub-hosted."
+          choose "$hosted" "preferred runner offline"

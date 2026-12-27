@@ -21,7 +21,7 @@ describe("Thai typography on the storefront", () => {
       /:root:lang\(th\) \.uppercase\s*\{\s*text-transform: none;/,
     );
     expect(css).toMatch(
-      /:root:lang\(th\) :where\(h1, h2, h3\)\s*\{\s*line-height: 1\.4;/,
+      /:root:lang\(th\) :where\(h1, h2, h3\)(?::not\(\[class\*="type-"\]\))?\s*\{\s*line-height: 1\.4;/,
     );
   });
 });
@@ -38,7 +38,9 @@ describe("product list SEO is localized", () => {
       m.shop_seo_products_description({ site: "X" }, { locale: "th" }),
     ).toContain("X");
     const src = read("src/routes/(www)/[locale]/products/+page.server.ts");
-    expect(src).toContain("m.shop_seo_products_title(");
+    // v5.1 SF-14: the title goes through the site's title template
+    // (listingPageTitle), page name first like detail pages.
+    expect(src).toContain("listingPageTitle(m.nav_shop(");
     expect(src).not.toContain("— Shop`");
   });
 });
@@ -72,7 +74,11 @@ describe("cart", () => {
   const cart = read("src/routes/(www)/[locale]/cart/+page.svelte");
 
   it("uses 44px quantity buttons on phones", () => {
+    // v5.1 SF-02: 44px at every width, and remove is a 44px button too.
     expect(cart).toContain("h-11 w-11");
-    expect(cart).toContain("sm:h-8 sm:w-8");
+    expect(cart).not.toContain("sm:h-8 sm:w-8");
+    expect(cart).toMatch(
+      /inline-flex h-11 w-11[^"]*"\s*aria-label=\{m\.shop_remove_item\(\)\}/,
+    );
   });
 });

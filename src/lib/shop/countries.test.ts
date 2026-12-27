@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { COUNTRY_CODES, DEFAULT_COUNTRY, countryOptions } from "./countries";
+import {
+  COUNTRY_CODES,
+  DEFAULT_COUNTRY,
+  countryName,
+  countryOptions,
+} from "./countries";
 
 describe("countryOptions", () => {
   it("lists Thailand first and defaults to it", () => {
@@ -20,5 +25,17 @@ describe("countryOptions", () => {
     expect(new Set(COUNTRY_CODES).size).toBe(COUNTRY_CODES.length);
     expect(COUNTRY_CODES.every((c) => /^[A-Z]{2}$/.test(c))).toBe(true);
     expect(countryOptions("en")).toHaveLength(COUNTRY_CODES.length);
+  });
+});
+
+describe("countryName", () => {
+  it("names a code in the page language", () => {
+    expect(countryName("TH", "en")).toBe("Thailand");
+    expect(countryName("th", "th")).toBe("ไทย");
+  });
+
+  it("returns an unknown code unchanged", () => {
+    expect(countryName("", "en")).toBe("");
+    expect(countryName("not-a-code", "en")).toBe("NOT-A-CODE");
   });
 });

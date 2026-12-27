@@ -9,7 +9,9 @@
 	import { invalidateAll } from '$app/navigation';
 	import { Banknote } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { formatSatang, type Satang } from '$plugins/shop/money';
+	import { parseBahtToSatang } from '$plugins/shop/money';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { formatMoney } from '$lib/i18n/format';
 	import * as m from '$lib/paraglide/messages';
 	import { confirmAction } from '$lib/components/admin/confirm.svelte';
 
@@ -37,13 +39,19 @@
 		['cash', m.shop_pay_method_cash],
 		['other', m.shop_pay_method_other],
 	]);
-	const totalLabel = $derived(formatSatang(totalSatang as Satang));
+	const totalLabel = $derived(formatMoney(totalSatang, getLocale()));
 
 	let formEl = $state<HTMLFormElement | null>(null);
 	let confirmed = false;
 	async function askThenSubmit() {
+		// Confirm the amount the admin typed, not the order total: if they
+		// differ the server refuses, and the dialog must not claim otherwise.
+		const typed = String(new FormData(formEl ?? undefined).get('amount') ?? '').trim();
+		const typedSatang = parseBahtToSatang(typed.replace(/,/g, ''));
+		const amount =
+			typedSatang !== null ? formatMoney(typedSatang, getLocale()) : typed || totalLabel;
 		const ok = await confirmAction({
-			title: m.shop_record_confirm({ amount: totalLabel, number: orderNumber }),
+			title: m.shop_record_confirm({ amount, number: orderNumber }),
 			body: m.shop_record_help(),
 			confirmLabel: m.shop_record_submit(),
 		});
@@ -55,7 +63,7 @@
 
 <details class="w-full" open={!!error}>
 	<summary
-		class="inline-flex cursor-pointer list-none items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-sm font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden"
+		class="type-body type-medium inline-flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md border border-input bg-background px-3 py-1.5 md:min-h-9 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden"
 	>
 		<Banknote class="h-3.5 w-3.5" aria-hidden="true" />
 		{m.shop_record_title()}
@@ -84,18 +92,18 @@
 				}
 			};
 		}}
-		class="mt-3 space-y-3 rounded-md border border-input bg-muted/30 p-3"
+		class="mt-3 space-y-3 border-t border-border pt-3"
 	>
 		<input type="hidden" name="nonce" value={nonce} />
-		<p class="text-xs text-muted-foreground">{m.shop_record_help()}</p>
+		<p class="type-help text-muted-foreground">{m.shop_record_help()}</p>
 		<div class="grid gap-3 sm:grid-cols-2">
 			<div class="space-y-1">
-				<Label for="record-method" class="text-xs">{m.shop_record_method()}</Label>
+				<Label for="record-method" class="type-label ">{m.shop_record_method()}</Label>
 				<select
 					id="record-method"
 					name="method"
 					value={defaultMethod}
-					class="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+					class="type-control h-11 w-full rounded-md border border-input bg-background px-2 py-1.5 md:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
 				>
 					{#each METHODS as [value, label] (value)}
 						<option {value}>{label()}</option>
@@ -103,7 +111,7 @@
 				</select>
 			</div>
 			<div class="space-y-1">
-				<Label for="record-amount" class="text-xs">{m.shop_record_amount()}</Label>
+				<Label for="record-amount" class="type-label ">{m.shop_record_amount()}</Label>
 				<Input
 					id="record-amount"
 					name="amount"
@@ -113,12 +121,12 @@
 					aria-describedby="record-amount-help"
 					class="tabular-nums"
 				/>
-				<p id="record-amount-help" class="text-xs text-muted-foreground">
+				<p id="record-amount-help" class="type-help text-muted-foreground">
 					{m.shop_record_amount_help({ total: totalLabel })}
 				</p>
 			</div>
 			<div class="space-y-1">
-				<Label for="record-reference" class="text-xs">{m.shop_record_reference()}</Label>
+				<Label for="record-reference" class="type-label ">{m.shop_record_reference()}</Label>
 				<Input
 					id="record-reference"
 					name="reference"
@@ -127,12 +135,12 @@
 				/>
 			</div>
 			<div class="space-y-1">
-				<Label for="record-note" class="text-xs">{m.shop_record_note()}</Label>
+				<Label for="record-note" class="type-label ">{m.shop_record_note()}</Label>
 				<Input id="record-note" name="note" maxlength={500} />
 			</div>
 		</div>
 		{#if error}
-			<p role="alert" class="text-xs text-[color:var(--admin-critical-text)]">{error}</p>
+			<p role="alert" class="type-caption text-[color:var(--admin-critical-text)]">{error}</p>
 		{/if}
 		<div class="flex justify-end">
 			<Button type="submit" size="sm">{m.shop_record_submit()}</Button>

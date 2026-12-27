@@ -16,10 +16,17 @@ import {
   shopRateLimitsEnabled,
   rateLimitStore,
 } from "$lib/server/shop/rate-limit";
-import type { Actions } from "./$types";
+import type { Actions, PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
+
+/** No data to load; present only so a GET is gated like the action. */
+export const load: PageServerLoad = async ({ locals }) => {
+  await requireShopEnabled(locals);
+};
 
 export const actions: Actions = {
-  default: async ({ request, platform, params }) => {
+  default: async ({ locals, request, platform, params }) => {
+    await requireShopEnabled(locals);
     const env = platform?.env;
     // Errors are returned as CODES and mapped to Paraglide messages in
     // the page, so the visitor sees them in their own locale — the whole

@@ -32,3 +32,19 @@ export function titleTemplateError(template: string): string | null {
   if (!template.includes("{title}")) return "missing_title";
   return null;
 }
+
+/**
+ * Title for a listing page (products, collections, blog, search): the
+ * site's title template when set, otherwise "<page> — <site>". Page name
+ * first, like every detail page, instead of the site name first
+ * (v5.1 SF-14).
+ */
+export function listingPageTitle(
+  title: string,
+  opts: { template?: string | null; siteName?: string | null },
+): string {
+  const site = opts.siteName?.trim() ?? "";
+  const templated = applyTitleTemplate(title, opts);
+  if (templated !== title || !site) return templated;
+  return `${title} — ${site}`;
+}

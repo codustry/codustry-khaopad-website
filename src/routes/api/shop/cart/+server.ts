@@ -22,6 +22,7 @@ import { shopProductVariants } from "$plugins/shop/schema";
 import { track, buildEventContext } from "$lib/server/analytics/track";
 import { requireSameOrigin } from "$lib/server/http/same-origin";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 /**
  * CartError → response. OUT_OF_STOCK is a 409 carrying `available`, so
@@ -47,6 +48,7 @@ function cartErrorResponse(err: CartError) {
 }
 
 export const GET: RequestHandler = async ({ platform, cookies, locals }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   // Read-only: a GET (a crawler, a cookieless visitor, the badge) must
@@ -83,6 +85,7 @@ export const POST: RequestHandler = async ({
   locals,
   url,
 }) => {
+  await requireShopEnabled(locals);
   const originGuard = requireSameOrigin(request, url);
   if (originGuard) return originGuard;
   const env = platform?.env;
@@ -169,6 +172,7 @@ export const PATCH: RequestHandler = async ({
   locals,
   url,
 }) => {
+  await requireShopEnabled(locals);
   const originGuard = requireSameOrigin(request, url);
   if (originGuard) return originGuard;
   const env = platform?.env;
@@ -212,6 +216,7 @@ export const DELETE: RequestHandler = async ({
   locals,
   url,
 }) => {
+  await requireShopEnabled(locals);
   const originGuard = requireSameOrigin(request, url);
   if (originGuard) return originGuard;
   const env = platform?.env;

@@ -10,9 +10,10 @@
  * history entry, or a guessed URL reaches that list without ever
  * touching the sidebar. `requirePluginEnabled` 404s instead.
  *
- * Note this guards the ADMIN surface only. The public storefront
- * (/[locale]/products, cart, checkout) is deliberately untouched here —
- * see the PR discussion.
+ * Note this guards the ADMIN surface only. The public storefront is
+ * gated separately, inside each engine shop file, by
+ * `requireShopEnabled(locals)` — never by a layout or URL prefix there,
+ * because sites replace storefront routes with their own pages.
  */
 import { requirePluginEnabled } from "$lib/server/plugins/enabled";
 import type { LayoutServerLoad } from "./$types";

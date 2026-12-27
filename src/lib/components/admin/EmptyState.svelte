@@ -54,17 +54,22 @@
 
 <div
 	class={cn(
-		'flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border text-center',
-		size === 'sm' ? 'px-4 py-6' : 'px-4 py-8',
+		'flex flex-col items-center justify-center gap-2 text-center',
+		// `sm` sits inside a card: no box of its own (a dashed box in a
+		// card read as a card nested in a card). `md` stands alone on the
+		// page ground and keeps the dashed frame.
+		size === 'sm'
+			? 'px-4 py-4'
+			: 'rounded-[var(--admin-radius-card)] border border-dashed border-border px-4 py-8',
 		className
 	)}
 >
 	{#if Icon}
 		<Icon class="mb-1 h-6 w-6 text-muted-foreground" aria-hidden="true" />
 	{/if}
-	<strong class="text-sm font-medium text-foreground">{title}</strong>
+	<strong class="type-subheading text-foreground">{title}</strong>
 	{#if description}
-		<p class="max-w-[42ch] text-xs leading-relaxed text-muted-foreground">
+		<p class="type-help ink-subdued max-w-[42ch]">
 			{description}
 		</p>
 	{/if}

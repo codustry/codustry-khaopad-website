@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { Page, Card, StatusBadge, EmptyState } from '$lib/components/admin';
 	import { ChevronRight, KeyRound, Plug, Webhook } from '@lucide/svelte';
@@ -26,11 +27,11 @@
 </script>
 
 <svelte:head>
-	<title>{m.admin_apps_title()} — {m.cms_app_name()}</title>
+	<title>{m.admin_apps_title()} — {adminBrand()}</title>
 </svelte:head>
 
-<Page title={m.admin_apps_title()} description={m.admin_apps_help()}>
-	<div class="space-y-5">
+<Page width="narrow" title={m.admin_apps_title()} description={m.admin_apps_help()} backHref={resolve('/(admin)/admin/settings')} backLabel={m.cms_settings()}>
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if data.cards.length === 0}
 			<EmptyState icon={Plug} title={m.admin_apps_not_connected_help()} />
 		{:else}
@@ -86,13 +87,13 @@
 			<div class="flex flex-wrap gap-2">
 				<a
 					href={resolve('/(admin)/admin/api-keys')}
-					class="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
+					class="type-body inline-flex min-h-11 items-center gap-2 rounded-md border border-border px-3 hover:bg-muted md:min-h-9"
 				>
 					<KeyRound class="size-4" aria-hidden="true" />{m.cms_api_keys()}
 				</a>
 				<a
 					href={resolve('/(admin)/admin/webhooks')}
-					class="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
+					class="type-body inline-flex min-h-11 items-center gap-2 rounded-md border border-border px-3 hover:bg-muted md:min-h-9"
 				>
 					<Webhook class="size-4" aria-hidden="true" />{m.cms_webhooks()}
 				</a>

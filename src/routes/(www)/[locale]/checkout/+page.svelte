@@ -19,6 +19,8 @@
 	import { catalogItemId, satangToMajor, trackPixel } from '$lib/marketing/pixels';
 	import DiscountCodeField from '$lib/components/shop/DiscountCodeField.svelte';
 	import { discountErrorMessage, type CartSummary } from '$lib/shop/discount';
+	import { payErrorMessage } from '$lib/shop/pay-errors';
+	import { offeredMethods, pickMethod, type CheckoutMethod } from '$lib/shop/payment-methods';
 	import {
 		getCheckoutSlots,
 		type CheckoutContribution,
@@ -46,11 +48,16 @@
 	let slotError = $state<string | null>(null);
 
 	// Method choice (#156): PromptPay is the default for Thai visitors —
-	// it's the dominant local rail — card/hosted for everyone else. The
-	// hosted link still offers every method, so this is a soft default,
-	// not a gate.
-	let method = $state<'promptpay' | 'card' | 'promptpay_direct' | 'cod'>(
-		toLocale(page.params.locale ?? 'en') === 'th' ? 'promptpay' : 'card',
+	// it's the dominant local rail — card/hosted for everyone else. v5.1
+	// SF-01: only methods that can take the payment are listed, and the
+	// default is the first of those (see $lib/shop/payment-methods).
+	let method = $state<CheckoutMethod>(
+		offeredMethods({
+			locale: toLocale(page.params.locale ?? 'en'),
+			gateway: data.gateway,
+			promptpayDirect: !!data.promptpayDirect,
+			cod: false,
+		})[0] ?? 'cod',
 	);
 
 	// Shipping (#158): optional address + a server-quoted method. The
@@ -234,10 +241,26 @@
 			data.cod.maxOrderSatang > 0 &&
 			goodsAndShippingSatang + codFeeSatang > data.cod.maxOrderSatang,
 	);
-	$effect(() => {
-		// The address or cart changed and COD no longer applies.
-		if (method === 'cod' && (!codOffered || codOverMax)) method = 'promptpay';
-	});
+	const offered = $derived(
+		offeredMethods({
+			locale,
+			gateway: data.gateway,
+			promptpayDirect: !!data.promptpayDirect,
+			cod: codOffered,
+		}),
+	);
+	function methodLabel(o: CheckoutMethod): string {
+		switch (o) {
+			case 'promptpay':
+				return m.shop_method_promptpay();
+			case 'card':
+				return m.shop_method_card();
+			case 'promptpay_direct':
+				return m.shop_method_promptpay_direct();
+			case 'cod':
+				return m.shop_method_cod();
+		}
+	}
 	const displayTotalSatang = $derived(summary.totalSatang);
 
 	// Everything a slot component receives. Declared here rather than beside
@@ -275,6 +298,15 @@
 	// turns the cart into the order, so a retry after a payment failure
 	// must reuse it — re-running start hits the now-empty cart (#217).
 	let startedOrder = $state<{ id: string; number: string } | null>(null);
+
+	// COD is listed but greyed out over its cap or once an order exists.
+	const codDisabled = $derived(codOverMax || startedOrder !== null);
+	const selectable = $derived(offered.filter((o) => o !== 'cod' || !codDisabled));
+	$effect(() => {
+		// The address or cart changed and the chosen method no longer applies.
+		const next = pickMethod(method, selectable);
+		if (next !== method) method = next;
+	});
 
 	const POLL_INTERVAL_MS = 3000;
 
@@ -346,10 +378,10 @@
 				ok: boolean;
 				paymentUrl?: string;
 				qr?: { image: string; expiresAt?: string };
-				message?: string;
+				code?: string;
 			};
 			if (!body.ok) {
-				errorMessage = body.message ?? m.shop_err_payment_provider();
+				errorMessage = payErrorMessage(body.code);
 				return;
 			}
 			if (body.qr) {
@@ -420,7 +452,7 @@
 				qr?: { image: string; expiresAt?: string };
 				/** Direct PromptPay: the order page shows the QR until staff confirm. */
 				direct?: { accountName: string; amountSatang: number };
-				message?: string;
+				code?: string;
 			};
 			// Step 1: reserve inventory + create pending order — ONCE (#217).
 			// After a failed payment the order already exists; go straight to
@@ -500,13 +532,16 @@
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify({
 					orderId: order.id,
-					...(method === 'promptpay' || method === 'promptpay_direct' ? { method } : {}),
+					// Every method is sent so the server routes it to the provider
+					// that serves it (card: Stripe, else Beam's hosted page).
+					method,
 					...(retrying ? { attempt: crypto.randomUUID().slice(0, 8) } : {}),
 				}),
 			});
 			const payJson = (await payRes.json()) as PayResponse;
 			if (!payJson.ok) {
-				errorMessage = payJson.message ?? m.shop_err_payment_provider();
+				// Localized by code: the server message is for logs (SF-01).
+				errorMessage = payErrorMessage(payJson.code);
 				submitting = false;
 				return;
 			}
@@ -537,8 +572,8 @@
 			// Fall back to order status page; the customer's next visit
 			// will show the pending state.
 			window.location.href = localePath(locale, `/order/${order.number}`);
-		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : m.shop_err_network();
+		} catch {
+			errorMessage = m.shop_err_network();
 			submitting = false;
 		}
 	}
@@ -549,7 +584,7 @@
 	<meta name="robots" content="noindex, follow" />
 </svelte:head>
 
-<div class="mx-auto max-w-3xl px-6 py-10">
+<div class="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
 	<a
 		href={localePath(locale, '/cart')}
 		class="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
@@ -586,7 +621,7 @@
 						disabled={submitting}
 					/>
 				</div>
-				<label class="flex items-start gap-2 text-sm">
+				<label class="flex min-h-11 items-start gap-2 py-1 text-sm">
 					<input
 						type="checkbox"
 						name="marketingOptIn"
@@ -602,21 +637,25 @@
 			</section>
 
 			<section class="space-y-4 rounded-lg border border-border p-4">
+				<!-- v5.1 SF-18: "Shipping address", not "Shipping fee"; the
+				     ship-to-address switch only shows when it can be switched. -->
 				<h2 class="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-					{m.shop_shipping()}
+					{m.shop_shipping_address_heading()}
 				</h2>
-				<label class="flex items-center gap-2 text-sm">
-					<input
-						type="checkbox"
-						bind:checked={shipToAddress}
-						onchange={() => {
-							if (shipToAddress) refreshQuotes();
-						}}
-						disabled={submitting || data.shippingAddressRequired}
-						class="h-4 w-4 rounded border-input accent-primary"
-					/>
-					{m.shop_ship_to_address()}
-				</label>
+				{#if !data.shippingAddressRequired}
+					<label class="flex min-h-11 items-center gap-2 text-sm">
+						<input
+							type="checkbox"
+							bind:checked={shipToAddress}
+							onchange={() => {
+								if (shipToAddress) refreshQuotes();
+							}}
+							disabled={submitting}
+							class="h-4 w-4 rounded border-input accent-primary"
+						/>
+						{m.shop_ship_to_address()}
+					</label>
+				{/if}
 
 				{#if shipToAddress}
 					<div class="grid gap-3 sm:grid-cols-2">
@@ -681,7 +720,7 @@
 							/>
 						</div>
 						<div class="space-y-1">
-							<Label for="ship-country">{m.shop_addr_country()}</Label>
+							<Label for="ship-country">{m.shop_addr_country_name()}</Label>
 							<select
 								id="ship-country"
 								bind:value={addr.countryCode}
@@ -715,7 +754,7 @@
 						<fieldset class="space-y-2" disabled={submitting}>
 							<legend class="text-sm font-medium">{m.shop_shipping_method()}</legend>
 							{#each quotes as q (q.methodId)}
-								<label class="flex items-center justify-between gap-2 text-sm">
+								<label class="flex min-h-11 items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm has-checked:border-primary">
 									<span class="flex items-center gap-2">
 										<input
 											type="radio"
@@ -800,54 +839,38 @@
 						</a>
 					</div>
 				{:else}
-					<fieldset class="space-y-2" disabled={submitting}>
-						<label class="flex items-center gap-2 text-sm">
-							<input
-								type="radio"
-								name="payment-method"
-								value="promptpay"
-								bind:group={method}
-								class="accent-primary"
-							/>
-							{m.shop_method_promptpay()}
-						</label>
-						<label class="flex items-center gap-2 text-sm">
-							<input
-								type="radio"
-								name="payment-method"
-								value="card"
-								bind:group={method}
-								class="accent-primary"
-							/>
-							{m.shop_method_card()}
-						</label>
-						{#if data.promptpayDirect}
-							<label class="flex items-center gap-2 text-sm">
-								<input
-									type="radio"
-									name="payment-method"
-									value="promptpay_direct"
-									bind:group={method}
-									class="accent-primary"
-								/>
-								{m.shop_method_promptpay_direct()}
-							</label>
-						{/if}
-						{#if codOffered}
-							<label class="flex items-center gap-2 text-sm">
-								<input
-									type="radio"
-									name="payment-method"
-									value="cod"
-									bind:group={method}
-									disabled={codOverMax || startedOrder !== null}
-									aria-describedby="cod-note"
-									class="accent-primary"
-								/>
-								{m.shop_method_cod()}
-							</label>
-						{/if}
-					</fieldset>
+					{#if offered.length === 0}
+						<p class="text-sm text-muted-foreground" data-testid="no-payment-methods">
+							{m.shop_no_payment_methods()}
+						</p>
+					{:else}
+						<!-- v5.1 SF-10: each option is a full-width row at least 44px
+						     tall, and COD shows its fee where it is chosen. -->
+						<fieldset class="space-y-2" disabled={submitting}>
+							<legend class="sr-only">{m.shop_payment()}</legend>
+							{#each offered as o (o)}
+								<label
+									class="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border border-border px-3 py-2 text-sm has-checked:border-primary has-checked:bg-primary/5 has-disabled:cursor-not-allowed has-disabled:opacity-60"
+								>
+									<input
+										type="radio"
+										name="payment-method"
+										value={o}
+										bind:group={method}
+										disabled={o === 'cod' && codDisabled}
+										aria-describedby={o === 'cod' ? 'cod-note' : undefined}
+										class="h-4 w-4 shrink-0 accent-primary"
+									/>
+									<span class="flex-1">{methodLabel(o)}</span>
+									{#if o === 'cod' && codFeeSatang > 0}
+										<span class="tabular-nums text-muted-foreground">
+											+{formatSatang(codFeeSatang as Satang, locale)}
+										</span>
+									{/if}
+								</label>
+							{/each}
+						</fieldset>
+					{/if}
 					{#if codOffered}
 						<p id="cod-note" class="text-sm text-muted-foreground">
 							{#if codOverMax && data.cod}
@@ -886,7 +909,7 @@
 			{/if}
 
 			{#if !qr}
-				<Button type="submit" disabled={submitting} class="w-full">
+				<Button type="submit" disabled={submitting || selectable.length === 0} class="w-full">
 					{submitting
 						? m.shop_processing()
 						: m.shop_pay_amount({ amount: formatSatang(displayTotalSatang as Satang, locale) })}
@@ -894,7 +917,9 @@
 			{/if}
 		</form>
 
-		<aside class="rounded-lg border border-border p-4 h-fit">
+		<!-- Phones: the summary (and discount field) comes before the form,
+		     so the total is read before the Pay button, not after it. -->
+		<aside class="order-first h-fit rounded-lg border border-border p-4 md:order-none">
 			<h2 class="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
 				{m.shop_order_summary()}
 			</h2>

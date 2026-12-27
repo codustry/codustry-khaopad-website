@@ -71,6 +71,7 @@
 		Pencil
 	} from '@lucide/svelte';
 	import * as m from '$lib/paraglide/messages';
+	import { variantLabel } from '$lib/shop/variant-label';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { Button, Input } from '$lib/components/ui';
 	import * as Popover from '$lib/components/ui/popover';
@@ -97,6 +98,7 @@
 	import MarkdownEditor from '$lib/components/editor/MarkdownEditor.svelte';
 	import MediaPicker from '$lib/components/editor/MediaPicker.svelte';
 	import { formatNumber } from '$lib/i18n/format';
+	import { localizedTitle } from '$lib/i18n/localized-title';
 	import { moveItem, MAX_PRODUCT_MEDIA, type GalleryImage } from '$lib/shop/gallery';
 	import { fromGrams, marginOf, type WeightUnit } from '$lib/shop/pricing';
 	import { formatSatang, parseBahtToSatang, type Satang } from '$plugins/shop/money';
@@ -377,6 +379,12 @@
 	}
 
 	// ── Stock (existing product) ────────────────────────────────────
+	/** "5" → "-5", "-5" → "5", "" → "-" (then type the digits). */
+	const flipSign = (raw: string) => {
+		const t = String(raw ?? '').trim();
+		if (t.startsWith('-')) return t.slice(1);
+		return `-${t.replace(/^\+/, '')}`;
+	};
 	const adjustOf = (key: string) => {
 		const n = Number(fields[key]?.adjust ?? '');
 		return Number.isInteger(n) ? n : 0;
@@ -452,7 +460,7 @@
 		const cost = f.cost.trim() ? parseBahtToSatang(f.cost) : null;
 		return marginOf(price, cost);
 	}
-	const money = (amount: number) => formatSatang(amount as Satang, locale === 'th' ? 'th' : 'en');
+	const money = (amount: number) => formatSatang(amount as Satang, 'th');
 
 	// ── Variant structure (existing product) ────────────────────────
 	let structBusy = $state(false);
@@ -660,7 +668,9 @@
 	}
 
 	// ── Header ──────────────────────────────────────────────────────
-	const savedTitle = $derived(product?.localizations['en']?.title ?? product?.slug ?? '');
+	const savedTitle = $derived(
+		localizedTitle(product?.localizations, locale) ?? product?.slug ?? ''
+	);
 	const pageTitle = $derived(isNew ? m.shop_admin_new_product() : savedTitle);
 
 	let deleteForm = $state<HTMLFormElement | null>(null);
@@ -754,7 +764,7 @@
 		<button
 			type="button"
 			onclick={() => pickImage(row.key)}
-			class="rounded-[var(--admin-radius-control)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--admin-radius-control)] md:min-h-0 md:min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			aria-label={f?.mediaId
 				? m.shop_prod_variant_image_replace({ variant: row.title })
 				: m.shop_prod_variant_image_add({ variant: row.title })}
@@ -766,9 +776,11 @@
 				type="button"
 				onclick={() => (f.mediaId = '')}
 				aria-label={m.shop_prod_variant_image_remove({ variant: row.title })}
-				class="absolute -right-2 -top-2 inline-flex h-6 w-6 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="group absolute -right-3.5 -top-3.5 inline-flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:-right-2 md:-top-2 md:h-6 md:w-6"
 			>
-				<X class="h-3.5 w-3.5" aria-hidden="true" />
+				<span class="inline-flex h-6 w-6 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-sm group-hover:text-foreground">
+					<X class="h-3.5 w-3.5" aria-hidden="true" />
+				</span>
 			</button>
 		{/if}
 		<input type="hidden" name={`${row.prefix}_media`} value={f?.mediaId ?? ''} />
@@ -865,7 +877,7 @@
 				<span class="font-medium">{m.shop_prod_continue_selling()}</span>
 			</label>
 			<div class="flex justify-end">
-				<Popover.Close class="inline-flex h-9 items-center rounded-[var(--admin-radius-control)] bg-primary px-3 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+				<Popover.Close class="inline-flex h-11 items-center rounded-[var(--admin-radius-control)] md:h-9 bg-primary px-3 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
 					{m.shop_prod_done()}
 				</Popover.Close>
 			</div>
@@ -931,17 +943,33 @@
 						<dd class="text-sm font-medium tabular-nums">{formatNumber(v.inventory.available, locale)}</dd>
 					</div>
 				</dl>
-				<label class="mt-3 block">
-					<span class="text-sm font-medium">{m.shop_prod_adjust_by()}</span>
+				<!--
+					A text field, not type=number: the iPhone number pad has no
+					minus key, so taking stock away needs the ± button.
+				-->
+				<label for={`${row.prefix}-adjust-by`} class="mt-3 block text-sm font-medium">{m.shop_prod_adjust_by()}</label>
+				<div class="mt-1 flex items-center gap-2">
+					<Button
+						type="button"
+						variant="outline"
+						size="icon"
+						class="shrink-0"
+						aria-label={m.shop_prod_adjust_flip_sign()}
+						onclick={() => (f.adjust = flipSign(f.adjust))}
+					>
+						±
+					</Button>
 					<Input
-						type="number"
-						step="1"
+						id={`${row.prefix}-adjust-by`}
+						type="text"
 						inputmode="numeric"
+						pattern="[+\-]?[0-9]*"
+						autocomplete="off"
 						bind:value={f.adjust}
 						placeholder="+5 / -2"
-						class="mt-1 {cellInput}"
+						class={cellInput}
 					/>
-				</label>
+				</div>
 				<p class="mt-2 text-[13px] text-muted-foreground" aria-live="polite">
 					{m.shop_prod_new_on_hand({ count: formatNumber(v.inventory.onHand + delta, locale) })}
 				</p>
@@ -960,16 +988,19 @@
 {/snippet}
 
 <Page
+	width="default"
 	title={pageTitle}
 	backHref={resolve('/(admin)/admin/shop/products')}
 	backLabel={m.shop_admin_products()}
-	primaryAction={{
-		label: isNew ? m.shop_admin_create_product() : m.admin_save(),
-		form: FORM_ID,
-		loading: saving,
-		loadingLabel: isNew ? m.shop_admin_creating() : m.admin_saving(),
-		disabled: !isNew && !dirty.dirty
-	}}
+	primaryAction={isNew
+		? undefined
+		: {
+				label: m.admin_save(),
+				form: FORM_ID,
+				loading: saving,
+				loadingLabel: m.admin_saving(),
+				disabled: !dirty.dirty
+			}}
 	{secondaryActions}
 	{moreActions}
 >
@@ -1111,9 +1142,11 @@
 											type="button"
 											onclick={() => removeImage(i)}
 											aria-label={m.shop_prod_gallery_remove({ n: String(i + 1) })}
-											class="absolute right-1 top-1 inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+											class="group absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:right-0.5 md:top-0.5 md:h-9 md:w-9"
 										>
-											<X class="h-4 w-4" aria-hidden="true" />
+											<span class="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-sm group-hover:text-foreground">
+												<X class="h-4 w-4" aria-hidden="true" />
+											</span>
 										</button>
 									</div>
 									<div class="mt-1.5 flex items-center gap-1">
@@ -1320,7 +1353,7 @@
 														disabled={structureLocked}
 														onclick={() => structural('removeOptionValue', { value_id: value.id })}
 														aria-label={m.admin_chip_remove({ label: value.value })}
-														class="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+														class="-my-2.5 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground md:my-0 md:mr-0 md:h-6 md:w-6 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 													>
 														<X class="h-3.5 w-3.5" aria-hidden="true" />
 													</button>
@@ -1362,7 +1395,7 @@
 							{/each}
 							{#if !variantsLocked && product.options.length < MAX_OPTIONS}
 								<details class="rounded-[var(--admin-radius-control)] border border-dashed border-input p-3">
-									<summary class="cursor-pointer text-sm font-medium">
+									<summary class="flex min-h-11 cursor-pointer items-center text-sm font-medium md:min-h-9">
 										{product.options.length === 0 ? m.shop_prod_add_options() : m.shop_prod_add_another_option()}
 									</summary>
 									<p class="mt-2 text-[13px] leading-[18px] text-muted-foreground">{m.shop_prod_add_option_existing_help()}</p>
@@ -1492,8 +1525,7 @@
 												{isNew ? m.shop_prod_variant_and_opening_stock() : m.shop_prod_variant_and_stock()}
 											</span>
 										</th>
-										<th scope="col" class="px-2 py-2">{m.shop_admin_col_price()}</th>
-										<th scope="col" class="px-2 py-2">{m.shop_admin_col_compare_at()}</th>
+										<th scope="col" class="px-2 py-2">{m.shop_prod_price_compare_at()}</th>
 										<th scope="col" class="py-2 pl-2 pr-4 sm:pr-5">{m.shop_prod_sku_barcode()}</th>
 									</tr>
 								</thead>
@@ -1505,6 +1537,7 @@
 												<td class="col-span-2 md:table-cell md:py-2 md:pl-5 md:pr-2">
 													{#if isNew}<input type="hidden" name="variant_key" value={row.key} />{/if}
 													<div class="flex min-w-0 items-center gap-3">
+														<label class="-m-3 inline-flex shrink-0 p-3 md:m-0 md:p-0">
 														<input
 															type="checkbox"
 															checked={selectedRows.includes(row.key)}
@@ -1515,6 +1548,7 @@
 															aria-label={m.admin_select_row_named({ label: row.title })}
 															class="h-5 w-5 shrink-0 rounded border-input accent-primary md:h-4 md:w-4"
 														/>
+														</label>
 														{@render imageButton(row)}
 														<span class="min-w-0 flex-1 space-y-1">
 															<span class="block truncate font-medium md:max-w-[11rem]">
@@ -1535,7 +1569,10 @@
 														{/if}
 													</div>
 												</td>
-												<td class="md:table-cell md:px-2 md:py-2">
+												<!-- Compare-at under price, as SKU sits over barcode: four
+												     inputs side by side cut the SKU column off in the 1000px
+												     page's main column (1280 and 1440 wide). -->
+												<td class="col-span-2 grid grid-cols-2 gap-3 md:table-cell md:space-y-1.5 md:px-2 md:py-2">
 													<label class="block">
 														<span class="text-xs text-muted-foreground md:sr-only">{m.shop_admin_col_price()} (฿)</span>
 														<Input
@@ -1547,11 +1584,9 @@
 															readonly={locked('price', row.key)}
 															aria-describedby={locked('price', row.key) ? 'tonbab-lock-note' : undefined}
 															aria-label={m.shop_admin_variant_price_label({ variant: row.title })}
-															class="{cellInput} text-right md:w-24 {locked('price', row.key) ? lockedClass : ''}"
+															class="{cellInput} text-right md:w-22 {locked('price', row.key) ? lockedClass : ''}"
 														/>
 													</label>
-												</td>
-												<td class="md:table-cell md:px-2 md:py-2">
 													<label class="block">
 														<span class="text-xs text-muted-foreground md:sr-only">{m.shop_admin_col_compare_at()} (฿)</span>
 														<Input
@@ -1561,7 +1596,7 @@
 															bind:value={f.compareAt}
 															placeholder="—"
 															aria-label={m.shop_admin_variant_compare_at_label({ variant: row.title })}
-															class="{cellInput} text-right md:w-24"
+															class="{cellInput} text-right md:w-22"
 														/>
 													</label>
 												</td>
@@ -1573,12 +1608,13 @@
 														<Input
 															name={`${row.prefix}_sku`}
 															bind:value={f.sku}
+															title={f.sku || undefined}
 															maxlength={64}
 															placeholder={m.shop_admin_col_sku()}
 															readonly={locked('sku', row.key)}
 															aria-describedby={locked('sku', row.key) ? 'tonbab-lock-note' : undefined}
 															aria-label={m.shop_admin_variant_sku_label({ variant: row.title })}
-															class="{cellInput} font-mono md:w-[12.5rem] {locked('sku', row.key) ? lockedClass : ''}"
+															class="{cellInput} font-mono md:w-32 {locked('sku', row.key) ? lockedClass : ''}"
 														/>
 													</label>
 													<label class="block">
@@ -1586,12 +1622,13 @@
 														<Input
 															name={`${row.prefix}_barcode`}
 															bind:value={f.barcode}
+															title={f.barcode || undefined}
 															maxlength={64}
 															placeholder={m.shop_prod_barcode()}
 															readonly={locked('barcode', row.key)}
 															aria-describedby={locked('barcode', row.key) ? 'tonbab-lock-note' : undefined}
 															aria-label={m.shop_prod_variant_barcode_label({ variant: row.title })}
-															class="{cellInput} font-mono md:w-[12.5rem] {locked('barcode', row.key) ? lockedClass : ''}"
+															class="{cellInput} font-mono md:w-32 {locked('barcode', row.key) ? lockedClass : ''}"
 														/>
 													</label>
 												</td>
@@ -1629,7 +1666,7 @@
 												{#each bundleCandidates as candidate (candidate.variantId)}
 													{#if candidate.variantId === component.variantId || !chosenIds.has(candidate.variantId)}
 														<option value={candidate.variantId}>
-															{candidate.productTitle}{candidate.variantTitle ? ` — ${candidate.variantTitle}` : ''}{candidate.sku
+															{candidate.productTitle}{variantLabel(candidate.variantTitle) ? ` — ${variantLabel(candidate.variantTitle)}` : ''}{candidate.sku
 																? ` (${candidate.sku})`
 																: ''}
 														</option>
@@ -1754,7 +1791,7 @@
 											type="button"
 											onclick={() => (selectedCollections = selectedCollections.filter((c) => c !== id))}
 											aria-label={m.admin_chip_remove({ label: collectionTitle.get(id) ?? id })}
-											class="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+											class="-my-2.5 -mr-2 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground md:my-0 md:mr-0 md:h-6 md:w-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 										>
 											<X class="h-3.5 w-3.5" aria-hidden="true" />
 										</button>

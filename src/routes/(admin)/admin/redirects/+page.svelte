@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Button, Input, Label } from '$lib/components/ui';
 	import {
 		Page,
@@ -153,7 +154,7 @@
 {/snippet}
 
 <svelte:head>
-	<title>{m.cms_redirects()} — {m.cms_app_name()}</title>
+	<title>{m.cms_redirects()} — {adminBrand()}</title>
 </svelte:head>
 
 <Page
@@ -169,7 +170,7 @@
 		}
 	]}
 >
-	<div class="space-y-4">
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if form && 'created' in form && form.created}
 			<Banner tone="success">{m.seo_redirects_created({ path: form.created })}</Banner>
 		{/if}

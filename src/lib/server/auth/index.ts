@@ -267,6 +267,10 @@ export function createAuth(
         // bootstrap (atomic promotion to super_admin) and invitation
         // accept (the invite's role). See the create hook below.
         role: { type: "string", defaultValue: "customer", input: false },
+        // Admin UI language (users.admin_locale). Read on every admin
+        // request via the session user; written only by the profile
+        // action and the admin locale endpoint, never by sign-up input.
+        adminLocale: { type: "string", required: false, input: false },
       },
     },
     databaseHooks: {

@@ -2,6 +2,9 @@
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { localizedTitle } from '$lib/i18n/localized-title';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Trash2 } from '@lucide/svelte';
 	import { Page, StatusBadge, confirmAction, toast, type MenuAction } from '$lib/components/admin';
 	import PageForm from '../PageForm.svelte';
@@ -19,14 +22,12 @@
 	let saving = $state(false);
 	let deleteForm = $state<HTMLFormElement | null>(null);
 
-	const title = $derived(
-		data.page.localizations.en?.title || data.page.localizations.th?.title || data.page.slug
-	);
+	const title = $derived(localizedTitle(data.page.localizations, getLocale(), data.page.slug));
 
 	async function deletePage() {
 		const ok = await confirmAction({
 			title: m.admin_delete_named_confirm({ name: title }),
-			body: m.cms_delete_confirm(),
+			body: m.admin_delete_cannot_undo(),
 			confirmLabel: m.cms_delete(),
 			tone: 'critical',
 		});
@@ -51,7 +52,7 @@
 </script>
 
 <svelte:head>
-	<title>{m.cms_pages_edit()} — {m.cms_app_name()}</title>
+	<title>{m.cms_pages_edit()} — {adminBrand()}</title>
 </svelte:head>
 
 <!-- Delete posts to its own action; forms cannot nest inside the editor's form. -->
@@ -68,6 +69,7 @@
 ></form>
 
 <Page
+	width="default"
 	{title}
 	backHref={resolve('/(admin)/admin/pages')}
 	backLabel={m.cms_pages()}

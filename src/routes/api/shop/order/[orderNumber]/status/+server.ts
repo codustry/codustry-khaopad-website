@@ -28,6 +28,7 @@ import { eq } from "drizzle-orm";
 import { shopOrders } from "$plugins/shop/schema-cart";
 import { checkPendingForViewer } from "$plugins/shop/beam-reconcile.server";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const GET: RequestHandler = async ({
   params,
@@ -37,6 +38,7 @@ export const GET: RequestHandler = async ({
   request,
   cookies,
 }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) return json({ ok: false }, { status: 503 });
 

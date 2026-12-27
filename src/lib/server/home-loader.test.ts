@@ -21,7 +21,13 @@ describe("home load + deployment home loader", () => {
 
   it("without a loader the data shape is unchanged (no deployment key)", async () => {
     const data = await run();
-    expect(Object.keys(data).sort()).toEqual(["hero", "locale", "seo"]);
+    // `featured` (v5.1): products, collections and articles for the home.
+    expect(Object.keys(data).sort()).toEqual([
+      "featured",
+      "hero",
+      "locale",
+      "seo",
+    ]);
   });
 
   it("puts loader data under data.deployment and passes the context", async () => {
@@ -34,6 +40,7 @@ describe("home load + deployment home loader", () => {
     expect(loader.mock.calls[0][0]).toMatchObject({ locale: "en" });
     expect(Object.keys(data).sort()).toEqual([
       "deployment",
+      "featured",
       "hero",
       "locale",
       "seo",

@@ -1,5 +1,6 @@
 import { dbErrorMessage } from "$lib/db-error";
 import { error, fail, redirect } from "@sveltejs/kit";
+import { dev } from "$app/environment";
 import { canManageSettings } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
 import { titleTemplateError } from "$lib/seo/title-template";
@@ -19,14 +20,20 @@ import type { Actions, PageServerLoad } from "./$types";
  * point of putting the flag in the manifest instead of in each site's
  * sidebar edits.
  */
+const DEV_ONLY_PLUGINS = new Set(["hello"]);
+
 function listOptionalPlugins() {
-  return listEnabledPlugins()
-    .filter((p) => p.optional)
-    .map((p) => ({
-      slug: p.slug,
-      name: p.name,
-      description: p.description ?? "",
-    }));
+  return (
+    listEnabledPlugins()
+      .filter((p) => p.optional)
+      // The reference plugin is a developer demo: offered only in dev.
+      .filter((p) => dev || !DEV_ONLY_PLUGINS.has(p.slug))
+      .map((p) => ({
+        slug: p.slug,
+        name: p.name,
+        description: p.description ?? "",
+      }))
+  );
 }
 
 export const load: PageServerLoad = async ({ locals }) => {

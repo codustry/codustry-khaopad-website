@@ -194,7 +194,7 @@
 							name="email"
 							bind:value={email}
 							required
-							class="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
+							class="h-11 w-full rounded-md border border-input bg-transparent px-3 text-base sm:h-9 sm:text-sm"
 						/>
 					</label>
 					<label class="block text-sm">
@@ -203,7 +203,7 @@
 							type="text"
 							name="order_number"
 							bind:value={orderNumber}
-							class="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
+							class="h-11 w-full rounded-md border border-input bg-transparent px-3 text-base sm:h-9 sm:text-sm"
 						/>
 						<span class="mt-1 block text-xs text-muted-foreground">
 							{m.shop_reviews_form_order_help()}
@@ -219,7 +219,7 @@
 						bind:value={title}
 						required
 						maxlength="150"
-						class="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
+						class="h-11 w-full rounded-md border border-input bg-transparent px-3 text-base sm:h-9 sm:text-sm"
 					/>
 				</label>
 
@@ -231,7 +231,7 @@
 						required
 						maxlength="4000"
 						rows="4"
-						class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm"
+						class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-base sm:text-sm"
 					></textarea>
 				</label>
 
@@ -242,7 +242,7 @@
 				<button
 					type="submit"
 					disabled={submitting}
-					class="h-10 rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground disabled:opacity-50"
+					class="h-11 rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground disabled:opacity-50"
 				>
 					{submitting ? m.shop_reviews_submitting() : m.shop_reviews_submit()}
 				</button>

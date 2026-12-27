@@ -1,9 +1,9 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { resolve } from '$app/paths';
-	import { BarChart3 } from '@lucide/svelte';
 	import { Badge } from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
+	import { Page } from '$lib/components/admin';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -13,49 +13,48 @@
 	);
 	function formatDuration(ms: number | null): string {
 		if (ms == null) return '—';
-		if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
+		if (ms < 60_000) return m.admin_duration_s({ s: Math.round(ms / 1000) });
 		const min = Math.floor(ms / 60_000);
 		const sec = Math.round((ms % 60_000) / 1000);
-		return `${min}m ${sec}s`;
+		return m.admin_duration_ms({ m: min, s: sec });
 	}
 </script>
 
 <svelte:head>
-	<title>{m.shop_admin_analytics()} — {data.articleTitle} — {m.cms_app_name()}</title>
+	<title>{m.shop_admin_analytics()} — {data.articleTitle} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="default">
-	<PageHeader
-		title="Analytics"
-		description="{data.articleTitle} · past {data.analytics.windowDays} days"
-		icon={BarChart3}
-		breadcrumbs={[
-			{ label: 'Articles', href: resolve('/(admin)/admin/articles') },
-			{
-				label: data.articleTitle,
-				href: resolve('/(admin)/admin/articles/[id]', { id: data.articleId }),
-			},
-			{ label: 'Analytics' },
-		]}
-	/>
+<Page
+	width="default"
+	title={m.shop_admin_analytics()}
+	description={m.admin_article_analytics_desc({ title: data.articleTitle, days: data.analytics.windowDays })}
+	breadcrumbs={[
+		{ label: m.cms_articles(), href: resolve('/(admin)/admin/articles') },
+		{
+			label: data.articleTitle,
+			href: resolve('/(admin)/admin/articles/[id]', { id: data.articleId }),
+		},
+		{ label: m.shop_admin_analytics() },
+	]}
+>
 
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 		<div class="grid gap-4 sm:grid-cols-3">
 			<div class="rounded-lg border border-border bg-card p-4">
-				<div class="text-xs uppercase tracking-wider text-muted-foreground">Reads</div>
+				<div class="text-xs uppercase tracking-wider text-muted-foreground">{m.admin_article_analytics_reads()}</div>
 				<div class="mt-1 text-3xl font-semibold tabular-nums">
 					{data.analytics.articleReads.toLocaleString()}
 				</div>
 			</div>
 			<div class="rounded-lg border border-border bg-card p-4">
-				<div class="text-xs uppercase tracking-wider text-muted-foreground">Median dwell</div>
+				<div class="text-xs uppercase tracking-wider text-muted-foreground">{m.admin_article_analytics_median()}</div>
 				<div class="mt-1 text-3xl font-semibold tabular-nums">
 					{formatDuration(data.analytics.medianReadTimeMs)}
 				</div>
 			</div>
 			<div class="rounded-lg border border-border bg-card p-4">
 				<div class="text-xs uppercase tracking-wider text-muted-foreground">
-					Attributed purchases
+					{m.admin_article_analytics_purchases()}
 				</div>
 				<div class="mt-1 text-3xl font-semibold tabular-nums">
 					{data.analytics.attributedPurchases}
@@ -65,10 +64,10 @@
 
 		<section class="rounded-lg border border-border bg-card p-4">
 			<h2 class="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-				Scroll depth
+				{m.admin_article_analytics_scroll()}
 			</h2>
 			{#if data.analytics.articleReads === 0}
-				<p class="text-sm text-muted-foreground">No reads yet.</p>
+				<p class="text-sm text-muted-foreground">{m.admin_article_analytics_no_reads()}</p>
 			{:else}
 				<div class="space-y-2">
 					{#each Object.entries(buckets) as [range, count] (range)}
@@ -86,10 +85,10 @@
 
 		<section class="rounded-lg border border-border bg-card p-4">
 			<h2 class="mb-3 text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-				Top referrers
+				{m.admin_article_analytics_referrers()}
 			</h2>
 			{#if data.analytics.topReferrers.length === 0}
-				<p class="text-sm text-muted-foreground">No external referrers recorded.</p>
+				<p class="text-sm text-muted-foreground">{m.admin_article_analytics_no_referrers()}</p>
 			{:else}
 				<ul class="space-y-1 text-sm">
 					{#each data.analytics.topReferrers as ref (ref.origin)}
@@ -102,4 +101,4 @@
 			{/if}
 		</section>
 	</div>
-</PageShell>
+</Page>

@@ -31,6 +31,7 @@ import {
 import { reconcilePendingBeamOrders } from "$plugins/shop/beam-reconcile.server";
 import type { SettleContext } from "$plugins/shop/beam-settle.server";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 async function runSweep(ctx: SettleContext) {
   const { env } = ctx;
@@ -182,6 +183,7 @@ export const POST: RequestHandler = async ({
   url,
   locals,
 }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   if (!guard(request, env)) throw error(401, "Invalid or missing token");
@@ -203,6 +205,7 @@ export const GET: RequestHandler = async ({
   url,
   locals,
 }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   if (!guard(request, env)) throw error(401, "Invalid or missing token");

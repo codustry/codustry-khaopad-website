@@ -1,8 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
 	import { Button, Card, CardContent } from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { PlugZap } from '@lucide/svelte';
+	import { Page } from '$lib/components/admin';
 
 	let {
 		data,
@@ -33,8 +32,7 @@
 	<title>{m.mcp_consent_title()} — {data.clientName}</title>
 </svelte:head>
 
-<PageShell width="form">
-	<PageHeader title={m.mcp_consent_heading({ client: data.clientName })} description={data.site} icon={PlugZap} />
+<Page width="narrow" title={m.mcp_consent_heading({ client: data.clientName })} description={data.site}>
 	<Card class="w-full">
 		<CardContent class="space-y-5 p-6">
 			<div class="space-y-2 text-sm">
@@ -67,4 +65,4 @@
 			{/if}
 		</CardContent>
 	</Card>
-</PageShell>
+</Page>

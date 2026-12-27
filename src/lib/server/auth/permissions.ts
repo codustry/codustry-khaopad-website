@@ -75,6 +75,20 @@ export function canEditArticle(
   return user.id === articleAuthorId;
 }
 
+/**
+ * Narrows an article list to what the user can open. An author edits
+ * only their own articles, and every other row would open a 403 page,
+ * so their lists show their own articles only. Editors and up see all.
+ */
+export function articleListScope(user: AuthUser | null): {
+  authorId?: string;
+} {
+  if (user && hasRole(user, "author") && !hasRole(user, "editor")) {
+    return { authorId: user.id };
+  }
+  return {};
+}
+
 /** Check if user can delete any content (admin+) */
 export function canDeleteAny(user: AuthUser | null): boolean {
   return hasRole(user, "admin");

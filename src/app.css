@@ -177,7 +177,7 @@
 :root:lang(th) .uppercase {
   text-transform: none;
 }
-:root:lang(th) :where(h1, h2, h3) {
+:root:lang(th) :where(h1, h2, h3):not([class*="type-"]) {
   line-height: 1.4;
 }
 
@@ -378,6 +378,75 @@
   padding-right: env(safe-area-inset-right);
 }
 
+/* On/off switch drawn on a native checkbox (CheckboxRow `switch`), so
+ * it submits with its form like any checkbox. The knob is a background
+ * gradient rather than ::before, which form controls do not reliably
+ * render. The tap target is the CheckboxRow label row, not this box. */
+@layer components {
+  [data-surface="admin"] .admin-switch {
+    --admin-switch-knob: var(--color-card);
+    appearance: none;
+    flex-shrink: 0;
+    width: 2.75rem;
+    height: 1.5rem;
+    border-radius: 9999px;
+    cursor: pointer;
+    background-color: var(--color-input);
+    background-image: radial-gradient(
+      circle at 0.75rem 50%,
+      var(--admin-switch-knob) 0.5rem,
+      transparent calc(0.5rem + 1px)
+    );
+    transition: background-color 150ms ease-out;
+  }
+  [data-surface="admin"] .admin-switch:checked {
+    --admin-switch-knob: var(--color-primary-foreground);
+    background-color: var(--color-primary);
+    background-image: radial-gradient(
+      circle at calc(100% - 0.75rem) 50%,
+      var(--admin-switch-knob) 0.5rem,
+      transparent calc(0.5rem + 1px)
+    );
+  }
+  [data-surface="admin"] .admin-switch:focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+  [data-surface="admin"] .admin-switch:disabled {
+    cursor: not-allowed;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-surface="admin"] .admin-switch {
+      transition: none;
+    }
+  }
+}
+
+/* Phones (below md): text fields and selects are at least 44px tall.
+ * Many admin forms size them with page-level classes (h-8, py-1.5);
+ * min-height lifts all of them at once without touching desktop. The
+ * shared Input already does this; this covers native selects and raw
+ * inputs. In the base layer, so a `min-h-*` utility can still opt a
+ * field out. */
+@layer base {
+  @media (max-width: 47.999rem) {
+    [data-surface="admin"]
+      :where(
+        select,
+        input:not(
+          [type="checkbox"],
+          [type="radio"],
+          [type="hidden"],
+          [type="range"],
+          [type="color"],
+          [type="file"]
+        )
+      ) {
+      min-height: 2.75rem;
+    }
+  }
+}
+
 [data-surface="admin"]:lang(th),
 [data-surface="admin"]:lang(th) * {
   letter-spacing: normal;
@@ -385,7 +454,9 @@
 [data-surface="admin"]:lang(th) .uppercase {
   text-transform: none;
 }
-[data-surface="admin"]:lang(th) :is(h1, h2, h3) {
+/* Headings drawn with an admin kit `type-*` role keep the role's own
+ * line height, which is already sized for stacked Thai marks. */
+[data-surface="admin"]:lang(th) :is(h1, h2, h3):not([class*="type-"]) {
   line-height: 1.4;
 }
 
@@ -396,4 +467,197 @@
    reset, as its comment invites. */
 :root:lang(th) [class*="tracking-[0."] {
   letter-spacing: 0.03em;
+}
+
+/* ─── Admin kit tokens ──────────────────────────────────
+ * The admin's type scale, spacing, control sizes and text colours, used
+ * by src/lib/components/admin/kit (see docs/ADMIN-KIT.md). Admin route
+ * files take typography only from the `type-*` roles below; the guard in
+ * kit/kit-guard.node.test.ts fails on raw `text-sm` / `text-[13px]` /
+ * `font-medium` / `h-[37px]` in them.
+ *
+ * Seven roles, six sizes on a phone (12 13 15 16 20 24) and five on
+ * desktop (12 13 14 16 24). Thai stacks vowels and tone marks above and
+ * below the line, so running text gets 1.6 (15/24) on phones and 1.57
+ * (14/22) on desktop; the 1.43 (14/20) of `text-sm` clipped marks in
+ * dense rows. Small text never drops below 1.5.
+ *
+ *   type-title    page title       20/30 phone, 24/32 desktop, 600
+ *   type-heading  card title       16/24, 600
+ *   type-subheading section title  body size, 600
+ *   type-body     running text     15/24 phone, 14/22 desktop, 400
+ *   type-label    field / row label body size, 500
+ *   type-control  text in fields   16/24 phone (iOS zooms below 16), 14/22 desktop
+ *   type-help     help, description, table header 13/20, 400
+ *   type-caption  badge, meta, counters 12/18, 400
+ *   type-display  stat figure      24/32, 600, tabular numbers
+ *
+ * Controls are 44px tall on phones (the tap target) and 36px from md
+ * up. A text field is its own tap target (a tap beside a 40px field does
+ * not focus it), so fields stay 44px and get lighter instead: no shadow,
+ * a hairline border and 12px side padding. Icon buttons and the top-bar
+ * search may draw a smaller visual inside a 44px hit area.
+ */
+@layer base {
+  [data-surface="admin"] {
+    --admin-fs-caption: 0.75rem;
+    --admin-lh-caption: 1.125rem;
+    --admin-fs-help: 0.8125rem;
+    --admin-lh-help: 1.25rem;
+    --admin-fs-body: 0.9375rem;
+    --admin-lh-body: 1.5rem;
+    --admin-fs-control: 1rem;
+    --admin-lh-control: 1.5rem;
+    --admin-fs-heading: 1rem;
+    --admin-lh-heading: 1.5rem;
+    --admin-fs-title: 1.25rem;
+    --admin-lh-title: 1.875rem;
+    --admin-fs-display: 1.5rem;
+    --admin-lh-display: 2rem;
+
+    /* Spacing steps (4px grid): field = label→control→help, stack =
+     * between fields, card = card padding, section = between cards. */
+    --admin-space-field: 0.375rem;
+    --admin-space-stack: 1rem;
+    --admin-space-card: 1rem;
+    --admin-space-section: 1rem;
+
+    --admin-control-h: 2.75rem;
+    --admin-control-px: 0.75rem;
+    --admin-row-h: 2.75rem;
+
+    /* Page widths and gutters (kit `Page`, PageShell.svelte). The width
+     * is the content column; the gutter sits outside it, so a narrow page
+     * is 672px of content at every screen size. The column is centred in
+     * the space beside the sidebar. header = page header → first card. */
+    --admin-page-narrow: 42rem;
+    --admin-page-default: 62.5rem;
+    --admin-page-wide: 87.5rem;
+    --admin-page-gutter: 1rem;
+    --admin-page-top: 1.25rem;
+    --admin-page-bottom: 2rem;
+    --admin-space-header: 1.25rem;
+
+    /* Text colours by role. */
+    --admin-ink: var(--color-foreground);
+    --admin-ink-subdued: var(--color-muted-foreground);
+    --admin-ink-critical: var(--color-destructive);
+    --admin-ink-success: var(--admin-success-text);
+  }
+  @media (min-width: 48rem) {
+    [data-surface="admin"] {
+      --admin-fs-body: 0.875rem;
+      --admin-lh-body: 1.375rem;
+      --admin-fs-control: 0.875rem;
+      --admin-lh-control: 1.375rem;
+      --admin-fs-title: 1.5rem;
+      --admin-lh-title: 2rem;
+      --admin-space-card: 1.25rem;
+      --admin-space-section: 1.25rem;
+      --admin-control-h: 2.25rem;
+      --admin-row-h: 2.25rem;
+      --admin-page-gutter: 1.5rem;
+      --admin-page-top: 1.5rem;
+      --admin-space-header: 1.5rem;
+    }
+  }
+  @media (min-width: 64rem) {
+    [data-surface="admin"] {
+      --admin-page-gutter: 2rem;
+    }
+  }
+}
+
+/* The weight modifiers (type-strong / type-medium / type-regular) set
+ * this on the element itself; it does not inherit, so a child keeps its
+ * own role's weight. */
+@property --admin-fw {
+  syntax: "*";
+  inherits: false;
+}
+@utility type-title {
+  font-size: var(--admin-fs-title);
+  line-height: var(--admin-lh-title);
+  font-weight: var(--admin-fw, 600);
+}
+@utility type-heading {
+  font-size: var(--admin-fs-heading);
+  line-height: var(--admin-lh-heading);
+  font-weight: var(--admin-fw, 600);
+}
+@utility type-subheading {
+  font-size: var(--admin-fs-body);
+  line-height: var(--admin-lh-body);
+  font-weight: var(--admin-fw, 600);
+}
+@utility type-body {
+  font-size: var(--admin-fs-body);
+  line-height: var(--admin-lh-body);
+  font-weight: var(--admin-fw, 400);
+}
+@utility type-label {
+  font-size: var(--admin-fs-body);
+  line-height: var(--admin-lh-body);
+  font-weight: var(--admin-fw, 500);
+}
+@utility type-control {
+  font-size: var(--admin-fs-control);
+  line-height: var(--admin-lh-control);
+}
+@utility type-help {
+  font-size: var(--admin-fs-help);
+  line-height: var(--admin-lh-help);
+  font-weight: var(--admin-fw, 400);
+}
+@utility type-caption {
+  font-size: var(--admin-fs-caption);
+  line-height: var(--admin-lh-caption);
+  font-weight: var(--admin-fw, 400);
+}
+@utility type-display {
+  font-size: var(--admin-fs-display);
+  line-height: var(--admin-lh-display);
+  font-weight: var(--admin-fw, 600);
+  font-variant-numeric: tabular-nums;
+}
+/* Weight and colour modifiers for the roles above. */
+@utility type-strong {
+  --admin-fw: 600;
+}
+@utility type-medium {
+  --admin-fw: 500;
+}
+@utility type-regular {
+  --admin-fw: 400;
+}
+@utility ink-subdued {
+  color: var(--admin-ink-subdued);
+}
+@utility ink-critical {
+  color: var(--admin-ink-critical);
+}
+@utility ink-success {
+  color: var(--admin-ink-success);
+}
+
+/* Shared shadcn primitives inside the admin take the kit roles.
+ * `ui/label`, `ui/input` and `ui/button` serve the storefront too, so
+ * they keep their own classes; inside `[data-surface="admin"]` these
+ * rules re-point them at the tokens. Unlayered on purpose: they must
+ * beat the size utilities a page passes in (`<Label class="text-xs">`,
+ * a `size="sm"` button's `md:text-xs`), which is exactly the per-page
+ * drift the kit removes. Labels also lose `leading-none`, which clipped
+ * Thai marks above and below the line. */
+[data-surface="admin"] [data-slot="label"] {
+  font-size: var(--admin-fs-body);
+  line-height: var(--admin-lh-body);
+  font-weight: 500;
+}
+[data-surface="admin"] [data-slot="input"] {
+  font-size: var(--admin-fs-control);
+  box-shadow: none;
+}
+[data-surface="admin"] [data-slot="button"] {
+  font-size: var(--admin-fs-body);
+  line-height: var(--admin-lh-body);
 }

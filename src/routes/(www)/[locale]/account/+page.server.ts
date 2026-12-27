@@ -32,8 +32,10 @@ import {
 } from "$lib/server/consent";
 import { requestIpHash } from "$lib/server/forms";
 import type { Actions, PageServerLoad } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const load: PageServerLoad = async ({ locals, platform, params }) => {
+  await requireShopEnabled(locals);
   const locale = toLocale(params.locale);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
@@ -88,6 +90,7 @@ function addressFromForm(fd: FormData) {
 
 export const actions: Actions = {
   addAddress: async ({ request, locals, platform }) => {
+    await requireShopEnabled(locals);
     if (!locals.user) return fail(401, { error: "Sign in first" });
     const env = platform?.env;
     if (!env) return fail(503, { error: "Platform not ready" });
@@ -101,6 +104,7 @@ export const actions: Actions = {
   },
 
   updateAddress: async ({ request, locals, platform }) => {
+    await requireShopEnabled(locals);
     if (!locals.user) return fail(401, { error: "Sign in first" });
     const env = platform?.env;
     if (!env) return fail(503, { error: "Platform not ready" });
@@ -119,6 +123,7 @@ export const actions: Actions = {
 
   // PDPA consent v2: change marketing channels. Each change is logged.
   marketingConsent: async ({ request, locals, platform, getClientAddress }) => {
+    await requireShopEnabled(locals);
     if (!locals.user) return fail(401, { error: "Sign in first" });
     const env = platform?.env;
     if (!env) return fail(503, { error: "Platform not ready" });
@@ -146,6 +151,7 @@ export const actions: Actions = {
   // optional cookie purpose. Both are logged; the cookie is rewritten so
   // client-side tags stop on the next page.
   withdrawAll: async ({ locals, platform, cookies, getClientAddress }) => {
+    await requireShopEnabled(locals);
     if (!locals.user) return fail(401, { error: "Sign in first" });
     const env = platform?.env;
     if (!env) return fail(503, { error: "Platform not ready" });
@@ -181,6 +187,7 @@ export const actions: Actions = {
   },
 
   deleteAddress: async ({ request, locals, platform }) => {
+    await requireShopEnabled(locals);
     if (!locals.user) return fail(401, { error: "Sign in first" });
     const env = platform?.env;
     if (!env) return fail(503, { error: "Platform not ready" });

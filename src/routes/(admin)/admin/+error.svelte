@@ -8,6 +8,8 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { PageShell } from '$lib/components/admin';
 	import { Button } from '$lib/components/ui';
 
@@ -29,7 +31,24 @@
 	);
 	// The thrown message is shown for 4xx (written by us, e.g. "Editors and
 	// above can manage pages.") but not for 5xx, which may be internal.
-	const message = $derived(status < 500 ? page.error?.message : undefined);
+	//
+	// Bare engine phrases ("Not found", "Forbidden") add nothing to the
+	// translated title and would show English in a Thai admin, so they
+	// are dropped.
+	const GENERIC = new Set(['not found', 'forbidden', 'unauthorized', 'internal error']);
+	//
+	// A 404 never shows it: "Order not found" under "ไม่พบหน้านี้" repeats
+	// the title in English. Other 4xx messages are server text, mostly
+	// English, so outside the English admin they show only when they are
+	// not plain ASCII (already translated).
+	const message = $derived.by(() => {
+		if (status === 404) return undefined;
+		const text = status < 500 ? page.error?.message : undefined;
+		if (!text || GENERIC.has(text.trim().toLowerCase())) return undefined;
+		// eslint-disable-next-line no-control-regex -- ASCII range check
+		if (getLocale() !== 'en' && /^[\x00-\x7F]*$/.test(text)) return undefined;
+		return text;
+	});
 
 	function goBack() {
 		history.back();
@@ -37,7 +56,7 @@
 </script>
 
 <svelte:head>
-	<title>{status} {title} — {m.cms_app_name()}</title>
+	<title>{status} {title} — {adminBrand()}</title>
 	<meta name="robots" content="noindex,nofollow" />
 </svelte:head>
 
@@ -62,7 +81,7 @@
 
 {#if signedIn}
 	<!-- The admin layout already provides <main id="main-content">. -->
-	<PageShell>{@render body()}</PageShell>
+	<PageShell width="narrow">{@render body()}</PageShell>
 {:else}
 	<main id="main-content" tabindex="-1" class="min-h-screen bg-background px-4 focus:outline-none">
 		{@render body()}

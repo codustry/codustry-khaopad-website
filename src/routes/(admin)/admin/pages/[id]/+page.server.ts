@@ -14,6 +14,7 @@ import {
   PARTIAL_TH_ERROR,
   pickEnum,
   readPublishedAt,
+  keepStoredPublishedAt,
 } from "$lib/server/admin/editor-form";
 
 export const load: PageServerLoad = async ({ locals, params }) => {
@@ -108,7 +109,10 @@ export const actions: Actions = {
       return fail(400, { error: INVALID_PUBLISHED_AT_ERROR, values });
     }
 
-    const explicitPublishedAt = publishedAtParsed.iso;
+    const explicitPublishedAt = keepStoredPublishedAt(
+      publishedAtParsed.iso,
+      existing.publishedAt,
+    );
     const resolvedPublishedAt =
       status === "draft"
         ? null

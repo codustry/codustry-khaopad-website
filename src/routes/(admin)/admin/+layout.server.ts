@@ -22,13 +22,15 @@ export const load: LayoutServerLoad = async ({ locals, url, platform }) => {
     url.pathname.startsWith("/admin/invite/");
 
   if (isPublicCms) {
-    // Login/signup render without the shell, so they need no nav gate —
-    // and skipping the settings read keeps the unauthenticated path off
-    // the database.
+    // Login/signup render without the shell, so they need no nav gate.
+    // They still name the site (tab title, brand): a deployment that
+    // sets its site name never shows the engine's name, signed in or
+    // not. getShellSettings never throws and falls back to null.
+    const { siteName } = await getShellSettings(locals.content);
     return {
       user: locals.user,
       enabledPlugins: [],
-      siteName: null,
+      siteName,
       navCounts: {},
     };
   }

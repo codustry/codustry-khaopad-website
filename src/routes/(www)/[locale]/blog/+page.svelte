@@ -40,11 +40,11 @@
 			name="q"
 			value={data.q ?? ''}
 			placeholder={m.blog_search_placeholder()}
-			class="flex-1 min-w-[220px] px-3 py-2 border border-input rounded-md bg-background text-sm"
+			class="h-11 flex-1 min-w-[220px] px-3 border border-input rounded-md bg-background text-base sm:h-10 sm:text-sm"
 		/>
 		<button
 			type="submit"
-			class="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm hover:opacity-90"
+			class="h-11 px-4 bg-primary text-primary-foreground rounded-md text-sm hover:opacity-90 sm:h-10"
 		>
 			{m.blog_search_submit()}
 		</button>

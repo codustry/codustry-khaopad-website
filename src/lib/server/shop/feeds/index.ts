@@ -18,6 +18,7 @@
  */
 import { error } from "@sveltejs/kit";
 import { resolveOrigin } from "$lib/seo";
+import { isPluginEnabled } from "$lib/plugins/optional";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "$lib/i18n";
 import { feedUtmSource, tagFeedLink } from "$lib/server/seo/feed-utm";
 import type { Locale, SiteSettings } from "$lib/server/content/types";
@@ -111,6 +112,10 @@ export async function serveFeed(
     SUPPORTED_LOCALES.includes(settings.defaultLocale)
       ? settings.defaultLocale
       : DEFAULT_LOCALE;
+  // Shop plugin off: there is no catalogue to feed (product pages 404).
+  if (!isPluginEnabled("shop", settings?.enabledPlugins ?? [])) {
+    throw error(404, "Not found");
+  }
   const locale = spec.locale ?? defaultLocale;
   const origin = resolveOrigin(event.url, env.PUBLIC_SITE_URL);
 

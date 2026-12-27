@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { Button } from '$lib/components/ui';
 	import {
@@ -91,7 +92,7 @@
 </script>
 
 <svelte:head>
-	<title>{data.manifest.name} — {m.admin_apps_title()} — {m.cms_app_name()}</title>
+	<title>{data.manifest.name} — {m.admin_apps_title()} — {adminBrand()}</title>
 </svelte:head>
 
 {#snippet statusMeta()}
@@ -99,6 +100,7 @@
 {/snippet}
 
 <Page
+	width="narrow"
 	title={data.manifest.name}
 	description={data.manifest.description}
 	backHref={resolve('/(admin)/admin/settings/apps')}
@@ -125,7 +127,7 @@
 		use:enhance={enhanceWithToast({ success: m.admin_apps_sync_queued() })}
 	></form>
 
-	<div class="space-y-5">
+	<div class="space-y-[var(--admin-space-section)]">
 		{#if form?.pairing}
 			<Card title={m.admin_apps_pair_code_title()}>
 				<div class="space-y-3">

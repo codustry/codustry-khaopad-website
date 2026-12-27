@@ -32,6 +32,23 @@ export function pickEnum<T extends string>(
  * Read `published_at_local` + the browser's offset from the form.
  * `{ ok: false }` means the value was present but unparseable.
  */
+/**
+ * The publish-date field is a datetime-local input, so it only carries
+ * minutes. When the submitted time is the stored time with its seconds
+ * dropped, the editor did not change it: keep the stored value so an
+ * untouched save doesn't rewrite published_at.
+ */
+export function keepStoredPublishedAt(
+  submitted: string | null,
+  stored: string | null | undefined,
+): string | null {
+  if (!submitted || !stored) return submitted;
+  const s = new Date(stored).getTime();
+  const t = new Date(submitted).getTime();
+  if (Number.isNaN(s) || Number.isNaN(t)) return submitted;
+  return Math.floor(s / 60_000) * 60_000 === t ? stored : submitted;
+}
+
 export function readPublishedAt(form: FormData) {
   return parseDateTimeLocal(
     String(form.get("published_at_local") ?? ""),

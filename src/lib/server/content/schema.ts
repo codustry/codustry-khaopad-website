@@ -26,6 +26,9 @@ export const users = sqliteTable("users", {
   })
     .notNull()
     .default("author"),
+  // Admin UI language preference (e.g. "th"). Null = follow the
+  // KP_ADMIN_LOCALE cookie, Accept-Language, then ADMIN_DEFAULT_LOCALE.
+  adminLocale: text("admin_locale"),
   createdAt: text("created_at")
     .notNull()
     .$defaultFn(() => new Date().toISOString()),

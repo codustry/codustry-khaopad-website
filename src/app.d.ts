@@ -80,6 +80,14 @@ declare global {
         MEDIA_KEY_PREFIX?: string;
         SUPPORTED_LOCALES: string;
         DEFAULT_LOCALE: string;
+        /**
+         * Optional. Admin UI language when the user has no saved
+         * preference, no KP_ADMIN_LOCALE cookie, and the browser's
+         * Accept-Language names no admin locale. Default `th`. Must be a
+         * compiled locale whose admin strings are at least 98% translated;
+         * otherwise DEFAULT_LOCALE is used. See docs/I18N.md.
+         */
+        ADMIN_DEFAULT_LOCALE?: string;
         PUBLIC_SITE_URL: string;
         CMS_SITE_URL: string;
         BETTER_AUTH_SECRET: string;

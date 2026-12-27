@@ -1,23 +1,22 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import * as m from '$lib/paraglide/messages';
-	import { PageShell, PageHeader } from '$lib/components/admin';
+	import { adminBrand } from '$lib/components/admin/admin-title';
+	import { Page } from '$lib/components/admin/kit';
 	import FormEditor from '../FormEditor.svelte';
 
 	let { form } = $props();
 </script>
 
 <svelte:head>
-	<title>{m.cms_forms_new()} — {m.cms_app_name()}</title>
+	<title>{m.cms_forms_new()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="form">
-	<PageHeader
-		title={m.cms_forms_new()}
-		breadcrumbs={[
-			{ label: m.cms_forms(), href: resolve('/(admin)/admin/forms') },
-			{ label: m.cms_forms_new() },
-		]}
-	/>
-	<FormEditor formState={form} action="" submitLabel={m.cms_forms_create()} />
-</PageShell>
+<Page
+	title={m.cms_forms_new()}
+	width="narrow"
+	backHref={resolve('/(admin)/admin/forms')}
+	backLabel={m.cms_back_to_forms()}
+>
+	<FormEditor id="form-editor" formState={form} action="" saveLabel={m.cms_forms_create()} />
+</Page>

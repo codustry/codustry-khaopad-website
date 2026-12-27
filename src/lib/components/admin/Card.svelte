@@ -13,7 +13,12 @@
 	 * - `flush`: no body padding, for a table or a list of `CardSection`s
 	 *   that run to the edges.
 	 *
+	 * - `footer`: a row under the body, right-aligned, for the card's own
+	 *   secondary actions. Never a save button: a form saves once, from
+	 *   the page's SaveBar.
+	 *
 	 * Use `CardSection` for divided sub-sections instead of nesting cards.
+	 * Typography and padding come from the admin kit tokens (app.css).
 	 */
 	import { cn } from '$lib/utils';
 	import type { Snippet } from 'svelte';
@@ -22,6 +27,8 @@
 		title,
 		description,
 		action,
+		footer,
+		titleMeta,
 		tone = 'default',
 		flush = false,
 		id,
@@ -32,6 +39,10 @@
 		description?: string;
 		/** One tertiary action, right of the title. */
 		action?: Snippet;
+		/** A row under the body for the card's secondary actions. */
+		footer?: Snippet;
+		/** A badge after the title (status, count). */
+		titleMeta?: Snippet;
 		tone?: 'default' | 'critical';
 		flush?: boolean;
 		/** Id for the card; the heading gets `${id}-title`. */
@@ -54,16 +65,21 @@
 	)}
 >
 	{#if title}
-		<header class={cn('flex items-start justify-between gap-3 px-4 pt-4 sm:px-5', flush && 'pb-3')}>
+		<header
+			class={cn(
+				'flex items-start justify-between gap-3 px-[var(--admin-space-card)] pt-[var(--admin-space-card)]',
+				flush && 'pb-3'
+			)}
+		>
 			<div class="min-w-0">
-				<h2
-					id={headingId}
-					class={cn('text-sm font-semibold', tone === 'critical' && 'text-destructive')}
-				>
-					{title}
-				</h2>
+				<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+					<h2 id={headingId} class={cn('type-heading', tone === 'critical' && 'ink-critical')}>
+						{title}
+					</h2>
+					{#if titleMeta}{@render titleMeta()}{/if}
+				</div>
 				{#if description}
-					<p class="mt-0.5 text-[13px] leading-[18px] text-muted-foreground">{description}</p>
+					<p class="type-help ink-subdued mt-0.5">{description}</p>
 				{/if}
 			</div>
 			{#if action}
@@ -75,9 +91,21 @@
 		{#if flush}
 			{@render children()}
 		{:else}
-			<div class={cn('space-y-4 px-4 pb-4 sm:px-5 sm:pb-5', title ? 'pt-3' : 'pt-4 sm:pt-5')}>
+			<div
+				class={cn(
+					'space-y-[var(--admin-space-stack)] px-[var(--admin-space-card)] pb-[var(--admin-space-card)]',
+					title ? 'pt-3' : 'pt-[var(--admin-space-card)]'
+				)}
+			>
 				{@render children()}
 			</div>
 		{/if}
+	{/if}
+	{#if footer}
+		<footer
+			class="flex flex-wrap items-center justify-end gap-2 border-t border-border px-[var(--admin-space-card)] py-3"
+		>
+			{@render footer()}
+		</footer>
 	{/if}
 </section>

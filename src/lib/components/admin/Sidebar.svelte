@@ -25,6 +25,7 @@
 	import { ChevronLeft, ChevronsUpDown, LogOut, Plus, UserCircle, X } from '@lucide/svelte';
 	import { Avatar } from '$lib/components/ui';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from './admin-title';
 	import { cn } from '$lib/utils';
 	import ActionMenu, { type MenuAction } from './ActionMenu.svelte';
 	import {
@@ -136,7 +137,7 @@
 		author: m.cms_role_author
 	};
 	const roleLabel = $derived(ROLE_LABELS[user.role]?.() ?? user.role);
-	const displayName = $derived(siteName || 'Codustry');
+	const displayName = $derived(adminBrand(siteName));
 
 	const userMenu = $derived<MenuAction[]>([
 		{ label: m.cms_profile(), href: resolve('/(admin)/admin/profile'), icon: UserCircle },
@@ -216,7 +217,8 @@
 			{#if collapsed}
 				<span class="sr-only">{displayName}</span>
 			{:else}
-				<span class="truncate text-sm font-semibold">{displayName}</span>
+				<!-- Two lines before it clips, so a Thai + English shop name fits whole. -->
+				<span class="line-clamp-2 break-words text-sm font-semibold">{displayName}</span>
 			{/if}
 		</a>
 		{#if variant === 'drawer' && onClose}

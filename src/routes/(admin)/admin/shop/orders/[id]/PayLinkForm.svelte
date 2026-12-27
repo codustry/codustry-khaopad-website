@@ -50,11 +50,11 @@
 	}}
 >
 	{#if locales.length > 1}
-		<label class="grid gap-1 text-xs text-muted-foreground">
+		<label class="type-help grid gap-1 text-muted-foreground">
 			{m.shop_pay_link_language()}
 			<select
 				name="locale"
-				class="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="type-control h-11 rounded-md border border-input bg-background px-2 text-foreground md:h-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				{#each locales as l (l)}
 					<option value={l}>{LOCALE_LABEL[l] ?? l}</option>
@@ -78,7 +78,7 @@
 				readonly
 				value={link}
 				aria-label={m.shop_pay_link_field()}
-				class="h-8 min-w-0 flex-1 rounded-md border border-input bg-muted/40 px-2 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				class="type-caption h-11 min-w-0 flex-1 rounded-md md:h-8 border border-input bg-muted/40 px-2 font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				onfocus={(e) => e.currentTarget.select()}
 			/>
 			<Button type="button" size="sm" variant="outline" onclick={() => copy(link)}>
@@ -90,12 +90,12 @@
 				<span class="sr-only">{m.shop_pay_link_copy_again()}</span>
 			</Button>
 		</div>
-		<p role="status" class="text-xs text-muted-foreground">
+		<p role="status" class="type-help text-muted-foreground">
 			{copied ? m.shop_pay_link_copied() : m.shop_pay_link_ready()}
 			{m.shop_pay_link_note()}
 		</p>
 	</div>
 {/if}
 {#if error}
-	<p role="alert" class="text-xs text-[color:var(--admin-critical-text)]">{error}</p>
+	<p role="alert" class="type-caption text-[color:var(--admin-critical-text)]">{error}</p>
 {/if}

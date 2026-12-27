@@ -118,7 +118,7 @@
 		)}
 	>
 		<div class="flex flex-wrap items-center justify-between gap-3">
-			<p class="text-sm text-muted-foreground">
+			<p class="type-body ink-subdued">
 				{text}
 			</p>
 			<div class="flex flex-wrap items-center gap-2">

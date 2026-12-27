@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { Button, Card, CardContent } from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { PlugZap } from '@lucide/svelte';
+	import { Page } from '$lib/components/admin';
 
 	let {
 		data
@@ -25,11 +25,10 @@
 </script>
 
 <svelte:head>
-	<title>{m.mcp_connected_apps()}</title>
+	<title>{m.mcp_connected_apps()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell>
-	<PageHeader title={m.mcp_connected_apps()} description={m.mcp_connected_apps_help()} icon={PlugZap} />
+<Page width="wide" title={m.mcp_connected_apps()} description={m.mcp_connected_apps_help()}>
 	<div>
 		<p class="text-sm">
 			MCP URL: <code class="rounded bg-muted px-1.5 py-0.5 break-all">{data.mcpUrl}</code>
@@ -61,4 +60,4 @@
 			{/each}
 		</ul>
 	{/if}
-</PageShell>
+</Page>

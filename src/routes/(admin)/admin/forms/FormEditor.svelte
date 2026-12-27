@@ -1,54 +1,101 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
+	/**
+	 * The form builder: basics, the field list and the thank-you messages,
+	 * as one form with one SaveBar (admin kit).
+	 *
+	 * Each field is a `Section` of the fields card rather than a bordered
+	 * box inside it (cards are never nested). Reorder and delete are 44px
+	 * icon buttons on phones.
+	 */
+	import { onMount } from 'svelte';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
 	import { slugify } from '$lib/utils';
-	import type { FormField, FormRecord } from '$lib/server/content/types';
+	import { Button } from '$lib/components/ui';
+	import { fieldTypeLabel } from '$lib/components/admin/field-type-labels';
+	import {
+		Banner,
+		Card,
+		CheckboxRow,
+		FormField,
+		Inline,
+		SaveBar,
+		Section,
+		Stack,
+		SwitchRow,
+		TextInput
+	} from '$lib/components/admin/kit';
+	import { DirtyState, guardUnsavedChanges, toast } from '$lib/components/admin';
+	import { ArrowDown, ArrowUp, Plus, Trash2 } from '@lucide/svelte';
+	import type { FormField as FormFieldDef, FormRecord } from '$lib/server/content/types';
 
 	type Props = {
 		existing?: FormRecord | null;
-		formState?: { error?: string } | null;
+		formState?: {
+			ok?: boolean;
+			error?: string;
+			/** The field the server rejected (0-based), and why. */
+			fieldIndex?: number;
+			fieldProblem?: string;
+		} | null;
 		action: string;
-		submitLabel: string;
+		/** Id of the <form>, so a header action can submit it. */
+		id: string;
+		saveLabel: string;
 	};
 
-	let { existing = null, formState = null, action, submitLabel }: Props = $props();
+	let { existing = null, formState = null, action, id, saveLabel }: Props = $props();
 
+	// Seeded once from the record; the inputs own the values after that.
+	// svelte-ignore state_referenced_locally
 	let label = $state(existing?.label ?? '');
+	// svelte-ignore state_referenced_locally
 	let key = $state(existing?.key ?? '');
+	// svelte-ignore state_referenced_locally
 	let enabled = $state(existing?.enabled ?? true);
+	// svelte-ignore state_referenced_locally
 	let successEn = $state(existing?.successMessages.en ?? '');
+	// svelte-ignore state_referenced_locally
 	let successTh = $state(existing?.successMessages.th ?? '');
-	let fields = $state<FormField[]>(
+	// svelte-ignore state_referenced_locally
+	let fields = $state<FormFieldDef[]>(
 		existing?.fields ?? [
-			{ name: 'name', kind: 'text', label: 'Your name', required: true },
-			{ name: 'email', kind: 'email', label: 'Email', required: true },
-			{ name: 'message', kind: 'textarea', label: 'Message', required: true, rows: 4 },
-		],
+			{ name: 'name', kind: 'text', label: m.admin_form_default_name(), required: true },
+			{ name: 'email', kind: 'email', label: m.admin_form_default_email(), required: true },
+			{
+				name: 'message',
+				kind: 'textarea',
+				label: m.admin_form_default_message(),
+				required: true,
+				rows: 4
+			}
+		]
 	);
 
-	let loading = $state(false);
 	const derivedKey = $derived(slugify(key || label));
+	const isNew = $derived(!existing);
 
-	function addField(kind: FormField['kind']) {
-		// Find a free name. Field names live in form-data, so they need
-		// to be valid HTML form field names; we keep them lowercase
-		// alphanumeric + underscore.
+	const snapshot = $derived(JSON.stringify({ label, key, enabled, successEn, successTh, fields }));
+	const dirty = new DirtyState('');
+	onMount(() => dirty.reset(snapshot));
+	$effect(() => dirty.update(snapshot));
+	guardUnsavedChanges(() => dirty.dirty, m.admin_unsaved_changes());
+
+	const KINDS: FormFieldDef['kind'][] = ['text', 'email', 'textarea', 'checkbox'];
+
+	function addField(kind: FormFieldDef['kind']) {
+		// Field names live in form-data, so they stay lowercase
+		// alphanumeric + underscore; find a free one.
 		let n: string = kind;
 		let i = 2;
 		while (fields.some((f) => f.name === n)) {
 			n = `${kind}_${i++}`;
 		}
-		let field: FormField;
-		if (kind === 'checkbox') {
-			field = { name: n, kind: 'checkbox', label: 'New checkbox' };
-		} else if (kind === 'textarea') {
-			field = { name: n, kind: 'textarea', label: 'New textarea', rows: 4 };
-		} else if (kind === 'email') {
-			field = { name: n, kind: 'email', label: 'New email' };
-		} else {
-			field = { name: n, kind: 'text', label: 'New text' };
-		}
+		const fieldLabel = m.admin_form_new_field({ type: fieldTypeLabel(kind) });
+		const field: FormFieldDef =
+			kind === 'textarea'
+				? { name: n, kind, label: fieldLabel, rows: 4 }
+				: { name: n, kind, label: fieldLabel };
 		fields = [...fields, field];
 	}
 
@@ -63,178 +110,204 @@
 		[next[idx], next[target]] = [next[target], next[idx]];
 		fields = next;
 	}
+
+	const fieldName = (f: FormFieldDef, i: number) => (f.label ?? '').trim() || `#${i + 1}`;
+	/** The server named this field as the problem in the last save. */
+	const fieldError = (i: number, problem: 'label' | 'name') =>
+		formState?.fieldIndex === i && formState?.fieldProblem === problem;
 </script>
 
 <form
+	{id}
 	method="POST"
 	{action}
-	class="space-y-6"
 	use:enhance={() => {
-		loading = true;
-		return async ({ update }) => {
-			await update();
-			loading = false;
+		dirty.beginSave();
+		return async ({ result, update }) => {
+			await update({ reset: false });
+			if (result.type === 'success') {
+				dirty.commit(snapshot);
+				toast.success(m.admin_form_saved());
+			} else {
+				dirty.abortSave();
+			}
 		};
 	}}
 >
-	{#if formState?.error}
-		<div role="alert" class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
-			{formState.error}
-		</div>
-	{/if}
-
-	<section class="border border-border rounded-lg p-4 space-y-4">
-		<header><h2 class="font-semibold">{m.cms_forms_basics()}</h2></header>
-		<div class="grid sm:grid-cols-2 gap-3">
-			<label class="block">
-				<span class="text-sm font-medium">{m.cms_forms_label()}</span>
-				<input
-					name="label"
-					bind:value={label}
-					required
-					class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-				/>
-			</label>
-			<label class="block">
-				<span class="text-sm font-medium">{m.cms_forms_key()}</span>
-				<input
-					name="key"
-					bind:value={key}
-					placeholder={derivedKey || 'contact'}
-					required
-					class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm font-mono"
-				/>
-				<span class="text-xs text-muted-foreground">
-					{m.cms_forms_key_help({ usage: `/api/forms/${derivedKey || 'contact'}` })}
-				</span>
-			</label>
-		</div>
-		<label class="flex items-center gap-2 text-sm">
-			<input type="checkbox" name="enabled" bind:checked={enabled} class="h-4 w-4" />
-			{m.cms_forms_enabled_label()}
-		</label>
-	</section>
-
-	<section class="border border-border rounded-lg p-4 space-y-4">
-		<header class="flex items-center justify-between">
-			<h2 class="font-semibold">{m.cms_forms_fields()}</h2>
-			<div class="flex flex-wrap gap-1.5">
-				{#each ['text', 'email', 'textarea', 'checkbox'] as kind (kind)}
-					<button
-						type="button"
-						onclick={() => addField(kind as FormField['kind'])}
-						class="px-2 py-1 border border-border rounded-md text-xs hover:bg-muted"
-					>
-						+ {kind}
-					</button>
-				{/each}
-			</div>
-		</header>
-
-		{#if fields.length === 0}
-			<p class="text-sm text-muted-foreground">{m.cms_forms_fields_empty()}</p>
-		{:else}
-			<div class="space-y-3">
-				{#each fields as field, i (i)}
-					<div class="border border-border rounded-md p-3 space-y-2 bg-muted/10">
-						<div class="flex items-center justify-between gap-2">
-							<span class="text-xs uppercase tracking-wider text-muted-foreground">
-								{field.kind}
-							</span>
-							<div class="flex items-center gap-1">
-								<button
-									type="button"
-									disabled={i === 0}
-									onclick={() => moveField(i, -1)}
-									aria-label={m.cms_forms_move_up()}
-									title={m.cms_forms_move_up()}
-									class="inline-flex min-h-9 min-w-9 items-center justify-center rounded text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-								>
-									↑
-								</button>
-								<button
-									type="button"
-									disabled={i === fields.length - 1}
-									onclick={() => moveField(i, 1)}
-									aria-label={m.cms_forms_move_down()}
-									title={m.cms_forms_move_down()}
-									class="inline-flex min-h-9 min-w-9 items-center justify-center rounded text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-								>
-									↓
-								</button>
-								<button
-									type="button"
-									onclick={() => removeField(i)}
-									class="inline-flex min-h-9 items-center px-2 text-xs text-destructive hover:underline"
-								>
-									{m.cms_delete()}
-								</button>
-							</div>
-						</div>
-						<div class="grid sm:grid-cols-2 gap-2">
-							<label class="block">
-								<span class="text-xs font-medium">{m.cms_forms_field_name()}</span>
-								<input
-									bind:value={field.name}
-									required
-									class="mt-0.5 w-full px-2 py-1.5 border border-input rounded-md bg-background text-sm font-mono"
-								/>
-							</label>
-							<label class="block">
-								<span class="text-xs font-medium">{m.cms_forms_field_label()}</span>
-								<input
-									bind:value={field.label}
-									required
-									class="mt-0.5 w-full px-2 py-1.5 border border-input rounded-md bg-background text-sm"
-								/>
-							</label>
-						</div>
-						<label class="flex items-center gap-2 text-xs">
-							<input type="checkbox" bind:checked={field.required} class="h-3.5 w-3.5" />
-							{m.cms_forms_field_required()}
-						</label>
-					</div>
-				{/each}
-			</div>
+	<Stack gap="section">
+		{#if formState?.error}
+			<Banner tone="critical">{formState.error}</Banner>
 		{/if}
 
-		<!-- Pass field definitions to the server as JSON in a hidden input. -->
-		<input type="hidden" name="fields" value={JSON.stringify(fields)} />
-	</section>
+		<Card title={m.cms_forms_basics()}>
+			<div class="grid gap-[var(--admin-space-stack)] md:grid-cols-2 [&>*]:min-w-0">
+				<FormField label={m.cms_forms_label()} required>
+					{#snippet control(a)}
+						<TextInput
+							id={a.id}
+							aria-describedby={a.describedBy}
+							name="label"
+							bind:value={label}
+							required
+						/>
+					{/snippet}
+				</FormField>
+				<FormField
+					label={m.cms_forms_key()}
+					help={m.cms_forms_key_help({ usage: `/api/forms/${derivedKey || 'contact'}` })}
+					required
+				>
+					{#snippet control(a)}
+						<TextInput
+							id={a.id}
+							aria-describedby={a.describedBy}
+							name="key"
+							bind:value={key}
+							placeholder={derivedKey || 'contact'}
+							autocapitalize="off"
+							spellcheck={false}
+							required
+							class="font-mono"
+						/>
+					{/snippet}
+				</FormField>
+			</div>
+			<SwitchRow name="enabled" bind:checked={enabled} label={m.cms_forms_enabled_label()} />
+		</Card>
 
-	<section class="border border-border rounded-lg p-4 space-y-4">
-		<header><h2 class="font-semibold">{m.cms_forms_success_messages()}</h2></header>
-		<p class="text-xs text-muted-foreground">{m.cms_forms_success_help()}</p>
-		<div class="grid sm:grid-cols-2 gap-3">
-			<label class="block">
-				<span class="text-xs font-medium">EN</span>
-				<input
-					name="success_en"
-					bind:value={successEn}
-					class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-				/>
-			</label>
-			<label class="block">
-				<span class="text-xs font-medium">TH</span>
-				<input
-					name="success_th"
-					bind:value={successTh}
-					class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
-				/>
-			</label>
-		</div>
-	</section>
+		<Card title={m.cms_forms_fields()} flush>
+			{#if fields.length === 0}
+				<Section>
+					<p class="type-body ink-subdued">{m.cms_forms_fields_empty()}</p>
+				</Section>
+			{:else}
+				{#each fields as field, i (i)}
+					<Section>
+						<div class="flex items-center justify-between gap-2">
+							<span class="type-subheading">{fieldTypeLabel(field.kind)}</span>
+							<div class="flex items-center gap-1">
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon"
+									disabled={i === 0}
+									onclick={() => moveField(i, -1)}
+									aria-label={`${m.cms_forms_move_up()}: ${fieldName(field, i)}`}
+									title={m.cms_forms_move_up()}
+								>
+									<ArrowUp aria-hidden="true" />
+								</Button>
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon"
+									disabled={i === fields.length - 1}
+									onclick={() => moveField(i, 1)}
+									aria-label={`${m.cms_forms_move_down()}: ${fieldName(field, i)}`}
+									title={m.cms_forms_move_down()}
+								>
+									<ArrowDown aria-hidden="true" />
+								</Button>
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon"
+									class="text-destructive hover:text-destructive"
+									onclick={() => removeField(i)}
+									aria-label={`${m.cms_delete()}: ${fieldName(field, i)}`}
+									title={m.cms_delete()}
+								>
+									<Trash2 aria-hidden="true" />
+								</Button>
+							</div>
+						</div>
+						<div class="grid gap-[var(--admin-space-stack)] md:grid-cols-2 [&>*]:min-w-0">
+							<FormField
+								label={m.cms_forms_field_label()}
+								required
+								error={fieldError(i, 'label') && !(field.label ?? '').trim()
+									? m.admin_form_err_label_inline()
+									: null}
+							>
+								{#snippet control(a)}
+									<TextInput
+										id={a.id}
+										aria-describedby={a.describedBy}
+										bind:value={() => field.label ?? '', (v) => (field.label = String(v ?? ''))}
+										aria-invalid={a.invalid || undefined}
+										required
+									/>
+								{/snippet}
+							</FormField>
+							<FormField
+								label={m.cms_forms_field_name()}
+								help={m.admin_form_field_name_help()}
+								required
+								error={fieldError(i, 'name') && !(field.name ?? '').trim()
+									? m.admin_form_err_name_inline()
+									: null}
+							>
+								{#snippet control(a)}
+									<TextInput
+										id={a.id}
+										aria-describedby={a.describedBy}
+										bind:value={() => field.name ?? '', (v) => (field.name = String(v ?? ''))}
+										aria-invalid={a.invalid || undefined}
+										pattern="[A-Za-z0-9_\-]+"
+										autocapitalize="off"
+										spellcheck={false}
+										required
+										class="font-mono"
+									/>
+								{/snippet}
+							</FormField>
+						</div>
+						<!-- A saved field may have no `required` key (older forms, API-made
+						     forms): read it as false without writing it, so an untouched
+						     save stores the field list exactly as it was. -->
+						<CheckboxRow
+							bind:checked={() => field.required ?? false, (v) => (field.required = v)}
+							label={m.cms_forms_field_required()}
+						/>
+					</Section>
+				{/each}
+			{/if}
+			<Section title={m.admin_form_add_field()}>
+				<Inline>
+					{#each KINDS as kind (kind)}
+						<Button type="button" variant="outline" onclick={() => addField(kind)}>
+							<Plus aria-hidden="true" />
+							{fieldTypeLabel(kind)}
+						</Button>
+					{/each}
+				</Inline>
+			</Section>
 
-	<div class="flex items-center justify-between">
-		<a href={resolve('/(admin)/admin/forms')} class="text-sm text-muted-foreground hover:underline">
-			← {m.cms_back_to_forms()}
-		</a>
-		<button
-			type="submit"
-			disabled={loading}
-			class="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm hover:opacity-90 disabled:opacity-50"
-		>
-			{loading ? m.cms_saving() : submitLabel}
-		</button>
-	</div>
+			<!-- Field definitions go to the server as JSON. -->
+			<input type="hidden" name="fields" value={JSON.stringify(fields)} />
+		</Card>
+
+		<Card title={m.cms_forms_success_messages()} description={m.cms_forms_success_help()}>
+			<div class="grid gap-[var(--admin-space-stack)] md:grid-cols-2 [&>*]:min-w-0">
+				<FormField label={m.admin_article_content_th()}>
+					{#snippet control(a)}
+						<TextInput id={a.id} name="success_th" bind:value={successTh} />
+					{/snippet}
+				</FormField>
+				<FormField label={m.admin_article_content_en()}>
+					{#snippet control(a)}
+						<TextInput id={a.id} name="success_en" bind:value={successEn} />
+					{/snippet}
+				</FormField>
+			</div>
+		</Card>
+	</Stack>
+
+	<SaveBar
+		dirty={dirty.dirty}
+		saving={dirty.saving}
+		formId={id}
+		{saveLabel}
+		alwaysVisible={isNew}
+	/>
 </form>

@@ -21,6 +21,7 @@ import { CartService } from "$plugins/shop/cart-service";
 import { readCartSession } from "$plugins/shop/cart-cookie";
 import { quoteShipping } from "$plugins/shop/shipping";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
 export const GET: RequestHandler = async ({
   platform,
@@ -28,6 +29,7 @@ export const GET: RequestHandler = async ({
   url,
   locals,
 }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
 

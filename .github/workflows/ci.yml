@@ -12,10 +12,29 @@ permissions:
   contents: read
 
 jobs:
+  # Where `check` runs: GitHub-hosted unless the repo opts in to a
+  # self-hosted runner with the variable CI_RUNS_ON (never for a public
+  # repo or a fork's pull request). See .github/workflows/pick-runner.yml.
+  pick-runner:
+    uses: ./.github/workflows/pick-runner.yml
+    permissions: {}
+    secrets:
+      RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+
   check:
-    runs-on: ubuntu-latest
+    needs: pick-runner
+    # Runs even if Pick runner failed or could not start (for example when
+    # GitHub-hosted minutes are blocked): it then uses CI_RUNS_ON directly,
+    # with the same public-repo and fork rules, else GitHub-hosted.
+    if: ${{ !cancelled() }}
+    runs-on: ${{ fromJSON(needs.pick-runner.outputs.runs-on || (github.event.repository.private && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNS_ON) || '"ubuntu-latest"') }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Install scripts run below. On a self-hosted runner the
+          # workspace outlives the job, so leave no token in .git/config.
+          persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -60,6 +79,8 @@ jobs:
 
       - name: Build
         run: pnpm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
 
       # Step 0 of the theme/engine split (#174). These catch the class of
       # failure every check above is blind to: the build succeeds, the markup
@@ -70,3 +91,38 @@ jobs:
         run: pnpm run guard:css
       - name: Theme-contract guard (docs/THEME-CONTRACT.md)
         run: pnpm run guard:contract
+
+      # Every admin control at least 44×44 at phone width (375px). Sizes come
+      # from the cascade, so only a browser laying out the real page can
+      # measure them: this serves the build above with local D1/R2 fixtures
+      # (no secrets, no network services) and measures key admin screens in
+      # headless Chromium. See scripts/admin-touch-audit.mjs.
+      - name: Install Playwright Chromium (headless shell)
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Admin touch-target fixture (local D1/R2)
+        run: bash scripts/admin-touch-audit-setup.sh 4173
+      - name: Guard — admin touch targets at 375px, page layout
+        run: |
+          pnpm exec vite preview --port 4173 --strictPort --host 127.0.0.1 > preview.log 2>&1 &
+          PREVIEW_PID=$!
+          # A self-hosted runner outlives the job: never leave the server running.
+          trap 'kill "$PREVIEW_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            curl -sf -o /dev/null http://127.0.0.1:4173/admin/login && break
+            sleep 2
+          done
+          pnpm run guard:touch --base http://127.0.0.1:4173 || { tail -50 preview.log; exit 1; }
+          # Every admin route on the kit width system: no horizontal
+          # overflow, one header offset, one width and gutter per page
+          # width, no table scrolling sideways from 1280 up. See
+          # scripts/admin-layout-audit.mjs (all five
+          # viewports and screenshots: run it by hand with --shots).
+          pnpm run guard:layout --base http://127.0.0.1:4173 --viewports 375,1280,1440 --out "$RUNNER_TEMP/layout-audit" || { tail -50 preview.log; exit 1; }
+
+      # A self-hosted runner keeps its workspace between jobs. Remove what
+      # this job created (node_modules, build output, generated code) so the
+      # next job, from any repo on that machine, starts from a clean tree.
+      # (actions/checkout also cleans at the start of the next job.)
+      - name: Clean workspace (self-hosted only)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: git clean -ffdxq

@@ -12,18 +12,28 @@
 
 	type Props = {
 		value?: unknown;
+		/** `full` (default) fills the column; `short` fits a number or a
+		 *  short choice; `medium` fits a name. Same steps as TextInput. */
+		width?: 'full' | 'short' | 'medium';
 		class?: string;
 		children: Snippet;
 	} & Omit<HTMLSelectAttributes, 'class' | 'value' | 'children'>;
 
-	let { value = $bindable(), class: className = '', children, ...rest }: Props = $props();
+	let {
+		value = $bindable(),
+		width = 'full',
+		class: className = '',
+		children,
+		...rest
+	}: Props = $props();
+	const WIDTHS = { full: 'w-full', short: 'w-full max-w-40', medium: 'w-full max-w-xs' };
 </script>
 
-<div class={cn('relative', className)}>
+<div class={cn('relative', WIDTHS[width], className)}>
 	<select
 		bind:value
 		class={cn(
-			'h-11 w-full appearance-none rounded-md border border-input bg-card py-1 pl-3 pr-9 text-base shadow-sm transition-colors sm:h-9 sm:text-sm',
+			'type-control h-[var(--admin-control-h)] w-full appearance-none rounded-[var(--admin-radius-control)] border border-input bg-card py-1 pl-[var(--admin-control-px)] pr-9 text-foreground transition-colors hover:border-ring/60',
 			'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
 			'disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-destructive'
 		)}

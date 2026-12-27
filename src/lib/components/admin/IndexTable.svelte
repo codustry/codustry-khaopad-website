@@ -284,10 +284,10 @@
 	const endCols = $derived(columns.slice(1).filter((c) => c.mobile === 'end'));
 
 	const pagerLink =
-		'inline-flex h-11 items-center gap-1 rounded-[var(--admin-radius-control)] border border-border bg-card px-3 text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9';
+		'type-body inline-flex h-11 items-center gap-1 rounded-[var(--admin-radius-control)] border border-border bg-card px-3 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9';
 	const tabClass = (current: boolean) =>
 		cn(
-			'-mb-px inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-10',
+			'type-body type-medium -mb-px inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-10',
 			current
 				? 'border-foreground text-foreground'
 				: 'border-transparent text-muted-foreground hover:text-foreground'
@@ -317,8 +317,8 @@
 				</Popover.Trigger>
 				<Popover.Content align="end" class="w-60">
 					<fieldset class="space-y-1">
-						<legend class="mb-1 text-xs font-medium text-muted-foreground">{m.admin_sort_by()}</legend>
-						<label class="flex min-h-10 items-center gap-2">
+						<legend class="type-help type-medium mb-1 text-muted-foreground">{m.admin_sort_by()}</legend>
+						<label class="flex min-h-11 items-center gap-2 md:min-h-10">
 							<input
 								type="radio"
 								name="index-sort"
@@ -332,7 +332,7 @@
 							{m.admin_sort_default()}
 						</label>
 						{#each sortable as col (col.key)}
-							<label class="flex min-h-10 items-center gap-2">
+							<label class="flex min-h-11 items-center gap-2 md:min-h-10">
 								<input
 									type="radio"
 									name="index-sort"
@@ -352,7 +352,7 @@
 						<fieldset class="mt-3 space-y-1 border-t border-border pt-3">
 							<legend class="sr-only">{m.admin_sort()}</legend>
 							{#each dirOptions as [dir, label] (dir)}
-								<label class="flex min-h-10 items-center gap-2">
+								<label class="flex min-h-11 items-center gap-2 md:min-h-10">
 									<input
 										type="radio"
 										name="index-sort-dir"
@@ -377,7 +377,7 @@
 			type="button"
 			onclick={() => (selectMode = !selectMode)}
 			aria-pressed={selectMode}
-			class="inline-flex h-11 items-center rounded-md px-2 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+			class="type-body type-medium inline-flex h-11 items-center rounded-md px-2 text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
 		>
 			{selectMode ? m.admin_done() : m.admin_select()}
 		</button>
@@ -403,7 +403,7 @@
 						{#if view.count !== undefined}
 							<span
 								class={cn(
-									'rounded-full px-1.5 text-xs tabular-nums',
+									'type-caption rounded-full px-1.5 tabular-nums',
 									current ? 'bg-foreground/10' : 'bg-muted'
 								)}>{view.count}</span
 							>
@@ -433,7 +433,7 @@
 			{#if canSaveView}
 				<Popover.Root bind:open={saveOpen}>
 					<Popover.Trigger
-						class="mb-1 inline-flex h-11 shrink-0 items-center gap-1 rounded-md px-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8"
+						class="type-body type-medium mb-1 inline-flex h-11 shrink-0 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8"
 					>
 						<Plus class="h-3.5 w-3.5" aria-hidden="true" />
 						<span>{m.admin_view_save()}</span>
@@ -441,15 +441,15 @@
 					<Popover.Content align="end" class="w-72">
 						<form onsubmit={saveView} class="space-y-3">
 							<label class="block space-y-1">
-								<span class="text-sm font-medium">{m.admin_view_name()}</span>
+								<span class="type-body type-medium">{m.admin_view_name()}</span>
 								<input
 									bind:value={saveName}
 									maxlength={40}
 									required
-									class="h-11 w-full rounded-md border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9 sm:text-sm"
+									class="type-control h-11 w-full rounded-md border border-input bg-background px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9"
 								/>
 							</label>
-							<p class="text-xs text-muted-foreground">{m.admin_view_save_help()}</p>
+							<p class="type-help text-muted-foreground">{m.admin_view_save_help()}</p>
 							<div class="flex justify-end">
 								<Button type="submit" size="sm" disabled={saving || !saveName.trim()}>
 									{m.admin_save()}
@@ -485,10 +485,10 @@
 	{:else if rows.length === 0}
 		<div class="border-t border-border px-4 py-10 text-center">
 			{#if filtered || !empty}
-				<p class="text-sm text-muted-foreground">{m.admin_no_results()}</p>
+				<p class="type-body text-muted-foreground">{m.admin_no_results()}</p>
 				{#if filtered}
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- relative query-only href on the current route -->
-					<a href={clearHref} class="mt-2 inline-block text-sm font-medium underline underline-offset-4">
+					<a href={clearHref} class="type-body type-medium mt-2 inline-flex min-h-11 items-center px-2 underline underline-offset-4 md:min-h-0">
 						{m.admin_clear_filters()}
 					</a>
 				{/if}
@@ -527,14 +527,14 @@
 			<ul class="divide-y divide-border border-t border-border sm:hidden" aria-label={caption}>
 				{#each rows as row (getKey(row))}
 					{@const key = getKey(row)}
-					<li class="flex items-start gap-3 px-4 py-3">
+					<li class="relative flex items-start gap-3 px-4 py-3">
 						{#if showRowChecks}
 							<input
 								type="checkbox"
 								checked={selected.includes(key)}
 								onchange={() => toggleRow(key)}
 								aria-label={m.admin_select_row_named({ label: rowLabel ? rowLabel(row) : key })}
-								class="mt-0.5 h-5 w-5 shrink-0 rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+								class="relative z-10 mt-0.5 h-5 w-5 shrink-0 rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							/>
 						{/if}
 						{#if thumbnail}
@@ -554,10 +554,18 @@
 							{/if}
 						{:else}
 							<div class="min-w-0 flex-1">
-								<div class="min-w-0 text-sm">
+								<div class="type-body min-w-0">
 									{#if rowHref}
 										<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- caller passes a resolved href -->
-										<a href={rowHref(row)} class="font-medium hover:underline">
+										<!--
+											The link is at least 44px tall, and its ::after covers
+											the whole row, so the row is the tap target. End
+											columns (row menus) sit above it with z-10.
+										-->
+										<a
+											href={rowHref(row)}
+											class="-my-1 flex min-h-11 flex-col justify-center font-medium after:absolute after:inset-0 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+										>
 											{@render cellContent(firstCol, row)}
 										</a>
 									{:else}
@@ -565,7 +573,9 @@
 									{/if}
 								</div>
 								{#if secondaryCols.length > 0}
-									<div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+									<div
+										class="type-help mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 [&_a]:relative [&_a]:z-10 [&_button]:relative [&_button]:z-10"
+									>
 										{#each secondaryCols as col (col.key)}
 											<span class={cn('min-w-0', col.numeric && 'tabular-nums')}>
 												{@render cellContent(col, row)}
@@ -575,7 +585,7 @@
 								{/if}
 							</div>
 							{#each endCols as col (col.key)}
-								<div class="shrink-0">{@render cellContent(col, row)}</div>
+								<div class="relative z-10 shrink-0">{@render cellContent(col, row)}</div>
 							{/each}
 						{/if}
 					</li>
@@ -586,7 +596,7 @@
 
 	{#if total !== undefined && total > 0}
 		<footer
-			class="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm"
+			class="type-body flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3"
 		>
 			<p class="text-muted-foreground tabular-nums">
 				{m.admin_index_range({ start: String(rangeStart), end: String(rangeEnd), total: String(total) })}

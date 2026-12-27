@@ -171,6 +171,36 @@ export async function resolveProviderForMethod(
   return resolveProviderForRequest(env, "beam");
 }
 
+/**
+ * Which gateway-backed checkout methods can actually take a payment right
+ * now. The storefront offers only these (v5.1 SF-01): listing PromptPay QR
+ * on a shop that never configured Beam made the DEFAULT choice fail after
+ * the order was already created.
+ *
+ *   - promptpay: needs Beam (the in-page QR / hosted link).
+ *   - card:      Stripe, or Beam's hosted link as the fallback.
+ *
+ * Direct PromptPay and cash on delivery are offline rails with their own
+ * settings; the checkout loader checks those separately.
+ */
+export async function availableGatewayMethods(
+  env: BeamEnv,
+): Promise<{ promptpay: boolean; card: boolean }> {
+  const [beam, stripe] = await Promise.all([
+    resolveProviderForRequest(env, "beam").catch(() => null),
+    resolveProviderForRequest(env, "stripe").catch(() => null),
+  ]);
+  return { promptpay: beam !== null, card: beam !== null || stripe !== null };
+}
+
+/**
+ * What a SHOPPER sees when no provider can take the payment. The detailed
+ * diagnosis (secret names, the admin path) is for the operator's logs and
+ * the admin payment-health card, never the storefront (v5.1 SF-01).
+ */
+export const PUBLIC_PROVIDER_UNAVAILABLE_MESSAGE =
+  "This payment method is not available right now. Please choose another one.";
+
 const PROVIDER_KEYS = {
   beam: ["BEAM_MERCHANT_ID", "BEAM_API_KEY", "BEAM_WEBHOOK_SECRET"],
   stripe: ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"],

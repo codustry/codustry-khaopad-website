@@ -121,9 +121,12 @@ describe("editor back links", () => {
       expect(src).toContain("backHref={resolve('/(admin)/admin/pages')}");
       expect(src).toContain("backLabel={m.cms_pages()}");
     }
-    expect(read("src/routes/(admin)/admin/forms/FormEditor.svelte")).toMatch(
-      /m\.cms_back_to_forms\(\)/,
-    );
+    // Forms: the same header back arrow (admin kit), labelled "Back to forms".
+    for (const f of ["forms/new/+page.svelte", "forms/[id]/+page.svelte"]) {
+      const src = read(`src/routes/(admin)/admin/${f}`);
+      expect(src).toContain("backHref={resolve('/(admin)/admin/forms')}");
+      expect(src).toContain("backLabel={m.cms_back_to_forms()}");
+    }
   });
 });
 

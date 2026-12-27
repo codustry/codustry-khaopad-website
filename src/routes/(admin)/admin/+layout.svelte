@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import '../../../app.css';
+	// Registers the admin's Paraglide strategy (KP_ADMIN_LOCALE cookie)
+	// before anything below resolves a message on the client.
+	import '$lib/i18n/admin-locale-client';
 	import { afterNavigate, goto } from '$app/navigation';
 	import * as m from '$lib/paraglide/messages';
 	import { focusTrap } from '$lib/components/admin/focus-trap';
@@ -9,6 +12,7 @@
 	import MobileTabBar from '$lib/components/admin/MobileTabBar.svelte';
 	import AdminLocaleToggle from '$lib/components/admin/AdminLocaleToggle.svelte';
 	import ThemeToggle from '$lib/components/admin/ThemeToggle.svelte';
+	import AccountMenu from '$lib/components/admin/AccountMenu.svelte';
 	import CommandPalette from '$lib/components/admin/CommandPalette.svelte';
 	import Toaster from '$lib/components/admin/Toaster.svelte';
 	import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
@@ -203,34 +207,51 @@
 					<button
 						type="button"
 						onclick={openCommandPalette}
-						class="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-[var(--admin-radius-control)] border border-input bg-card px-3 text-left text-sm text-muted-foreground shadow-sm transition-colors hover:border-ring/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9 sm:max-w-md"
+						class="group flex h-11 min-w-0 flex-1 items-center rounded-[var(--admin-radius-control)] text-left focus-visible:outline-none md:max-w-md"
 						aria-haspopup="dialog"
 						aria-keyshortcuts="Meta+K Control+K"
 					>
-						<Search class="h-4 w-4 shrink-0" aria-hidden="true" />
-						<span class="min-w-0 flex-1 truncate">{m.admin_search_trigger()}</span>
-						<kbd
-							class="hidden shrink-0 rounded border border-border bg-muted px-1.5 font-mono text-xs leading-5 text-muted-foreground sm:inline"
-							aria-hidden="true">{shortcut}</kbd
+						<!--
+							The 44px button is the tap target; the visible field is a
+							36px filled pill inside it, so the bar does not carry a
+							form-sized box (the kit's hit-area pattern for buttons).
+						-->
+						<span
+							class="type-body ink-subdued flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[var(--admin-radius-control)] border border-border bg-card px-3 transition-colors group-hover:border-ring/60 group-focus-visible:ring-2 group-focus-visible:ring-ring"
 						>
+							<Search class="h-4 w-4 shrink-0" aria-hidden="true" />
+							<span class="min-w-0 flex-1 truncate">{m.admin_search_trigger()}</span>
+							<kbd
+								class="type-caption hidden shrink-0 rounded border border-border bg-card px-1.5 font-mono sm:inline"
+								aria-hidden="true">{shortcut}</kbd
+							>
+						</span>
 					</button>
 
 					<div class="hidden flex-1 md:block"></div>
 
-					<a
-						href={resolve('/')}
-						target="_blank"
-						rel="noopener noreferrer"
-						class="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9"
-						title={m.admin_view_site_new_tab()}
-					>
-						<ExternalLink class="h-4 w-4" aria-hidden="true" />
-						<span class="hidden md:inline">{m.admin_view_site()}</span>
-						<span class="sr-only md:hidden">{m.admin_view_site()}</span>
-						<span class="sr-only">({m.admin_opens_new_tab()})</span>
-					</a>
-					<ThemeToggle />
-					<AdminLocaleToggle />
+					<!--
+						Phones (below md): menu · search · account. View site, theme
+						and language move into the account sheet; from md up they
+						stay in the bar, as before.
+					-->
+					<div class="hidden shrink-0 items-center gap-2 sm:gap-3 md:flex">
+						<a
+							href={resolve('/')}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9"
+							title={m.admin_view_site_new_tab()}
+						>
+							<ExternalLink class="h-4 w-4" aria-hidden="true" />
+							<span class="hidden md:inline">{m.admin_view_site()}</span>
+							<span class="sr-only md:hidden">{m.admin_view_site()}</span>
+							<span class="sr-only">({m.admin_opens_new_tab()})</span>
+						</a>
+						<ThemeToggle />
+						<AdminLocaleToggle />
+					</div>
+					<AccountMenu user={data.user} onLogout={logout} />
 				</header>
 
 				<!--

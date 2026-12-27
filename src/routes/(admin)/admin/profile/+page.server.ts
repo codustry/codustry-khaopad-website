@@ -7,6 +7,14 @@ import { hasRole } from "$lib/server/auth/permissions";
 import { guardedAuthHandler } from "$lib/server/auth/rate-limit-guard";
 import { isValidAvatarUrl } from "$lib/server/auth/guards";
 import { logAudit } from "$lib/server/audit";
+import * as m from "$lib/paraglide/messages";
+import {
+  SERVER_ADMIN_LOCALES,
+  clearAdminLocaleCookie,
+  isAdminLocale,
+  saveAdminLocalePreference,
+  setAdminLocaleCookie,
+} from "$lib/server/i18n/admin-locale";
 import type { Actions, PageServerLoad } from "./$types";
 
 /**
@@ -39,7 +47,11 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
       email: locals.user.email,
       role: locals.user.role,
       image: locals.user.image ?? null,
+      adminLocale: isAdminLocale(locals.user.adminLocale)
+        ? locals.user.adminLocale
+        : null,
     },
+    adminLocales: [...SERVER_ADMIN_LOCALES],
   };
 };
 
@@ -241,5 +253,35 @@ export const actions: Actions = {
       .where(eq(schema.users.id, locals.user.id));
 
     return { ok: true, changed: "profile" as const };
+  },
+
+  /**
+   * Admin language ("ภาษาที่ใช้ในหลังบ้าน"). Saves users.admin_locale,
+   * which outranks the cookie and the browser language on every device
+   * this user signs in on. An empty value clears it ("Automatic"), and
+   * also drops the KP_ADMIN_LOCALE cookie so the browser language
+   * applies again.
+   *
+   * Redirects (303) instead of returning data: the locale is resolved in
+   * hooks.server.ts before an action runs, so a rendered result would
+   * still be in the old language.
+   */
+  updateLanguage: async ({ request, locals, platform, cookies }) => {
+    if (!locals.user) throw error(401, "Not authenticated");
+    if (!hasRole(locals.user, "author")) throw error(403, "Forbidden");
+    if (!platform?.env?.DB) throw error(503, "Platform not configured");
+
+    const form = await request.formData();
+    const raw = String(form.get("adminLocale") ?? "").trim();
+    const locale = raw === "" ? null : raw;
+    if (locale !== null && !isAdminLocale(locale)) {
+      return { ok: false, error: m.cms_profile_language_invalid() };
+    }
+
+    await saveAdminLocalePreference(platform.env.DB, locals.user.id, locale);
+    if (locale) setAdminLocaleCookie(cookies, locale);
+    else clearAdminLocaleCookie(cookies);
+
+    throw redirect(303, "/admin/profile?saved=language");
   },
 };

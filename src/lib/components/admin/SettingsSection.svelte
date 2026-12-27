@@ -30,9 +30,9 @@
 	)}
 >
 	<div class="min-w-0">
-		<h2 class="text-sm font-semibold">{title}</h2>
+		<h2 class="type-heading">{title}</h2>
 		{#if description}
-			<p class="mt-1 text-[13px] leading-[18px] text-muted-foreground">{description}</p>
+			<p class="type-help mt-1 text-muted-foreground">{description}</p>
 		{/if}
 	</div>
 	<Card>

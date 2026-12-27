@@ -23,7 +23,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
   // collections, which is the less useful half of the feature.
   const [collections, products] = await Promise.all([
     svc.listCollectionsForAdmin(locale),
-    svc.listProducts({ limit: 200 }),
+    svc.listProducts({ limit: 200, locale: locals.locale ?? "en" }),
   ]);
 
   return { collections, products };

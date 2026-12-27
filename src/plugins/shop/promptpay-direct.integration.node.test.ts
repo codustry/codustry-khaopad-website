@@ -29,7 +29,7 @@ const NOW = new Date().toISOString();
 
 const contentStub = {
   listWebhooksByEvent: async () => [],
-  getSettings: async () => null,
+  getSettings: async () => ({ enabledPlugins: ["shop"] }),
 } as unknown as import("$lib/server/content/types").ContentProvider;
 
 const env = () =>
@@ -438,9 +438,13 @@ describe("Record payment", () => {
 });
 
 describe("payment settings page", () => {
+  // The page posts PromptPay, slip and COD settings as one form; these
+  // are the slip fields' defaults, so each case only states what it tests.
+  const OTHER_SECTIONS = { retentionDays: "365", maxAgeHours: "72" };
   async function save(role: string, fields: Record<string, string>) {
     const fd = new FormData();
-    for (const [k, v] of Object.entries(fields)) fd.set(k, v);
+    for (const [k, v] of Object.entries({ ...OTHER_SECTIONS, ...fields }))
+      fd.set(k, v);
     const url = new URL("http://localhost/admin/shop/payments");
     return settingsActions.save({
       request: new Request(url, { method: "POST", body: fd }),
@@ -501,6 +505,18 @@ describe("payment settings page", () => {
       .get() as { metadata: string };
     expect(audit.metadata).not.toContain("0812345678");
     expect(JSON.parse(audit.metadata).promptpayId).toMatch(/5678$/);
+  });
+
+  it("saves nothing when another section is invalid (one form, all or nothing)", async () => {
+    const r = (await save("admin", {
+      enabled: "on",
+      promptpayId: "0812345678",
+      accountName: "Example Shop",
+      codFee: "not money",
+    })) as { status?: number; data?: { problems: { section: string }[] } };
+    expect(r.status).toBe(400);
+    expect(r.data?.problems.map((p) => p.section)).toEqual(["cod"]);
+    expect(stored()).toBeUndefined();
   });
 
   it("an out-of-range hold falls back to the default", async () => {

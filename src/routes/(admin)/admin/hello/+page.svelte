@@ -1,9 +1,9 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import { enhance } from '$app/forms';
 	import { Button, Input } from '$lib/components/ui';
-	import { PageShell, PageHeader } from '$lib/components/admin';
-	import { Plug } from '@lucide/svelte';
+	import { Page } from '$lib/components/admin';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -13,17 +13,16 @@
 </script>
 
 <svelte:head>
-	<title>{m.admin_hello_title()} — {m.cms_app_name()}</title>
+	<title>{m.admin_hello_title()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell width="form">
-	<PageHeader
-		title={m.admin_hello_title()}
-		description="Reference plugin for the v3.0 plugin runtime. Sends a ping, logs an audit action, fires the hello.pinged webhook event."
-		icon={Plug}
-	/>
+<Page
+	width="narrow"
+	title={m.admin_hello_title()}
+	description="Reference plugin for the v3.0 plugin runtime. Sends a ping, logs an audit action, fires the hello.pinged webhook event."
+>
 
-	<div class="space-y-6">
+	<div class="space-y-[var(--admin-space-section)]">
 	<form
 		method="POST"
 		action="?/ping"
@@ -75,4 +74,4 @@
 		{/if}
 	</section>
 	</div>
-</PageShell>
+</Page>

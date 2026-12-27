@@ -82,14 +82,14 @@
 )}
 	{#if values.length > 0}
 		<fieldset class="space-y-1.5">
-			<legend class="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+			<legend class="mb-1.5 text-sm font-semibold text-muted-foreground">
 				{title}
 			</legend>
 			{#each values as { value, count } (value)}
 				{@const selected = isSelected(dim, value)}
 				<a
 					href={toggleHref(dim, value)}
-					class="flex min-h-9 items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted {selected
+					class="flex min-h-11 items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted lg:min-h-9 {selected
 						? 'font-medium'
 						: ''}"
 					aria-current={selected ? 'true' : undefined}
@@ -127,10 +127,12 @@
 
 		<!-- Price range — GET form so the resulting URL is shareable. -->
 		<fieldset class="space-y-1.5">
-			<legend class="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+			<legend class="mb-1.5 text-sm font-semibold text-muted-foreground">
 				{m.shop_filter_price()}
 			</legend>
-			<form method="GET" action={basePath} class="flex items-center gap-2">
+			<!-- v5.1 SF-12: inputs on one row, Apply on its own full-width row,
+			     so it never squeezes to a stacked three-line button. -->
+			<form method="GET" action={basePath} class="flex flex-wrap items-center gap-2">
 				{#each priceFormHidden as [name, value] (name + value)}
 					<input type="hidden" {name} {value} />
 				{/each}
@@ -144,7 +146,7 @@
 						? String(Math.floor(facets.priceBounds.minSatang / 100))
 						: m.shop_filter_price_min()}
 					aria-label={m.shop_filter_price_min()}
-					class="w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+					class="h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-base lg:h-9 lg:text-sm"
 				/>
 				<span class="text-muted-foreground" aria-hidden="true">–</span>
 				<input
@@ -157,11 +159,11 @@
 						? String(Math.ceil(facets.priceBounds.maxSatang / 100))
 						: m.shop_filter_price_max()}
 					aria-label={m.shop_filter_price_max()}
-					class="w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+					class="h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-base lg:h-9 lg:text-sm"
 				/>
 				<button
 					type="submit"
-					class="rounded-md border border-border px-2.5 py-1.5 text-sm hover:bg-muted"
+					class="h-11 w-full whitespace-nowrap rounded-md border border-border px-3 text-sm hover:bg-muted lg:h-9"
 				>
 					{m.shop_filter_apply()}
 				</button>
@@ -176,12 +178,12 @@
 		{@render facetGroup(m.shop_filter_product_type(), 'type', facets.productTypes, (v) => v)}
 
 		<fieldset>
-			<legend class="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+			<legend class="mb-1.5 text-sm font-semibold text-muted-foreground">
 				{m.shop_filter_availability()}
 			</legend>
 			<a
 				href={toggleHref('stock', '')}
-				class="flex min-h-9 items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted {filters.inStockOnly
+				class="flex min-h-11 items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted lg:min-h-9 {filters.inStockOnly
 					? 'font-medium'
 					: ''}"
 				aria-current={filters.inStockOnly ? 'true' : undefined}
@@ -220,7 +222,7 @@
 
 <!-- Mobile: collapsible filter sheet. -->
 <details class="rounded-md border border-border lg:hidden" open={hasActiveFilters(filters)}>
-	<summary class="cursor-pointer select-none px-4 py-2.5 text-sm font-medium">
+	<summary class="flex min-h-11 cursor-pointer select-none items-center px-4 text-sm font-medium">
 		{m.shop_filter_title()}
 	</summary>
 	<div class="border-t border-border px-4 py-4">

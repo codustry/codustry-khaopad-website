@@ -8,11 +8,12 @@
 	import { enhance } from '$app/forms';
 	import { CheckCircle2, ImageOff, Trash2, XCircle } from '@lucide/svelte';
 	import { Button, Input, Label } from '$lib/components/ui';
-	import { PageShell, PageHeader, StatusBadge, EmptyState } from '$lib/components/admin';
+	import { Page, StatusBadge, EmptyState } from '$lib/components/admin';
 	import type { StatusTone } from '$lib/components/admin';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
 	import { slipRefLabel, type SlipChecks } from '$plugins/shop/slip-check';
 	import * as m from '$lib/paraglide/messages';
+	import { adminBrand } from '$lib/components/admin/admin-title';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -94,7 +95,7 @@
 
 	const when = (iso: string | null) =>
 		iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
-	const money = (v: number | null) => (v === null ? '—' : formatSatang(v as Satang));
+	const money = (v: number | null) => (v === null ? '—' : formatSatang(v as Satang, 'th'));
 	const errorFor = (id: string) =>
 		form && 'error' in form && form.checkId === id ? (form.error as string) : null;
 	let busy = $state<string | null>(null);
@@ -108,11 +109,10 @@
 </script>
 
 <svelte:head>
-	<title>{m.shop_slips_title()}</title>
+	<title>{m.shop_slips_title()} — {adminBrand()}</title>
 </svelte:head>
 
-<PageShell>
-	<PageHeader title={m.shop_slips_title()} description={m.shop_slips_intro()} />
+<Page width="wide" title={m.shop_slips_title()} description={m.shop_slips_intro()}>
 
 	{#if form && 'done' in form && form.done}
 		<p role="status" class="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
@@ -154,7 +154,7 @@
 			</ul>
 		</section>
 	{/if}
-</PageShell>
+</Page>
 
 {#snippet card(row: Row, open: boolean)}
 	<li class="rounded-lg border border-border p-4 text-sm" aria-labelledby={`slip-${row.id}`}>

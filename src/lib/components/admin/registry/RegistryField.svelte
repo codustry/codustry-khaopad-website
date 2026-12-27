@@ -7,6 +7,7 @@
 	 * the per-type hand-built forms.
 	 */
 	import { Input, Label } from '$lib/components/ui';
+	import * as m from '$lib/paraglide/messages';
 	import MarkdownEditor from '$lib/components/editor/MarkdownEditor.svelte';
 	import RelationPicker from './RelationPicker.svelte';
 	import { FIELD_EDITORS, fieldName, labelFor } from './field-map';
@@ -72,7 +73,7 @@
 	<Label for={name} class="text-xs font-medium">
 		{label}
 		{#if field.required}
-			<span class="text-destructive" title="Required">*</span>
+			<span class="text-destructive" title={m.admin_reg_required()}>*</span>
 		{/if}
 		{#if locale}
 			<span class="ml-1 font-normal text-muted-foreground">({locale})</span>
@@ -108,7 +109,7 @@
 			{name}
 			class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm"
 		>
-			<option value="">— none —</option>
+			<option value="">{m.admin_reg_none()}</option>
 			{#each enumOptions as option (option)}
 				<option value={option} selected={String(value) === option}>
 					{option}
@@ -127,9 +128,9 @@
 	{:else if spec.editor === 'media'}
 		<!-- Media is referenced by id; the existing picker lands in a
 		     follow-up, so this accepts an id directly for now. -->
-		<Input id={name} {name} value={asText} placeholder="media id" />
+		<Input id={name} {name} value={asText} placeholder={m.admin_reg_media_id()} />
 		<p class="text-xs text-muted-foreground">
-			Media id. The library picker is not wired into registry forms yet.
+			{m.admin_reg_media_id_help()}
 		</p>
 	{:else}
 		<Input id={name} {name} type={spec.inputType ?? 'text'} value={asText} />

@@ -133,7 +133,7 @@
 				<span class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{c.code}</span>
 				<button
 					type="button"
-					class="min-h-11 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0"
+					class="min-h-11 min-w-11 px-2 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0 sm:min-w-0 sm:px-0"
 					onclick={() => remove(c.code)}
 					disabled={busy}
 					aria-label="{m.shop_discount_remove()} {c.code}"

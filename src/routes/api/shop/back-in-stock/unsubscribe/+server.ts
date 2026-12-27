@@ -14,8 +14,10 @@
 import { error, redirect } from "@sveltejs/kit";
 import { unsubscribeBackInStock } from "$plugins/shop/back-in-stock";
 import type { RequestHandler } from "./$types";
+import { requireShopEnabled } from "$lib/server/plugins/enabled";
 
-export const GET: RequestHandler = async ({ url, platform }) => {
+export const GET: RequestHandler = async ({ locals, url, platform }) => {
+  await requireShopEnabled(locals);
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   const token = url.searchParams.get("token")?.trim() ?? "";
