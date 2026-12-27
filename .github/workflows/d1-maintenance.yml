@@ -1,0 +1,95 @@
+name: D1 maintenance (reviewed SQL)
+
+# Runs a reviewed, committed SQL task against a remote D1 database.
+# No free-text SQL: the task is a folder under maintenance/ that was merged
+# through a pull request. Each task folder holds:
+#   check.sql  read-only SELECTs, printed before and after
+#   apply.sql  the write (guarded and idempotent), run only in mode=apply
+#
+# Every run records a D1 time-travel bookmark first, so a write can be undone
+# with: wrangler d1 time-travel restore <db> --bookmark=<bookmark> [--env staging]
+# Credentials are the org-level CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target database"
+        required: true
+        type: choice
+        default: staging
+        options: [staging, production]
+      task:
+        description: "Task folder under maintenance/ (e.g. unpublish-security-probe-57419)"
+        required: true
+        type: string
+      mode:
+        description: "check = SELECTs only; apply = check, write, check"
+        required: true
+        type: choice
+        default: check
+        options: [check, apply]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d1-maintenance-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate task
+        id: task
+        env:
+          TASK: ${{ inputs.task }}
+          TARGET: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TASK" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+            echo "::error::task must match ^[a-z0-9][a-z0-9-]*$"; exit 1
+          fi
+          dir="maintenance/$TASK"
+          for f in check.sql apply.sql; do
+            [[ -f "$dir/$f" ]] || { echo "::error::$dir/$f is missing"; exit 1; }
+          done
+          if [[ "$TARGET" == "production" ]]; then
+            echo "db=codustry-website-db" >> "$GITHUB_OUTPUT"
+            echo "envflag=" >> "$GITHUB_OUTPUT"
+          else
+            echo "db=codustry-website-test-db" >> "$GITHUB_OUTPUT"
+            echo "envflag=--env staging" >> "$GITHUB_OUTPUT"
+          fi
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          echo "--- $dir/check.sql"; cat "$dir/check.sql"
+          echo "--- $dir/apply.sql"; cat "$dir/apply.sql"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Record D1 time-travel bookmark
+        run: pnpm exec wrangler d1 time-travel info ${{ steps.task.outputs.db }} ${{ steps.task.outputs.envflag }} --json
+
+      - name: Before
+        run: pnpm exec wrangler d1 execute ${{ steps.task.outputs.db }} --remote ${{ steps.task.outputs.envflag }} --json --command "$(cat '${{ steps.task.outputs.dir }}/check.sql')"
+
+      - name: Apply
+        if: inputs.mode == 'apply'
+        run: pnpm exec wrangler d1 execute ${{ steps.task.outputs.db }} --remote ${{ steps.task.outputs.envflag }} --json --command "$(cat '${{ steps.task.outputs.dir }}/apply.sql')"
+
+      - name: After
+        if: inputs.mode == 'apply'
+        run: pnpm exec wrangler d1 execute ${{ steps.task.outputs.db }} --remote ${{ steps.task.outputs.envflag }} --json --command "$(cat '${{ steps.task.outputs.dir }}/check.sql')"
