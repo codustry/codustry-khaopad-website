@@ -1,0 +1,2 @@
+INSERT INTO audit_log (id, user_id, action, entity_type, entity_id, metadata, created_at) SELECT lower(hex(randomblob(11))), NULL, 'article.unpublish', 'article', id, '{"slug":"security-probe-57419","via":"d1-maintenance"}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM articles WHERE slug = 'security-probe-57419' AND status = 'published';
+UPDATE articles SET status = 'draft', published_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE slug = 'security-probe-57419' AND status = 'published';
